@@ -1,0 +1,83 @@
+/*
+ * LBX HOBBY design tokens → Tailwind v4 theme.
+ * Source: tokens/colors.css, tokens/typography.css, tokens/spacing.css của design system.
+ * Mỗi app import file này sau `@import "tailwindcss";`
+ */
+@theme {
+  /* Brand */
+  --color-brand: rgb(227 6 19);            /* đỏ chính: CTA, giá, badge, navbar */
+  --color-brand-dark: rgb(196 5 16);       /* hover */
+  --color-brand-100: rgb(253 226 228);     /* nền chip giảm giá */
+  --color-pin: rgb(232 52 78);
+  --color-accent: rgb(26 115 232);         /* tiêu đề section, Zalo, tab active */
+  --color-accent-700: rgb(21 101 192);
+  --color-fb: rgb(24 119 242);
+  --color-hobby: rgb(255 200 0);           /* chữ HOBBY trong logo, sao */
+  --color-tiktok: rgb(254 44 85);
+  --color-shopee: rgb(238 77 45);
+
+  /* Ink */
+  --color-ink-900: rgb(17 17 17);
+  --color-ink-800: rgb(26 26 26);
+  --color-ink-700: rgb(31 41 55);
+  --color-gray-700: rgb(55 65 81);
+  --color-gray-600: rgb(75 85 99);
+  --color-gray-500: rgb(107 114 128);
+  --color-gray-400: rgb(156 163 175);
+  --color-gray-350: rgb(176 183 195);
+  --color-slate-ph: rgb(154 164 178);
+
+  /* Surfaces + lines */
+  --color-page: rgb(241 244 249);
+  --color-ph: rgb(233 237 243);
+  --color-line: rgb(229 231 235);
+  --color-hero-from: rgb(18 18 23);
+  --color-hero-to: rgb(41 41 51);
+  --color-video: rgb(43 47 58);
+
+  /* Checkout (Sapo-style) */
+  --color-co-blue: rgb(42 157 204);
+  --color-co-btn: rgb(53 126 189);
+  --color-co-btn-disabled: rgb(128 181 226);
+  --color-co-ink: rgb(51 51 51);
+  --color-co-ink-2: rgb(85 85 85);
+  --color-co-label: rgb(136 136 136);
+  --color-co-ph: rgb(153 153 153);
+  --color-co-border: rgb(217 217 217);
+  --color-co-divider: rgb(225 225 225);
+  --color-co-disabled: rgb(235 235 235);
+  --color-co-summary: rgb(250 250 250);
+  --color-co-alert: rgb(209 236 241);
+  --color-co-alert-border: rgb(190 229 235);
+  --color-co-alert-ink: rgb(12 84 96);
+
+  /* Status (dùng chung) */
+  --color-ok: rgb(34 160 80);
+  --color-warn: rgb(245 166 35);
+
+  /* Type */
+  --font-sans: var(--font-lexend), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-checkout: var(--font-roboto), -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+
+  /* Radii */
+  --radius-card: 6px;
+  --radius-tile: 4px;
+
+  /* Shadows */
+  --shadow-card: 0px 14px 24px -8px rgba(77, 115, 242, 0.12);
+  --shadow-float: 0px 4px 10px 0px rgba(0, 0, 0, 0.18);
+  --shadow-hairline: inset 0 0 0 1px rgb(229 231 235);
+  --shadow-ring-brand: inset 0 0 0 1px rgb(227 6 19);
+  --shadow-ring-brand-strong: inset 0 0 0 1.5px rgb(227 6 19);
+
+  /* Layout */
+  --container-page: 1440px;
+  --breakpoint-tab: 68.75rem; /* 1100px */
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@import "./theme.css";
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Biến màu admin cho sáng/tối (ui_kits/admin/index.html → .adm) */
+:root {
+  --a-bg: rgb(241 244 249);
+  --a-surface: #fff;
+  --a-sunk: rgb(250 251 253);
+  --a-line: rgb(229 231 235);
+  --a-ink: rgb(26 26 26);
+  --a-muted: rgb(107 114 128);
+  --a-hover: rgb(241 244 249);
+  --a-link: rgb(26 115 232);
+  --t-ok: rgb(21 140 85);
+  --t-warn: rgb(180 100 0);
+  --t-bad: rgb(227 6 19);
+  --t-info: rgb(26 115 232);
+  --t-muted: rgb(107 114 128);
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --a-bg: rgb(14 15 19);
+  --a-surface: rgb(23 24 30);
+  --a-sunk: rgb(18 19 24);
+  --a-line: rgb(44 46 56);
+  --a-ink: rgb(234 236 241);
+  --a-muted: rgb(152 158 172);
+  --a-hover: rgb(33 35 44);
+  --a-link: rgb(120 170 255);
+  --t-ok: rgb(80 210 145);
+  --t-warn: rgb(245 175 70);
+  --t-bad: rgb(255 115 115);
+  --t-info: rgb(120 170 255);
+  --t-muted: rgb(152 158 172);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-a-bg: var(--a-bg);
+  --color-a-surface: var(--a-surface);
+  --color-a-sunk: var(--a-sunk);
+  --color-a-line: var(--a-line);
+  --color-a-ink: var(--a-ink);
+  --color-a-muted: var(--a-muted);
+  --color-a-hover: var(--a-hover);
+  --color-a-link: var(--a-link);
+  --color-t-ok: var(--t-ok);
+  --color-t-warn: var(--t-warn);
+  --color-t-bad: var(--t-bad);
+  --color-t-info: var(--t-info);
+  --color-t-muted: var(--t-muted);
+}
+
+@layer base {
+  body {
+    @apply bg-a-bg font-sans text-a-ink antialiased;
+  }
+  button { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  input::placeholder, textarea::placeholder { color: var(--a-muted); }
+}

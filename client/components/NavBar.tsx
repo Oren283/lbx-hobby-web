@@ -1,0 +1,76 @@
+"use client";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Menu, PhoneCall } from "lucide-react";
+import { CATEGORIES } from "@/lib/data";
+
+const LINKS: [string, string][] = [
+  ["Trang chủ", "/"],
+  ["Sản phẩm", "/danh-muc/tat-ca"],
+  ["Hàng mới về", "/danh-muc/hang-moi-ve"],
+  ["Hàng Order", "/danh-muc/hang-order"],
+  ["Tin tức", "/tin-tuc"],
+  ["Hệ Thống Cửa Hàng", "/cua-hang"],
+  ["Kiểm tra đơn hàng", "/tai-khoan/don-hang"],
+];
+
+/** Thanh menu đỏ 60px dưới header (Shared.jsx → NavBar). */
+export function NavBar() {
+  const [open, setOpen] = useState(false);
+  const path = usePathname();
+  useEffect(() => setOpen(false), [path]);
+  const roots = CATEGORIES.filter((c) => !c.parent && c.showInMenu);
+  return (
+    <div className="relative z-30 bg-brand">
+      <div className="mx-auto flex h-[52px] max-w-page items-center gap-7 px-3.5 md:h-[60px] md:pr-4">
+        <button onClick={() => setOpen(!open)} className="flex shrink-0 items-center gap-3 text-white md:w-[260px] md:gap-5 2xl:w-[410px]" aria-expanded={open}>
+          <Menu size={26} />
+          <span className="hidden whitespace-nowrap text-[17px] font-medium sm:inline">Danh mục sản phẩm</span>
+        </button>
+        <nav className="no-scrollbar flex flex-1 items-center gap-7 overflow-x-auto 2xl:gap-[50px]">
+          {LINKS.map(([l, href]) => (
+            <Link key={href} href={href} className="shrink-0 whitespace-nowrap text-[15px] font-medium text-white transition-opacity hover:opacity-80 md:text-[17px]">
+              {l}
+            </Link>
+          ))}
+        </nav>
+        <a href="tel:0326186094" className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap text-[17px] text-white 2xl:flex">
+          <PhoneCall size={20} /> Hotline: <b className="font-bold">0326186094</b>
+        </a>
+      </div>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-0" onClick={() => setOpen(false)} />
+          <div className="absolute left-0 right-0 top-full z-10 mx-auto max-w-page px-3.5">
+            <div className="w-full max-w-[410px] rounded-b-card bg-white py-2 shadow-card ring-1 ring-line">
+              {roots.map((c) => {
+                const kids = CATEGORIES.filter((k) => k.parent === c.id && k.showInMenu);
+                return (
+                  <div key={c.id} className="group relative">
+                    <Link href={`/danh-muc/${c.slug}`} className="flex items-center justify-between px-5 py-3 text-[15px] text-gray-700 hover:bg-page hover:text-brand">
+                      {c.name}
+                      {kids.length > 0 && <ChevronRight size={16} />}
+                    </Link>
+                    {kids.length > 0 && (
+                      <div className="hidden pb-1 pl-8 group-hover:block">
+                        {kids.map((k) => (
+                          <Link key={k.id} href={`/danh-muc/${k.slug}`} className="block py-1.5 text-sm text-gray-500 hover:text-brand">
+                            {k.name}
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <Link href="/danh-muc/tat-ca" className="flex items-center gap-1 border-t border-line px-5 py-3 text-sm text-accent">
+                Xem tất cả sản phẩm <ChevronDown size={14} className="-rotate-90" />
+              </Link>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

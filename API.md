@@ -1,0 +1,911 @@
+# LBX HOBBY API Specification (v1)
+
+This is the contract between the two frontends (`client/` storefront, `admin/` back office) and the **Node.js + MongoDB backend**, which is not implemented yet. Both frontends talk to the **same** backend.
+
+- Status: **draft, frontends are not wired yet.** Both apps still run on mock data and localStorage (`*/lib/store.tsx`). Each has a ready-made HTTP client in `*/lib/api.ts`.
+- Frontend rule: when integrating, replace store actions with calls to these endpoints **without changing the store context interface** (`Shop` in client, `Admin` in admin), so pages and components stay untouched.
+- Backend rule: the server is the source of truth for prices, stock, totals, promo validity, permissions and audit logging. Never trust values computed by the browser.
+
+---
+
+## Contents
+
+1. [Conventions](#1-conventions)
+2. [Data models](#2-data-models)
+3. [Authentication](#3-authentication)
+4. [Authorization (admin roles)](#4-authorization-admin-roles)
+5. [Errors](#5-errors)
+6. [Storefront endpoints](#6-storefront-endpoints-client)
+7. [Admin endpoints](#7-admin-endpoints-admin)
+8. [Business rules](#8-business-rules)
+9. [Frontend integration map](#9-frontend-integration-map)
+10. [MongoDB notes](#10-mongodb-notes)
+
+---
+
+## 1. Conventions
+
+### 1.1 Base URL and versioning
+
+```
+{API_ORIGIN}/api/v1
+```
+
+| Environment | Value |
+|---|---|
+| Local backend | `http://localhost:4000/api/v1` |
+| Production (example) | `https://api.lbxhobby.vn/api/v1` |
+
+Both frontends read it from `NEXT_PUBLIC_API_URL`. Breaking changes go to `/api/v2`. Adding optional fields is not a breaking change.
+
+Route groups:
+
+| Prefix | Used by | Auth |
+|---|---|---|
+| `/auth/*`, `/me/*` | client | customer JWT |
+| everything else without `/admin` (`/products`, `/orders`, …) | client | public, optional customer JWT |
+| `/admin/*` | admin | staff JWT + role permission |
+| `/webhooks/*` | payment provider (server-to-server) | signature |
+
+### 1.2 Format
+
+- JSON only (`Content-Type: application/json; charset=utf-8`), UTF-8. Vietnamese text is stored as-is.
+- Field names use **camelCase**.
+- **Money** is an integer number of VND, with no decimals (`8091000` = 8.091.000₫).
+- **Dates** are ISO 8601 UTC strings (`"2026-11-23T03:42:00.000Z"`). The frontends display them as `dd/mm/yyyy hh:mm` in `Asia/Ho_Chi_Minh` (`fromIso()` in `lib/api.ts`). Date-only fields such as a promo's `expiresAt` are also ISO. The server treats a promo as valid until 23:59:59 Vietnam time on that day.
+- **IDs**: MongoDB `_id` is exposed as `id` (a string ObjectId). `_id` and `__v` are never returned.
+- **Natural keys** are used in URLs where the UI already uses them, and they are unique:
+
+| Resource | URL key |
+|---|---|
+| Product | `sku` (admin), `slug` (storefront) |
+| Order | `code` (e.g. `WEB13531`) |
+| Post | `slug` |
+| Promo | `code` |
+| Category | `slug` (storefront), `id` (admin) |
+| Others | `id` |
+
+### 1.3 Response envelope
+
+Single resource:
+```json
+{ "data": { ... } }
+```
+
+List:
+```json
+{
+  "data": [ ... ],
+  "meta": { "page": 1, "limit": 20, "total": 134, "totalPages": 7 }
+}
+```
+
+`204 No Content` has no body.
+
+### 1.4 Pagination, sorting, filtering
+
+| Query | Default | Notes |
+|---|---|---|
+| `page` | `1` | 1-based |
+| `limit` | `20` | max `100`. Admin tables may send `limit=100` and page from there |
+| `sort` | per endpoint | field name, `-field` for descending, e.g. `sort=-createdAt` |
+| `q` | — | case-insensitive and **accent-insensitive** text search. Fields searched are listed per endpoint |
+| list filters | — | comma-separated for multiple values: `status=PENDING,PROCESSING` |
+
+### 1.5 Enum values
+
+The API uses **English uppercase codes**, and the UI shows Vietnamese labels. The mapping tables live in `*/lib/api.ts` (`SHIP_FROM_API`, …).
+
+| Enum | API value → UI label |
+|---|---|
+| `ShipStatus` | `PENDING` Chờ xác nhận · `PROCESSING` Đang xử lý · `SHIPPING` Đang giao · `DELIVERED` Đã giao hàng · `CANCELLED` Đã hủy |
+| `PayStatus` | `UNPAID` Chờ thanh toán · `PAID` Đã thanh toán · `REFUNDED` Hoàn tiền |
+| `PaymentMethod` | `VIETQR` Thanh toán qua Techcombank VietQR Pro · `COD` Thanh toán khi nhận hàng (COD) |
+| `DeliveryMethod` | `SHIP` Ship tận nơi · `PICKUP` Nhận tại cửa hàng |
+| `ProductStatus` | `ACTIVE` Đang bán · `HIDDEN` Ẩn · `DISCONTINUED` Ngừng bán |
+| `ReviewStatus` | `PENDING` Chờ duyệt · `APPROVED` Đã duyệt · `HIDDEN` Ẩn |
+| `PostStatus` | `PUBLISHED` Đã đăng · `DRAFT` Nháp · `SCHEDULED` Lên lịch |
+| `PromoType` | `PERCENT` · `AMOUNT` · `FREESHIP` |
+| `PromoStatus` | `ACTIVE` Hoạt động · `PAUSED` Tạm dừng · `EXPIRED` Hết hạn |
+| `StoreStatus` | `OPEN` Mở cửa · `CLOSED` Đóng cửa |
+| `SupplierStatus` | `ACTIVE` Đang hợp tác · `INACTIVE` Ngừng hợp tác |
+| `StockDir` | `IN` · `OUT` · `ADJ` |
+| `StockMoveType` | `PURCHASE` Nhập mua · `SALE` Xuất bán · `RETURN` Khách trả hàng · `STOCKTAKE` Kiểm kho |
+| `Role` | `owner` Chủ shop · `manager` Quản lý · `sales` Nhân viên bán hàng · `warehouse` Kho / giao hàng · `editor` Biên tập tin tức |
+
+### 1.6 CORS and cookies
+
+- Allowed origins come from an env list, e.g. `CORS_ORIGINS=http://localhost:3000,http://localhost:3001,https://shop.lbxhobby.vn,https://admin.lbxhobby.vn`. Set `credentials: true`.
+- Refresh-token cookies are `HttpOnly; Secure; SameSite=Lax`. In production, put the API on a subdomain of the same site (`api.lbxhobby.vn`) so cookies are first-party. Locally, `localhost` ports count as the same site.
+
+### 1.7 Rate limiting
+
+Apply per-IP limits to `POST /auth/login`, `/auth/register`, `/admin/auth/login`, `POST /orders`, `POST /checkout/quote` and `POST /products/:slug/reviews`. Over the limit, return `429 RATE_LIMITED` with a `Retry-After` header.
+
+---
+
+## 2. Data models
+
+Each model shows its MongoDB collection and the JSON shape the API returns. Fields marked *(admin)* are **never** sent to `/` storefront endpoints.
+
+### 2.1 Product: `products`
+
+```ts
+{
+  id: string;
+  sku: string;              // unique, uppercase, e.g. "MB0355"
+  slug: string;             // unique, slugify(name).slice(0,80) + "-" + sku.toLowerCase()
+  name: string;
+  brand: string;
+  category: string;         // slug of a category (usually a leaf)
+  price: number;            // VND
+  oldPrice?: number;        // strike-through price, > price
+  images: string[];         // absolute URLs; [] → UI shows placeholder
+  description?: string;     // HTML or markdown
+  isNew: boolean;           // "Hàng mới về"
+  featured: boolean;        // home page carousel
+  isPreorder: boolean;      // "[ HÀNG ORDER ]" (today derived from the name; store it explicitly)
+  status: ProductStatus;
+  sold: number;
+  available: number;        // storefront: sellable qty = stock − held (see §8.3)
+  ratingAvg: number;        // approved reviews only
+  ratingCount: number;
+  createdAt: string; updatedAt: string;
+
+  // (admin) only
+  cost: number;             // last purchase unit cost (moving value used in inventory)
+  stock: number;            // physical stock on hand
+  minStock: number;         // low-stock threshold (default 3)
+  held?: number;            // returned by inventory endpoints
+}
+```
+
+### 2.2 Category: `categories`
+
+```ts
+{ id: string; slug: string; name: string; parent?: string /* category id */; visible: boolean; showInMenu: boolean; sortOrder: number; productCount?: number /* admin list */ }
+```
+There are two levels: a root category plus its children. The storefront only receives `visible: true` categories.
+
+### 2.3 Order: `orders`
+
+```ts
+{
+  id: string;
+  code: string;             // unique, "WEB" + sequential number (see §8.6)
+  createdAt: string;        // UI "date"
+  customer: { name: string; phone: string; email: string; customerId?: string };
+  method: "SHIP" | "PICKUP";
+  address: string;          // full text address when SHIP, "" when PICKUP
+  province: string;         // when SHIP, used for shipping fee
+  storeId?: string;         // when PICKUP
+  payment: "VIETQR" | "COD";
+  paid: PayStatus;
+  ship: ShipStatus;
+  carrier?: string;         // "GHN" | "GHTK" | "Viettel Post" | "J&T"
+  track: string;            // tracking number, required when moving to SHIPPING
+  note: string;             // customer note
+  promoCode?: string;
+  items: { sku: string; name: string; price: number; qty: number }[];   // name/price are snapshots
+  subtotal: number;
+  discount: number;
+  fee: number;              // shipping fee
+  total: number;            // max(0, subtotal − discount) + fee
+  stockOut: boolean;        // (admin) stock already deducted for this order
+  log: { t: string; msg: string; by: string }[];  // timeline, append-only
+  cancelReason?: string;
+}
+```
+The storefront receives the same shape without `stockOut`. `log` entries authored by staff show only the staff member's display name.
+
+### 2.4 Customer: `customers`
+
+```ts
+{ id: string; name: string; email: string /* unique, lowercase */; phone?: string; createdAt: string;
+  wishlist: string[] /* skus */;
+  // (admin) aggregated
+  orders?: number; spent?: number /* non-cancelled totals */; lastOrderAt?: string; tier?: "VIP" | "Thân thiết" | "Mới" }
+```
+`passwordHash` (bcrypt or argon2) is stored but never returned. Guests who check out without an account appear in admin customer lists, grouped by phone (§7.9).
+
+### 2.5 Review: `reviews`
+
+```ts
+{ id: string; sku: string; productName?: string /* admin */; user: string /* display name */; email: string; customerId?: string;
+  star: 1|2|3|4|5; text: string; createdAt: string; status: ReviewStatus; reply: string }
+```
+
+### 2.6 Promo: `promos`
+
+```ts
+{ id: string; code: string /* unique, uppercase */; type: "PERCENT"|"AMOUNT"|"FREESHIP"; value: number /* % or VND, 0 for FREESHIP */;
+  minOrder: number; used: number; limit: number /* 0 = unlimited */; expiresAt: string; status: PromoStatus }
+```
+
+### 2.7 Post (news): `posts`
+
+```ts
+{ id: string; slug: string; title: string; excerpt: string; body: string[] /* paragraphs */; cover?: string;
+  status: PostStatus; publishAt: string /* UI "date"; SCHEDULED posts go live at this time */; author: string }
+```
+
+### 2.8 Store (branch): `stores`
+
+```ts
+{ id: string; name: string; province: string; address: string; phone: string; mapQuery: string; status: StoreStatus }
+```
+
+### 2.9 Supplier: `suppliers` *(admin only)*
+
+```ts
+{ id: string; code: string /* unique, "NCC001" */; name: string; contact: string; phone: string; email: string; address: string; status: SupplierStatus }
+```
+
+### 2.10 Stock move: `stock_moves` *(admin only, append-only)*
+
+```ts
+{ id: string; slip: string /* PN0012 import, XK3528 sale out, TH… return, KK0004 stocktake */; createdAt: string;
+  dir: "IN"|"OUT"|"ADJ"; type: StockMoveType; sku: string; qty: number /* signed: + in, − out */; unitCost: number;
+  note: string /* supplier code, order code or free text */; by: string; supplierId?: string; orderCode?: string }
+```
+
+### 2.11 Staff: `staff` *(admin only)*
+
+```ts
+{ id: string; name: string; email: string /* unique */; phone: string; role: Role; active: boolean; createdAt: string; lastLoginAt?: string }
+```
+
+### 2.12 Audit log: `audit_logs` *(admin only, append-only, written by the server)*
+
+```ts
+{ id: string; t: string; by: string /* staff name */; staffId?: string; action: string /* "Hủy đơn", "Nhập kho", … */;
+  target: string /* "Đơn hàng", "Sản phẩm", … */; detail: string; ip?: string }
+```
+The `action` and `target` strings are the Vietnamese ones the admin UI already writes (see each `audit(...)` call in `admin/app/(panel)/**`). Keep using them so `/nhat-ky` filters keep working.
+
+---
+
+## 3. Authentication
+
+There are two separate realms with different secrets, token audiences and cookies. A customer token never works on `/admin/*`, and a staff token never works on `/me/*`.
+
+| | Customer (client) | Staff (admin) |
+|---|---|---|
+| Login | `POST /auth/login` | `POST /admin/auth/login` |
+| Access token | JWT, `aud: "customer"`, 15 min | JWT, `aud: "staff"`, 15 min |
+| Refresh token | cookie `lbx_rt`, path `/api/v1/auth`, 30 days | cookie `lbx_adm_rt`, path `/api/v1/admin/auth`, 12 h |
+| Header | `Authorization: Bearer <accessToken>` | same |
+
+Access token payload: `{ sub: id, aud, role? /* staff */, iat, exp }`.
+
+Flow (implemented in `lib/api.ts`):
+1. Login returns `{ accessToken, user }` and sets the refresh cookie.
+2. The frontend keeps `accessToken` in memory and sends it as a Bearer token.
+3. On `401 TOKEN_EXPIRED`, call `POST /…/auth/refresh` once (the cookie is sent automatically), then retry the request.
+4. On page load, call refresh. Success restores the session, and failure means logged out. This replaces the `ready` flag that today waits for localStorage.
+5. Refresh tokens are rotated on each refresh and stored hashed (`refresh_tokens` collection). Logout revokes them.
+
+Passwords: at least 8 characters. Hash with bcrypt (cost 12) or argon2id. When a staff member is deactivated (`active: false`), all of their refresh tokens are revoked and later requests return `403 ACCOUNT_DISABLED`.
+
+---
+
+## 4. Authorization (admin roles)
+
+Permissions are keyed by **admin page** (`AdminPage`). This matrix must match `ROLES` in `admin/lib/data.ts`:
+
+| Page key | owner | manager | sales | warehouse | editor |
+|---|:-:|:-:|:-:|:-:|:-:|
+| `dashboard` | ✓ | ✓ | ✓ | | |
+| `orders` | ✓ | ✓ | ✓ | ✓ | |
+| `products` | ✓ | ✓ | | ✓ | |
+| `categories` | ✓ | ✓ | | ✓ | |
+| `inventory` | ✓ | ✓ | | ✓ | |
+| `suppliers` | ✓ | ✓ | | ✓ | |
+| `news` | ✓ | ✓ | | | ✓ |
+| `customers` | ✓ | ✓ | ✓ | | |
+| `reviews` | ✓ | ✓ | ✓ | | |
+| `stores` | ✓ | ✓ | | | ✓ |
+| `promos` | ✓ | ✓ | ✓ (read-only) | | |
+| `staff` | ✓ | | | | |
+| `audit` | ✓ | ✓ | | | |
+| `profile` | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+Action-level rules that go beyond page access. These are already enforced in the UI and **must** also be enforced on the server:
+
+| Action | Allowed roles |
+|---|---|
+| Confirm a new order (`PENDING → PROCESSING`) | owner, manager, sales (**not** warehouse) |
+| Other shipping transitions | anyone with `orders` |
+| Cancel an order | owner, manager, sales |
+| Mark paid / refund | owner, manager, sales |
+| Create, update or delete promos | owner, manager (sales is read-only) |
+| Reset demo data (`ho-so`) | owner (demo only, removed with the backend) |
+
+Backend implementation: use `requireStaff()` middleware, then `requirePage("orders")`, then optional `requireRole([...])`. A missing token gives `401 UNAUTHENTICATED`. A role without access gives `403 FORBIDDEN`. Each admin endpoint below lists its **Perm**.
+
+Expose the matrix to the UI through `GET /admin/roles` so the admin app could drop its hard-coded copy later.
+
+---
+
+## 5. Errors
+
+Every non-2xx response has this shape:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Dữ liệu không hợp lệ.",
+    "details": { "fields": { "email": "Email không hợp lệ.", "items[0].qty": "Số lượng phải ≥ 1." } }
+  }
+}
+```
+
+- `message` is in **Vietnamese** and safe to show directly in the UI. The frontends already show strings like "Email hoặc mật khẩu không đúng.".
+- `details.fields` maps request paths to messages, so a form can show them inline.
+- Never leak stack traces. Log them server-side together with a `requestId`, and also return that id in the `X-Request-Id` header.
+
+| HTTP | code | When | Example message |
+|---|---|---|---|
+| 400 | `VALIDATION_ERROR` | body or query fails the schema (use zod/joi) | Dữ liệu không hợp lệ. |
+| 400 | `BAD_REQUEST` | malformed JSON, invalid id | Yêu cầu không hợp lệ. |
+| 401 | `UNAUTHENTICATED` | missing or invalid token | Vui lòng đăng nhập. |
+| 401 | `TOKEN_EXPIRED` | access token expired, so refresh | Phiên đăng nhập đã hết hạn. |
+| 401 | `INVALID_CREDENTIALS` | wrong email or password | Email hoặc mật khẩu không đúng. |
+| 403 | `FORBIDDEN` | role not allowed | Bạn không có quyền thực hiện thao tác này. |
+| 403 | `ACCOUNT_DISABLED` | staff `active: false` | Tài khoản đã bị khóa. |
+| 404 | `NOT_FOUND` | resource missing or not visible | Không tìm thấy dữ liệu. |
+| 409 | `CONFLICT` | unique key taken (sku, slug, code, email) | Mã SKU đã tồn tại. |
+| 409 | `EMAIL_TAKEN` | register with an existing email | Email đã được đăng ký. |
+| 409 | `INVALID_TRANSITION` | order status change not allowed | Không thể chuyển trạng thái đơn hàng. |
+| 409 | `IN_USE` | deleting a category that still has products or children | Danh mục còn sản phẩm hoặc danh mục con, không thể xóa. |
+| 409 | `VERSION_CONFLICT` | optimistic lock failed (`If-Match` / `version`) | Dữ liệu đã được người khác cập nhật, vui lòng tải lại. |
+| 422 | `OUT_OF_STOCK` | qty > available. `details.items: [{sku, available}]` | Sản phẩm không đủ hàng. |
+| 422 | `PRICE_CHANGED` | checkout price differs from the current price | Giá sản phẩm đã thay đổi. |
+| 422 | `PROMO_NOT_FOUND` | | Mã giảm giá không tồn tại. |
+| 422 | `PROMO_EXPIRED` | status ≠ ACTIVE or past `expiresAt` | Mã giảm giá đã hết hạn. |
+| 422 | `PROMO_EXHAUSTED` | `limit` reached | Mã giảm giá đã hết lượt sử dụng. |
+| 422 | `PROMO_MIN_ORDER` | subtotal < minOrder | Đơn hàng tối thiểu 500.000₫ để dùng mã này. |
+| 422 | `TRACKING_REQUIRED` | moving to SHIPPING without `track` | Cần nhập mã vận đơn trước khi giao. |
+| 422 | `ORDER_NOT_CANCELLABLE` | customer cancels after PENDING | Đơn hàng đã được xử lý, không thể hủy. |
+| 429 | `RATE_LIMITED` | | Bạn thao tác quá nhanh, vui lòng thử lại sau. |
+| 500 | `INTERNAL` | unexpected | Có lỗi xảy ra, vui lòng thử lại. |
+
+---
+
+## 6. Storefront endpoints (client)
+
+`Auth: —` means public. `optional` means the endpoint behaves differently when a customer token is sent. `customer` means it requires a customer token.
+
+### 6.1 Auth and account
+
+#### `POST /auth/register`. Auth: —
+```json
+// request
+{ "name": "Minh Cường", "email": "khach@lbxhobby.vn", "phone": "0364716708", "password": "12345678" }
+// 201
+{ "data": { "accessToken": "eyJ…", "user": { "id": "…", "name": "Minh Cường", "email": "khach@lbxhobby.vn", "phone": "0364716708" } } }
+```
+Validation: `name` 1–100 chars, valid `email` (lowercased), `phone` optional (VN format `^0\d{9,10}$`), `password` ≥ 8. Errors: `409 EMAIL_TAKEN`, `400 VALIDATION_ERROR`. Sets the `lbx_rt` cookie.
+
+#### `POST /auth/login`. Auth: —
+`{ "email", "password" }` → `200 { data: { accessToken, user } }` and sets the `lbx_rt` cookie. Errors: `401 INVALID_CREDENTIALS`.
+
+#### `POST /auth/refresh`. Auth: cookie `lbx_rt`
+→ `200 { data: { accessToken, user } }` and rotates the cookie. Errors: `401 UNAUTHENTICATED`.
+
+#### `POST /auth/logout`. Auth: cookie
+→ `204`. Revokes the refresh token and clears the cookie.
+
+#### `GET /me`. Auth: customer
+→ `{ data: User }` where `User = { id, name, email, phone? }`.
+
+#### `PATCH /me`. Auth: customer
+`{ "name"?, "phone"? }` → `{ data: User }`. The email can't be changed.
+
+#### `PATCH /me/password`. Auth: customer
+`{ "currentPassword", "newPassword" }` → `204`. Errors: `401 INVALID_CREDENTIALS`. Revokes the account's other sessions.
+
+### 6.2 Catalog
+
+#### `GET /categories`. Auth: —
+Returns all `visible` categories sorted by `sortOrder`, as a flat list. The UI builds the tree from `parent`.
+```json
+{ "data": [ { "id": "c1", "slug": "bandai-hobby", "name": "BANDAI HOBBY", "showInMenu": true }, { "id": "c2", "slug": "hg", "name": "HG ( High Grade ) Bandai", "parent": "c1", "showInMenu": true } ] }
+```
+
+#### `GET /products`. Auth: —
+Lists only products with `status: ACTIVE` whose category is visible.
+
+| Query | Meaning |
+|---|---|
+| `category` | category slug, **includes child categories**. Special values: `tat-ca` (all), `hang-moi-ve` (`isNew`), `hang-order` (`isPreorder`) |
+| `q` | search in name, brand and sku |
+| `brand` | comma list |
+| `minPrice`, `maxPrice` | VND |
+| `inStock` | `true` → `available > 0` |
+| `featured`, `isNew` | `true` |
+| `skus` | comma list. Used to refresh cart lines (max 100) |
+| `sort` | `newest` (default) · `price_asc` · `price_desc` · `bestselling` (`-sold`) · `name` |
+| `page`, `limit` | §1.4 |
+
+Response: `Paged<ProductPublic>` plus filter facets for the category page sidebar:
+```json
+{
+  "data": [ { "sku": "MB0355", "slug": "…-mb0355", "name": "…", "brand": "Bandai Spirits", "category": "metal-build",
+              "price": 8091000, "oldPrice": 9300000, "images": [], "isNew": false, "featured": true, "isPreorder": true,
+              "status": "ACTIVE", "sold": 4, "available": 12, "ratingAvg": 5, "ratingCount": 1 } ],
+  "meta": { "page": 1, "limit": 20, "total": 9, "totalPages": 1,
+            "facets": { "brands": [ { "name": "Bandai Spirits", "count": 5 } ], "price": { "min": 200000, "max": 15500000 } } }
+}
+```
+
+#### `GET /products/:slug`. Auth: —
+→ `{ data: ProductPublic & { description, categoryPath: [{slug,name}] } }`. Returns `404` if the product isn't ACTIVE.
+
+#### `GET /products/:slug/related`. Auth: —
+`?limit=4` → `{ data: ProductPublic[] }` with products from the same parent category, excluding this one.
+
+#### `GET /products/:slug/similar-price`. Auth: —
+`?limit=4` → products priced within ±60% of this one.
+
+#### `GET /products/:slug/availability`. Auth: —
+→ `{ data: { sku, available, stores: [{ storeId, name, available }] } }`. The second part covers the "Chi nhánh còn hàng" box. Until stock is tracked per store, `stores[].available` equals `available` for every `OPEN` store.
+
+### 6.3 Reviews
+
+#### `GET /products/:slug/reviews`. Auth: optional
+→ `Paged<Review>` with `APPROVED` reviews, newest first. When a customer token is sent, the response also includes that customer's own `PENDING` reviews (the UI shows them with a "chờ duyệt" label). Also returns `meta.summary: { avg, count, byStar: {5: n, …} }`.
+
+#### `POST /products/:slug/reviews`. Auth: optional
+```json
+{ "star": 5, "text": "Khớp chắc, nhựa đẹp.", "name": "Hoàng Long" }
+```
+`name` is required only for guests. For logged-in customers the server takes the name and email from the account. → `201 { data: Review }` with `status: "PENDING"`. Validation: `star` is 1–5, `text` 1–2000 chars.
+
+### 6.4 Content
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/posts` | `PUBLISHED`, plus `SCHEDULED` posts whose `publishAt ≤ now`. `?page&limit`. Sorted `-publishAt`. Omits `body` |
+| `GET` | `/posts/:slug` | full post. `404` when not published |
+| `GET` | `/stores` | all stores (UI shows the status). Sorted by `province`, then `name` |
+
+### 6.5 Checkout
+
+The cart stays **in the browser** (localStorage `lbx-cart`, lines `{sku, qty}`). The server never stores carts. It validates them at quote and order time.
+
+#### `POST /checkout/quote`. Auth: optional
+Recalculates the totals the checkout page shows. Call it when items, delivery method, province or promo change.
+```json
+// request
+{ "items": [ { "sku": "BDI2190", "qty": 1 } ], "method": "SHIP", "province": "TP Hồ Chí Minh", "promoCode": "BLACKFRIDAY" }
+// 200
+{ "data": {
+    "items": [ { "sku": "BDI2190", "name": "…", "price": 1150000, "qty": 1, "available": 6, "lineTotal": 1150000 } ],
+    "subtotal": 1150000,
+    "promo": { "code": "BLACKFRIDAY", "type": "PERCENT", "discount": 230000, "freeShip": false },
+    "discount": 230000, "shipFee": 29000, "fee": 29000, "total": 949000 } }
+```
+- If the promo is invalid, return the matching `422 PROMO_*` error. The UI shows the message under the code input.
+- If any qty is more than `available`, return `422 OUT_OF_STOCK` with `details.items`.
+- Rules: §8.4 (shipping fee), §8.5 (promo).
+
+#### `POST /orders`. Auth: optional
+Guest checkout is allowed. When a customer token is sent, the order is linked to that account via `customer.customerId`.
+```json
+{
+  "items": [ { "sku": "BDI2190", "qty": 1, "price": 1150000 } ],
+  "customer": { "name": "Hoàng Long", "phone": "0901234567", "email": "hoanglong@gmail.com" },
+  "method": "SHIP",
+  "province": "TP Hồ Chí Minh",
+  "address": "45 Lê Văn Việt, TP Thủ Đức, TP Hồ Chí Minh",
+  "storeId": null,
+  "payment": "VIETQR",
+  "promoCode": "BLACKFRIDAY",
+  "note": "Gọi trước khi giao"
+}
+```
+→ `201 { data: Order & { accessKey: string, payment: { vietqr?: { bin, account, accountName, amount, addInfo, qrUrl } } } }`
+
+- `price` is the price the customer saw. If it differs from the current price, return `422 PRICE_CHANGED` with `details.items` so the UI can refresh the quote.
+- Do everything in **one MongoDB transaction**: re-validate stock and promo, compute totals, allocate the order code, insert the order with `ship: PENDING`, `paid: UNPAID`, and log `"Đơn hàng được tạo từ website"` by `"Hệ thống"`, then increment `promo.used`. Stock is **not** deducted here. It becomes "held" (§8.3).
+- `accessKey` is a random 32-char token stored hashed on the order. It lets guests open the success page and look the order up later.
+- VietQR: `qrUrl = https://img.vietqr.io/image/{bin}-{account}-compact2.png?amount={total}&addInfo={code}&accountName=…`. The bank details come from server env, replacing the hard-coded `BANK` in `client/app/thanh-toan/page.tsx`.
+- Validation: `items` 1–50 lines and `qty` ≥ 1. `customer.name`, `phone` (VN) and `email` are required. `province` and `address` are required when `SHIP`, and `storeId` (an OPEN store) is required when `PICKUP`. `note` ≤ 500 chars.
+
+#### `GET /orders/:code`. Auth: optional
+Used by `/dat-hang-thanh-cong/[code]`. Requires **either** `?key=<accessKey>` **or** a customer token that owns the order. Otherwise returns `404`, never `403`, so order codes can't be enumerated. → `{ data: Order }`.
+
+### 6.6 My orders and wishlist
+
+| Method | Path | Auth | Request | Response |
+|---|---|---|---|---|
+| `GET` | `/me/orders` | customer | `?status=PENDING,…&page&limit`, sorted `-createdAt` | `Paged<Order>` |
+| `GET` | `/me/orders/:code` | customer | | `Order` (`404` if not owner) |
+| `POST` | `/me/orders/:code/cancel` | customer | `{ "reason": "Đổi ý" }` (1–200 chars) | `Order` |
+| `GET` | `/me/wishlist` | customer | | `ProductPublic[]` |
+| `PUT` | `/me/wishlist/:sku` | customer | | `204` (idempotent) |
+| `DELETE` | `/me/wishlist/:sku` | customer | | `204` |
+
+Cancel rules: only when `ship === PENDING`, otherwise `422 ORDER_NOT_CANCELLABLE`. The server sets `CANCELLED` and `cancelReason`, and appends a log entry `"Khách hủy đơn: {reason}"` by `"Khách hàng"`. If the order was already paid, it stays `PAID` until staff refund it.
+
+Order ownership: an order belongs to a customer when `customer.customerId` matches, **or** when `customer.email` equals the account email (case-insensitive). The second rule lets orders placed as a guest show up after the customer registers.
+
+Wishlist for guests: the UI keeps it in localStorage. After login, the client should `PUT` each local sku and then clear the local list.
+
+### 6.7 Payment webhook (server-to-server)
+
+#### `POST /webhooks/vietqr`
+This is called by the bank or payment gateway, not by the frontends. Verify the HMAC signature header (`X-Signature`, secret in env), then match on `addInfo` = order code and the amount. If `amount ≥ total` and the order is `UNPAID`, set it to `PAID`, append `"VietQR: nhận {amount}₫"` by `"Webhook"`, and write an audit entry. The endpoint must be idempotent on the provider's transaction id. Respond `200 { "ok": true }`.
+
+---
+
+## 7. Admin endpoints (admin)
+
+Every endpoint needs a staff token. **Perm** is the page key from §4. Every successful mutation writes an audit log entry on the server (§8.8). The admin UI must not write audit entries itself once integrated.
+
+### 7.1 Auth and profile
+
+| Method | Path | Perm | Request | Response |
+|---|---|---|---|---|
+| `POST` | `/admin/auth/login` | — | `{ email, password }` | `{ accessToken, user: Staff }` and sets cookie `lbx_adm_rt`. `401 INVALID_CREDENTIALS`, `403 ACCOUNT_DISABLED` |
+| `POST` | `/admin/auth/refresh` | cookie | | `{ accessToken, user: Staff }` |
+| `POST` | `/admin/auth/logout` | staff | | `204` |
+| `GET` | `/admin/me` | profile | | `Staff & { pages: AdminPage[] }` |
+| `PATCH` | `/admin/me` | profile | `{ name?, phone? }` | `Staff` (audit "Cập nhật hồ sơ") |
+| `PATCH` | `/admin/me/password` | profile | `{ currentPassword, newPassword }` | `204` |
+| `GET` | `/admin/roles` | profile | | `{ [role]: { label, pages } }` |
+
+Login and logout are audited ("Đăng nhập" / "Đăng xuất", target "Tài khoản"). The top-bar **"Xem: …" role switcher** (`loginAs`) is a demo feature. Remove it when integrating, or replace it with an owner-only `POST /admin/auth/impersonate { staffId }` that is audited.
+
+### 7.2 Dashboard
+
+#### `GET /admin/dashboard`. Perm: dashboard
+`?date=2026-11-23` (default: today, VN time)
+```json
+{ "data": {
+  "today": { "revenue": 949000, "orders": 2 },
+  "pending": 2, "shipping": 1, "lowStock": 3,
+  "revenue14d": [ { "date": "2026-11-10", "revenue": 4200000 } ],
+  "recentOrders": [ /* 6 latest Order, summary fields */ ],
+  "topProducts": [ { "sku", "name", "sold", "revenue" } ]
+} }
+```
+Revenue counts orders with `ship ≠ CANCELLED`. `lowStock` counts products with `status ≠ HIDDEN` and `stock ≤ minStock`.
+
+### 7.3 Notifications
+
+#### `GET /admin/notifications`. Perm: profile
+This is the bell in the top bar. It returns only the items the caller's role can act on:
+```json
+{ "data": [ { "kind": "order", "key": "WEB13531", "msg": "Đơn mới WEB13531 · Hoàng Long", "href": "/don-hang/WEB13531" },
+            { "kind": "review", "key": "r3", "msg": "Đánh giá 5★ chờ duyệt của Đỗ Nam", "href": "/danh-gia" },
+            { "kind": "stock", "key": "MB0341", "msg": "Sắp hết (2): …", "href": "/kho-hang" } ] }
+```
+
+### 7.4 Orders
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/orders` | orders | `?q` (code, customer name, phone, email) `&ship=` `&paid=` `&payment=` `&method=` `&from=&to=` (ISO date) `&page&limit&sort=-createdAt`. `meta.counts: { all, PENDING, PROCESSING, SHIPPING, DELIVERED, CANCELLED }` feeds the tabs |
+| `GET` | `/admin/orders/export` | orders | same filters → `text/csv; charset=utf-8` with a BOM (Excel). Columns: Mã đơn, Ngày, Khách hàng, SĐT, Tổng tiền, Thanh toán, Vận chuyển |
+| `GET` | `/admin/orders/:code` | orders | full `Order` including `stockOut` and `log` |
+| `POST` | `/admin/orders/:code/status` | orders | `{ "ship": "SHIPPING", "carrier": "GHN", "track": "143373099120" }`. See §8.1 and §8.2 |
+| `POST` | `/admin/orders/:code/payment` | orders + role owner/manager/sales | `{ "paid": "PAID" }` or `{ "paid": "REFUNDED" }` |
+| `POST` | `/admin/orders/:code/cancel` | orders + role owner/manager/sales | `{ "reason"?: string }` |
+| `POST` | `/admin/orders/:code/notes` | orders | `{ "note": "Khách hẹn chiều" }`. Appends log `"Ghi chú: …"` |
+| `GET` | `/admin/orders/:code/invoice` | orders | `text/html` printable invoice (optional. The UI can keep rendering it locally) |
+
+Every one of these returns the updated `{ data: Order }`. Log messages, with the staff name as `by`:
+
+| Change | Log `msg` | Audit `action` |
+|---|---|---|
+| PENDING → PROCESSING | `Xác nhận đơn` | Cập nhật vận chuyển |
+| PROCESSING → SHIPPING | `Giao cho vận chuyển · {carrier} {track}` | Cập nhật vận chuyển |
+| PROCESSING → DELIVERED (pickup) | `Khách đã nhận hàng` | Cập nhật vận chuyển |
+| SHIPPING → DELIVERED | `Đánh dấu đã giao` | Cập nhật vận chuyển |
+| cancel | `Đơn hàng đã bị hủy` (+ ` · {reason}`) | Hủy đơn |
+| PAID | `Xác nhận đã thu {total}₫` | Cập nhật thanh toán |
+| REFUNDED | `Hoàn tiền {total}₫` | Cập nhật thanh toán |
+| note | `Ghi chú: {note}` | Ghi chú đơn |
+
+Payment rules: `UNPAID → PAID` only while `ship ≠ CANCELLED`. `PAID → REFUNDED` only when `ship === CANCELLED`. Anything else returns `409 INVALID_TRANSITION`.
+
+### 7.5 Products
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/products` | products | `?q` (name, sku) `&category` (includes children) `&status` `&stock=in,low,out` `&page&limit&sort`. Returns full `Product` with admin fields |
+| `GET` | `/admin/products/:sku` | products | `Product & { held, available, recentOrders: [...] }` |
+| `POST` | `/admin/products` | products | body = `ProductInput` → `201`. `409 CONFLICT` on a duplicate sku or slug |
+| `PATCH` | `/admin/products/:sku` | products | partial `ProductInput`. Changing `sku` is not allowed |
+| `POST` | `/admin/products/bulk-status` | products | `{ "skus": ["…"], "status": "HIDDEN" }` → `{ data: { updated: n } }` |
+| `POST` | `/admin/products/bulk-delete` | products | `{ "skus": [...] }` → `{ data: { deleted: [skus], discontinued: [skus] } }`. See §8.7 |
+| `DELETE` | `/admin/products/:sku` | products | same rule → `{ data: { result: "deleted" \| "discontinued" } }` |
+| `POST` | `/admin/uploads` | products / news | `multipart/form-data` `file` (jpg/png/webp ≤ 5 MB) → `{ data: { url } }` (S3 or Cloudinary) |
+
+`ProductInput`:
+```ts
+{ sku: string; name: string; slug?: string /* auto from name+sku when omitted */; brand: string; category: string;
+  price: number; oldPrice?: number | null; cost: number; minStock?: number; status: ProductStatus;
+  isNew?: boolean; featured?: boolean; isPreorder?: boolean; images?: string[]; description?: string;
+  stock?: number /* only on create, as opening stock; it records an ADJ move "Tồn đầu kỳ" */ }
+```
+Validation: `price > 0`, `oldPrice` null or greater than `price`, `cost ≥ 0`, `category` must exist. After creation, `stock` can only change through inventory endpoints (§7.7).
+
+### 7.6 Categories
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/categories` | categories | all categories, including hidden, each with `productCount` |
+| `POST` | `/admin/categories` | categories | `{ name, slug?, parent?, visible, showInMenu, sortOrder? }` |
+| `PATCH` | `/admin/categories/:id` | categories | partial. This is also how `visible` / `showInMenu` are toggled |
+| `DELETE` | `/admin/categories/:id` | categories | `409 IN_USE` if the category has products or child categories |
+
+A `parent` must be a root category (2 levels max). Changing a slug updates `product.category` in the same transaction.
+
+### 7.7 Inventory
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/inventory` | inventory | `?q&page&limit` → rows `{ sku, name, stock, held, available, cost, value, minStock, status }`, plus `meta.totalValue = Σ stock × cost` |
+| `GET` | `/admin/stock-moves` | inventory | `?sku` (stock card, "thẻ kho") `&dir&type&from&to&page&limit`, sorted `-createdAt` |
+| `POST` | `/admin/stock/imports` | inventory | purchase receipt, see below |
+| `POST` | `/admin/stock/adjustments` | inventory | stocktake, see below |
+
+Purchase receipt ("Nhập mua"):
+```json
+// request
+{ "supplierId": "…", "lines": [ { "sku": "BDI2318", "qty": 20, "unitCost": 140000 } ], "note": "" }
+// 201
+{ "data": { "slip": "PN0014", "moves": [ StockMove ] } }
+```
+The supplier must be `ACTIVE`. Each line has `qty ≥ 1` and `unitCost ≥ 0`, and skus are unique within the request. Effect, in a transaction: `stock += qty`, `cost = unitCost`, and insert `IN / PURCHASE` moves with `note = supplier.code`. Audit: `Nhập kho` · `Kho hàng` · `{slip} · {supplier} · {n} dòng`.
+
+Stocktake ("Kiểm kho"):
+```json
+{ "sku": "GH0120", "actual": 21, "note": "Lệch kiểm kê cuối tuần" }
+```
+`diff = actual − stock`. If `diff ≠ 0`, set `stock = actual` and insert an `ADJ / STOCKTAKE` move with `qty = diff` and `unitCost = cost`. Audit: `Kiểm kho` · `{slip} · {sku}: {old} → {actual}`. If `diff = 0`, return `200 { data: { slip: null } }` and write nothing.
+
+Slip numbers: prefix plus a zero-padded sequence from the `counters` collection. Prefixes are `PN` (import), `XK` (sale out), `TH` (return), `KK` (stocktake).
+
+### 7.8 Suppliers
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/suppliers` | suppliers | `?q&status`, each with `importCount` |
+| `POST` | `/admin/suppliers` | suppliers | `{ code?, name, contact, phone, email, address, status }`. `code` is auto-generated (`NCC004`) when omitted |
+| `PATCH` | `/admin/suppliers/:id` | suppliers | partial |
+| `DELETE` | `/admin/suppliers/:id` | suppliers | if the supplier has import moves, set it to `INACTIVE` → `{ result: "deactivated" }` (audit "Ngừng hợp tác"). Otherwise delete it → `{ result: "deleted" }` |
+
+### 7.9 Customers
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/customers` | customers | Aggregated from `orders`, grouped by `customer.phone` and merged with registered `customers`. `?q` (name, phone, email) `&tier&sort=-spent&page&limit` |
+| `GET` | `/admin/customers/:key` | customers | `key` = phone. → `{ name, phone, email, registered: boolean, orders, spent, lastOrderAt, tier, recentOrders: Order[] }` |
+
+Tier: `spent ≥ 5.000.000` → `VIP`, `≥ 1.000.000` → `Thân thiết`, otherwise `Mới`. `spent` sums only non-cancelled orders. Implement it with a MongoDB aggregation pipeline, or a materialized `customer_stats` collection updated on order changes.
+
+### 7.10 Reviews
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/reviews` | reviews | `?status&star&sku&q&page&limit`, includes `productName` |
+| `PATCH` | `/admin/reviews/:id` | reviews | `{ status?, reply? }`. Audit "Duyệt đánh giá" / "Ẩn đánh giá" / "Trả lời đánh giá" |
+| `DELETE` | `/admin/reviews/:id` | reviews | `204`. Audit "Xóa đánh giá" |
+
+Recompute the product's `ratingAvg` and `ratingCount` whenever a review's status changes or the review is deleted.
+
+### 7.11 News
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/posts` | news | `?status&q&page&limit` |
+| `GET` | `/admin/posts/:slug` | news | |
+| `POST` | `/admin/posts` | news | `{ title, slug?, excerpt, body: string[], cover?, status, publishAt? }`. `author` = current staff name |
+| `PATCH` | `/admin/posts/:slug` | news | partial. The slug may change (`409` if taken) |
+| `DELETE` | `/admin/posts/:slug` | news | `204` |
+
+`SCHEDULED` posts require a `publishAt` in the future. The storefront query treats them as published once `publishAt ≤ now`, so no cron job is needed.
+
+### 7.12 Stores (branches)
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/stores` | stores | |
+| `POST` | `/admin/stores` | stores | `{ name, province, address, phone, mapQuery, status }` |
+| `PATCH` | `/admin/stores/:id` | stores | partial |
+| `DELETE` | `/admin/stores/:id` | stores | `409 IN_USE` if `PICKUP` orders reference it and are not finished. Otherwise `204` |
+
+### 7.13 Promos
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/promos` | promos | `?status&q`. Each item also gets a computed `effectiveStatus` (`EXPIRED` once past `expiresAt`) |
+| `POST` | `/admin/promos` | promos, role owner/manager | `{ code, type, value, minOrder, limit, expiresAt, status }` |
+| `PATCH` | `/admin/promos/:code` | promos, role owner/manager | partial (code can't change) |
+| `DELETE` | `/admin/promos/:code` | promos, role owner/manager | if `used > 0`, set it to `PAUSED` instead → `{ result: "paused" }` |
+
+Validation: `PERCENT` value is 1–100. `AMOUNT` value > 0. `FREESHIP` value is 0.
+
+### 7.14 Staff
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/staff` | staff | |
+| `POST` | `/admin/staff` | staff | `{ name, email, phone, role, active, password }` → `201 Staff` |
+| `PATCH` | `/admin/staff/:id` | staff | `{ name?, phone?, role?, active? }` |
+| `POST` | `/admin/staff/:id/reset-password` | staff | `{ password }` → `204`. Revokes the staff member's sessions |
+
+Guards: you can't deactivate yourself or change your own role. The last active `owner` can't be demoted or deactivated (`409 CONFLICT`).
+
+### 7.15 Audit log
+
+#### `GET /admin/audit-logs`. Perm: audit
+`?q` (detail) `&action&target&by&from&to&page&limit=50`, sorted `-t`. It's read-only, and there are no endpoints to write or delete entries. Keep at least 365 days (a TTL index is optional).
+
+---
+
+## 8. Business rules
+
+### 8.1 Order status machine
+
+```
+SHIP:    PENDING → PROCESSING → SHIPPING → DELIVERED
+PICKUP:  PENDING → PROCESSING → DELIVERED
+any state except DELIVERED/CANCELLED → CANCELLED
+```
+- Only one step forward at a time, following the transitions above. Anything else returns `409 INVALID_TRANSITION`.
+- `→ SHIPPING` requires a non-empty `track`, otherwise `422 TRACKING_REQUIRED`. `carrier` defaults to `GHN`.
+- `warehouse` can't do `PENDING → PROCESSING` (`403 FORBIDDEN`).
+- `DELIVERED` and `CANCELLED` are final.
+- COD orders: when the order reaches `DELIVERED`, the server may set `paid = PAID` automatically (configurable with `COD_AUTO_PAID=true`). The current UI does this manually through the payment button.
+
+### 8.2 Stock deduction
+
+This must match what `updateOrder` does in `admin/lib/store.tsx`:
+- The first time an order enters `SHIPPING` or `DELIVERED` while `stockOut = false`: for each item, `stock −= qty` and `sold += qty`. Insert `OUT / SALE` moves (slip `XK{seq}`, `note: "Đơn {code}"`, `by: "Hệ thống"`, `unitCost = product.cost`), then set `stockOut = true`.
+- Cancelling an order with `stockOut = true`: `stock += qty` and `sold −= qty`. Insert `IN / RETURN` moves (slip `TH{seq}`), then set `stockOut = false`.
+- Run this in the same transaction as the status change. Stock never goes below 0 (clamp it, and log a warning).
+
+### 8.3 Held and available stock
+
+```
+held(sku)      = Σ qty of items in orders with ship ∈ {PENDING, PROCESSING} and stockOut = false
+available(sku) = max(0, stock − held)
+```
+The storefront only ever sees `available`. The cart caps qty at `available`, and both `POST /checkout/quote` and `POST /orders` enforce it. Compute it with an aggregation, or cache `held` on the product and update it whenever an order changes.
+
+### 8.4 Shipping fee
+
+| Method | Province | Fee |
+|---|---|---|
+| `PICKUP` | — | 0 |
+| `SHIP` | `Hà Nội`, `TP Hồ Chí Minh` | 29.000₫ |
+| `SHIP` | others | 39.000₫ |
+| any | promo `FREESHIP` valid | 0 |
+
+Keep these values in server config (`SHIPPING_FEE_INNER`, `SHIPPING_FEE_OUTER`).
+
+### 8.5 Promo validation
+
+The same rules as `checkPromo()` in `client/lib/data.ts`, applied in this order:
+1. The code (trimmed, uppercased) must exist → `PROMO_NOT_FOUND`
+2. `status = ACTIVE` and `now ≤ expiresAt 23:59:59 (VN)` → `PROMO_EXPIRED`
+3. `limit = 0 || used < limit` → `PROMO_EXHAUSTED`
+4. `subtotal ≥ minOrder` → `PROMO_MIN_ORDER`
+
+Then `discount` is `round(subtotal × value / 100)` for PERCENT, `min(value, subtotal)` for AMOUNT, and `0` for FREESHIP (which zeroes the fee instead). `total = max(0, subtotal − discount) + fee`. Increment `used` atomically when the order is created (`findOneAndUpdate` with `used < limit` in the filter). Cancelling an order does **not** decrement it.
+
+### 8.6 Order code
+
+`"WEB" + n`, where `n` comes from `counters` (`{ _id: "order", seq }`) via `findOneAndUpdate({$inc: {seq: 1}}, {upsert: true, returnDocument: "after"})`. Seed `seq` so it continues after the last mock order (13531). It must be unique (unique index).
+
+### 8.7 Delete versus deactivate
+
+| Resource | Delete when unused | When referenced |
+|---|---|---|
+| Product | delete | referenced by any order → `status = DISCONTINUED` |
+| Supplier | delete | has import moves → `status = INACTIVE` |
+| Category | delete | has products or children → `409 IN_USE` |
+| Promo | delete | `used > 0` → `status = PAUSED` |
+| Store | delete | open PICKUP orders → `409 IN_USE` |
+| Staff | never deleted | set `active = false` |
+
+### 8.8 Audit logging
+
+Every successful admin mutation writes one `audit_logs` entry in the same request, inside the transaction when there is one, using the Vietnamese `action`/`target` strings listed in §7. Login and logout are also logged. The webhook logs with `by: "Webhook"`, and system-triggered changes log with `by: "Hệ thống"`.
+
+### 8.9 Concurrency
+
+Use MongoDB transactions (this needs a replica set; for local dev use `mongod --replSet rs0` or Atlas) for order creation, status, payment and cancel changes, imports and stocktakes. Optionally, admin `PATCH` endpoints accept `version` (the document's `updatedAt` or `__v`) and return `409 VERSION_CONFLICT` when it is stale.
+
+---
+
+## 9. Frontend integration map
+
+Use this to replace the mock store actions one by one. The context interfaces stay the same.
+
+### 9.1 `client/lib/store.tsx` (`useShop()`)
+
+| Store member | Endpoint |
+|---|---|
+| `ready` | becomes `true` after the initial `POST /auth/refresh` attempt |
+| `login(email, pw)` → error string or null | `POST /auth/login`. Return `ApiError.message` on failure |
+| `register(u)` | `POST /auth/register` |
+| `logout()` | `POST /auth/logout` |
+| `user` | from login, refresh or `GET /me` |
+| `cart`, `addToCart`, `setQty`, `removeFromCart`, `clearCart`, `drawerOpen` | stay local (localStorage). Refresh line data with `GET /products?skus=…` |
+| `stockOf(sku)` | `available` from the product payloads |
+| `orders` | `GET /me/orders` |
+| `findOrder(code)` | `GET /me/orders/:code`, or `GET /orders/:code?key=` for guests (store the `accessKey` from `POST /orders` in localStorage keyed by code) |
+| `placeOrder(o)` | `POST /orders` (the checkout page first calls `POST /checkout/quote`) |
+| `cancelOrder(code, reason)` | `POST /me/orders/:code/cancel` |
+| `wishlist`, `toggleWish` | `GET /me/wishlist`, `PUT` / `DELETE /me/wishlist/:sku` (localStorage when logged out) |
+| `reviews`, `addReview` | `GET` / `POST /products/:slug/reviews` |
+| `lib/catalog.ts` (`productsIn`, `getProduct`, `related`, `samePriceRange`, `publishedPosts`) | `GET /products`, `/products/:slug`, `/related`, `/similar-price`, `/posts`. These can move into Server Components with `fetch(..., { next: { revalidate: 60 } })` |
+| `checkPromo()` in checkout | `POST /checkout/quote` |
+
+### 9.2 `admin/lib/store.tsx` (`useAdmin()`)
+
+| Store member | Endpoint |
+|---|---|
+| `login`, `logout`, `user`, `ready` | `/admin/auth/*`, `GET /admin/me` |
+| `loginAs` | remove (demo) or `POST /admin/auth/impersonate` |
+| `can(page)` | `user.pages.includes(page)` from `/admin/me`. The server enforces it anyway |
+| `theme`, `toggleTheme` | stay local (localStorage `lbx-adm-theme`) |
+| `audit()` | **remove the calls**, because the server writes the log |
+| `auditLog` | `GET /admin/audit-logs` |
+| `orders`, `updateOrder(code, patch, msg)` | `GET /admin/orders`. `patch.ship` → `/status` or `/cancel`. `patch.paid` → `/payment`. A message alone → `/notes` |
+| `products`, `setProducts` | `GET /admin/products`, `POST`, `PATCH`, `bulk-status`, `bulk-delete` |
+| `categories`, `setCategories` | `/admin/categories` CRUD |
+| `moves`, `setMoves` + import/adjust in `kho-hang` | `GET /admin/stock-moves`, `POST /admin/stock/imports`, `POST /admin/stock/adjustments`, `GET /admin/inventory` |
+| `suppliers`, `setSuppliers` | `/admin/suppliers` CRUD |
+| `reviews`, `setReviews` | `/admin/reviews` |
+| `promos`, `setPromos` | `/admin/promos` |
+| `posts`, `setPosts` | `/admin/posts` |
+| `stores`, `setStores` | `/admin/stores` |
+| `staff`, `setStaff` | `/admin/staff`, `PATCH /admin/me` for the profile page |
+| `reset()` | remove (demo only) |
+| customers page (computed from `orders`) | `GET /admin/customers` |
+| dashboard and notification bell (computed) | `GET /admin/dashboard`, `GET /admin/notifications` |
+| CSV export (`downloadCSV`) | `GET /admin/orders/export` via `download()` in `lib/api.ts` |
+
+Recommended approach: keep the `Setter<T>` style for local optimistic updates, but have each page call a named async action (e.g. `saveProduct(input)`) that calls the API and then refetches or patches local state. Add these actions to the `Admin` interface. Don't send whole collections back to the server.
+
+---
+
+## 10. MongoDB notes
+
+Suggested indexes:
+
+| Collection | Indexes |
+|---|---|
+| `products` | `{sku:1}` unique, `{slug:1}` unique, `{category:1,status:1}`, `{status:1,featured:1}`, `{status:1,isNew:1}`, text/accent-folded `{searchText:1}` (store a lowercased, accent-stripped `searchText` = name + brand + sku) |
+| `categories` | `{slug:1}` unique, `{parent:1}` |
+| `orders` | `{code:1}` unique, `{createdAt:-1}`, `{ship:1,createdAt:-1}`, `{"customer.phone":1}`, `{"customer.email":1}`, `{"customer.customerId":1}`, `{"items.sku":1}` |
+| `customers` | `{email:1}` unique |
+| `reviews` | `{sku:1,status:1,createdAt:-1}` |
+| `promos` | `{code:1}` unique |
+| `posts` | `{slug:1}` unique, `{status:1,publishAt:-1}` |
+| `stock_moves` | `{sku:1,createdAt:-1}`, `{slip:1}`, `{supplierId:1}` |
+| `staff` | `{email:1}` unique |
+| `audit_logs` | `{t:-1}`, `{action:1,t:-1}` |
+| `refresh_tokens` | `{tokenHash:1}` unique, `{expiresAt:1}` TTL |
+| `counters` | `_id` = `order` / `PN` / `XK` / `TH` / `KK` / `NCC` |
+
+Seeding: port the mock data from `admin/lib/data.ts` (it is the superset) into a `seed` script, convert the enum labels to the codes in §1.5, and hash `admin123` / `12345678` for the demo accounts.
+
+Suggested backend layout (Express or Fastify):
+```
+src/
+  config/        env (zod-validated), db connection
+  models/        mongoose schemas (§2)
+  middleware/    auth (customer/staff), requirePage, requireRole, validate, errorHandler, rateLimit
+  routes/        public/*.ts, me/*.ts, admin/*.ts, webhooks.ts
+  services/      order.service (status machine, stock), promo.service, inventory.service, audit.service, counter.service
+  utils/         slugify (same as client/lib/format.ts), money, dates
+```
