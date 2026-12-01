@@ -11,6 +11,7 @@ import { Logo } from "@/components/Logo";
 import { cx } from "@/lib/format";
 import { PAGE_PATH, pageOf, useAdmin } from "@/lib/store";
 import { Btn, inputCls } from "./ui";
+import { Assistant } from "./Assistant";
 
 const NAV: [AdminPage, string, LucideIcon][] = [
   ["dashboard", "Tổng quan", LayoutDashboard],
@@ -150,6 +151,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
           )}
         </main>
+        <Assistant />
       </div>
     </div>
   );
