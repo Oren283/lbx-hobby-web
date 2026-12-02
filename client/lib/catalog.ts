@@ -13,10 +13,25 @@ const REVALIDATE = 60;
 
 class NotFound extends Error {}
 
+/**
+ * Cache tag theo loại dữ liệu. Khi admin thay đổi dữ liệu, server gọi POST /api/revalidate { tags } để xóa đúng phần cache đó
+ * ngay (app/api/revalidate/route.ts); 60 giây ISR chỉ còn là dự phòng nếu server không gọi được.
+ * Sản phẩm phụ thuộc cả danh mục (ẩn danh mục → ẩn sản phẩm, đường dẫn breadcrumb) nên mang cả hai tag.
+ */
+export const CACHE_TAGS = ["products", "categories", "stores", "posts"] as const;
+export type CacheTag = (typeof CACHE_TAGS)[number];
+function tagsFor(path: string): CacheTag[] {
+  if (path.startsWith("/products")) return ["products", "categories"];
+  if (path.startsWith("/categories")) return ["categories"];
+  if (path.startsWith("/stores")) return ["stores"];
+  if (path.startsWith("/posts")) return ["posts"];
+  return [];
+}
+
 async function apiGet<T>(path: string, query: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
   const url = new URL(API_URL + path);
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
-  const res = await fetch(url, { next: { revalidate: REVALIDATE } });
+  const res = await fetch(url, { next: { revalidate: REVALIDATE, tags: tagsFor(path) } });
   if (res.status === 404) throw new NotFound();
   if (!res.ok) throw new Error(`GET ${path} → ${res.status}`);
   return (await res.json()).data as T;

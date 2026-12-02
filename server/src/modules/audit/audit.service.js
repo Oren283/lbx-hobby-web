@@ -1,4 +1,5 @@
 import { AuditLog } from "./auditLog.model.js";
+import { revalidateStorefront } from "../../utils/storefront.js";
 
 /**
  * Ghi nhật ký cho mọi thao tác admin thành công (API.md §8.8).
@@ -15,5 +16,7 @@ export function audit(req, action, target, detail = "", { session, by } = {}) {
     detail,
     ip: req.ip,
   };
+  // Mọi thao tác ghi của admin đều qua đây → cũng là nơi báo storefront làm mới cache (gửi nền, không chờ)
+  revalidateStorefront(target);
   return AuditLog.create([doc], session ? { session } : undefined);
 }

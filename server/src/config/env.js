@@ -20,6 +20,10 @@ const schema = z.object({
   CLOUDINARY_API_KEY: z.string().optional().default(""),
   CLOUDINARY_API_SECRET: z.string().optional().default(""),
   CLOUDINARY_FOLDER: z.string().default("lbx-hobby"),
+  // Storefront làm mới cache ngay khi admin đổi dữ liệu (client/app/api/revalidate). Trống REVALIDATE_SECRET = tắt.
+  STOREFRONT_REVALIDATE_URL: z.string().url().default("http://localhost:3000/api/revalidate"),
+  REVALIDATE_SECRET: z.string().optional().default(""),
+
   // Không có Cloudinary (chỉ dev/test): ảnh lưu ra đĩa và phục vụ tại {PUBLIC_URL}/uploads/...
   PUBLIC_URL: z.string().url().optional(),
   UPLOAD_DIR: z.string().default("uploads"),
