@@ -1,8 +1,11 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Star } from "lucide-react";
-import type { Product } from "@/lib/data";
-import { nowVN, cx } from "@/lib/format";
+import type { Product, Review } from "@/lib/data";
+import { cx } from "@/lib/format";
+import { ApiError } from "@/lib/api";
+import { addReview, productReviews } from "@/lib/remote";
+import type { ReviewSummary } from "@/lib/mappers";
 import { useShop } from "@/lib/store";
 import { Img, Stars, inputCls, pill } from "@/components/ui";
 
@@ -36,24 +39,50 @@ function Specs({ p }: { p: Product }) {
   );
 }
 
+/** Đánh giá: server trả đánh giá đã duyệt (+ đánh giá chờ duyệt của chính khách khi đăng nhập) và tóm tắt sao (API.md §6.3). */
 function Reviews({ p }: { p: Product }) {
-  const { reviews, user, addReview } = useShop();
+  const { user } = useShop();
+  const [shown, setShown] = useState<Review[]>([]);
+  const [summary, setSummary] = useState<ReviewSummary>({ avg: 0, count: 0, byStar: {} });
+  const [loadErr, setLoadErr] = useState("");
   const [open, setOpen] = useState(false);
   const [star, setStar] = useState(0);
   const [text, setText] = useState("");
   const [name, setName] = useState("");
   const [err, setErr] = useState("");
   const [sent, setSent] = useState(false);
-  const mine = reviews.filter((r) => r.sku === p.sku);
-  const ok = mine.filter((r) => r.status === "Đã duyệt");
-  const shown = mine.filter((r) => r.status === "Đã duyệt" || (user && r.email === user.email && r.status === "Chờ duyệt"));
-  const avg = ok.length ? ok.reduce((s, r) => s + r.star, 0) / ok.length : 0;
-  const submit = () => {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    productReviews(p.slug).then(
+      (r) => {
+        if (!alive) return;
+        setShown(r.items);
+        setSummary(r.summary);
+        setLoadErr("");
+      },
+      () => alive && setLoadErr("Không tải được đánh giá, vui lòng thử lại sau."),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [p.slug, user?.id]);
+  const avg = summary.avg;
+  const count = summary.count;
+  const submit = async () => {
     if (!star) return setErr("Vui lòng chọn số sao.");
     if (text.trim().length < 10) return setErr("Nội dung đánh giá tối thiểu 10 kí tự.");
     if (!user && !name.trim()) return setErr("Vui lòng nhập tên của bạn.");
-    addReview({ sku: p.sku, user: user ? user.name : name.trim(), email: user?.email ?? "", star, text: text.trim(), t: nowVN() });
-    setOpen(false); setStar(0); setText(""); setErr(""); setSent(true);
+    setBusy(true);
+    try {
+      const r = await addReview(p.slug, { star, text: text.trim(), name: user ? undefined : name.trim() });
+      setShown((l) => [r, ...l]); // hiện kèm nhãn "Chờ duyệt" cho người vừa viết
+      setOpen(false); setStar(0); setText(""); setErr(""); setSent(true);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Không gửi được đánh giá, vui lòng thử lại.");
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <div className="flex flex-col gap-[18px] border-t border-line pt-6">
@@ -61,17 +90,17 @@ function Reviews({ p }: { p: Product }) {
         <div className="flex flex-col items-center gap-1.5">
           <span className="text-[34px] font-medium leading-none">{avg ? avg.toFixed(1) : 0}/5</span>
           <Stars n={avg} />
-          <span className="text-[13px] text-gray-500">{ok.length} đánh giá</span>
+          <span className="text-[13px] text-gray-500">{count} đánh giá</span>
         </div>
         <div className="h-20 w-px bg-line" />
-        {ok.length ? (
+        {count ? (
           <div className="flex flex-col gap-1">
             {[5, 4, 3, 2, 1].map((n) => {
-              const c = ok.filter((r) => r.star === n).length;
+              const c = summary.byStar[n] ?? 0;
               return (
                 <div key={n} className="flex items-center gap-1.5 text-xs text-gray-500">
                   <span className="w-[22px]">{n}★</span>
-                  <div className="h-1.5 w-[110px] rounded bg-page"><div className="h-1.5 rounded bg-hobby" style={{ width: `${(c / ok.length) * 100}%` }} /></div>
+                  <div className="h-1.5 w-[110px] rounded bg-page"><div className="h-1.5 rounded bg-hobby" style={{ width: `${(c / count) * 100}%` }} /></div>
                   <span>{c}</span>
                 </div>
               );
@@ -81,6 +110,7 @@ function Reviews({ p }: { p: Product }) {
           <span className="max-w-[220px] text-[15px] text-gray-700">Chưa có đánh giá nào cho sản phẩm này.</span>
         )}
       </div>
+      {loadErr && <span className="text-center text-sm text-brand">{loadErr}</span>}
       {sent && <span className="text-center text-sm text-ok">Cảm ơn bạn! Đánh giá sẽ hiển thị sau khi được duyệt.</span>}
       {!open ? (
         <button onClick={() => { setOpen(true); setSent(false); }} className={cx(pill("primary"), "self-center")}>Viết đánh giá</button>
@@ -98,7 +128,7 @@ function Reviews({ p }: { p: Product }) {
           {err && <span className="text-center text-[13px] text-brand">{err}</span>}
           <div className="flex justify-center gap-2.5">
             <button onClick={() => setOpen(false)} className="rounded-full px-[22px] py-3 text-[15px] shadow-hairline">Hủy</button>
-            <button onClick={submit} className="rounded-full bg-brand px-6 py-3 text-[15px] font-medium text-white">Gửi đánh giá</button>
+            <button onClick={submit} disabled={busy} className="rounded-full bg-brand px-6 py-3 text-[15px] font-medium text-white disabled:opacity-60">{busy ? "Đang gửi…" : "Gửi đánh giá"}</button>
           </div>
         </div>
       )}

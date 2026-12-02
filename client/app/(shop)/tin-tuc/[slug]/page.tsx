@@ -3,22 +3,23 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Calendar } from "lucide-react";
 import { Breadcrumb, Img } from "@/components/ui";
-import { publishedPosts } from "@/lib/catalog";
+import { getPost, getPosts } from "@/lib/catalog";
 
 type Props = { params: Promise<{ slug: string }> };
-const find = (slug: string) => publishedPosts().find((p) => p.slug === slug);
 
-export function generateStaticParams() {
-  return publishedPosts().map((p) => ({ slug: p.slug }));
+/** Prerender bài đã đăng lúc build; bài mới render lần đầu khi có người mở (ISR 60 giây). */
+export async function generateStaticParams() {
+  return (await getPosts(50)).map((p) => ({ slug: p.slug }));
 }
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  return { title: find((await params).slug)?.title ?? "Tin tức" };
+  return { title: (await getPost((await params).slug))?.title ?? "Tin tức" };
 }
 
 export default async function ArticlePage({ params }: Props) {
-  const post = find((await params).slug);
+  const { slug } = await params;
+  const [post, latest] = await Promise.all([getPost(slug), getPosts(5)]);
   if (!post) notFound();
-  const others = publishedPosts().filter((p) => p.slug !== post.slug).slice(0, 4);
+  const others = latest.filter((p) => p.slug !== post.slug).slice(0, 4);
   return (
     <div className="flex flex-col gap-5 px-4 pb-16 pt-5">
       <Breadcrumb items={[{ label: "Trang chủ", href: "/" }, { label: "Tin tức", href: "/tin-tuc" }, { label: post.title }]} />

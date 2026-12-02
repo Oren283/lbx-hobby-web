@@ -45,7 +45,7 @@ export function CategoryView({ title, products }: { title: string; products: Pro
   const items = products
     .filter((p) => !price.length || price.some((i) => p.price >= PRICE_RANGES[i][1] && p.price < PRICE_RANGES[i][2]))
     .filter((p) => !brands.length || brands.includes(p.brand))
-    .filter((p) => !inStock || p.stock > 0)
+    .filter((p) => !inStock || p.available > 0)
     .sort(SORTS[sort][1]);
 
   return (

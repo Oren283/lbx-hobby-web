@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Mail, MapPin, Phone, BadgeCheck } from "lucide-react";
 import { Logo } from "@/components/Logo";
-import { STORES } from "@/lib/data";
+import type { Store } from "@/lib/data";
 
 const SUPPORT: [string, string][] = [
   ["Hệ thống cửa hàng", "/cua-hang"],
@@ -22,7 +22,7 @@ const SOCIAL: [string, string][] = [
 ];
 
 /** Footer: thông tin doanh nghiệp + địa chỉ/hotline/email, cột hỗ trợ & chính sách, đăng ký nhận ưu đãi, thanh toán, mạng xã hội. */
-export function Footer() {
+export function Footer({ stores }: { stores: Store[] }) {
   const [email, setEmail] = useState("");
   const [done, setDone] = useState(false);
   const head = "mb-4 text-[15px] font-semibold uppercase text-ink-900";
@@ -33,7 +33,7 @@ export function Footer() {
           <Logo />
           <p>Website thuộc sở hữu của hộ kinh doanh LBX HOBBY – GUNDAM &amp; FIGURE STORE.</p>
           <div className="flex gap-2 text-gray-500"><MapPin size={14} className="mt-0.5 shrink-0" /> Địa chỉ</div>
-          {STORES.map((s, i) => (
+          {stores.map((s, i) => (
             <p key={s.id} className="pl-6 font-medium">
               Cơ Sở {i + 1}: {s.address} - {s.phone}
             </p>

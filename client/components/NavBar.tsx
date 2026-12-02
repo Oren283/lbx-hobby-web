@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Menu, PhoneCall } from "lucide-react";
-import { CATEGORIES } from "@/lib/data";
+import type { Category } from "@/lib/data";
 
 const LINKS: [string, string][] = [
   ["Trang chủ", "/"],
@@ -16,11 +16,11 @@ const LINKS: [string, string][] = [
 ];
 
 /** Thanh menu đỏ 60px dưới header (Shared.jsx → NavBar). */
-export function NavBar() {
+export function NavBar({ categories }: { categories: Category[] }) {
   const [open, setOpen] = useState(false);
   const path = usePathname();
   useEffect(() => setOpen(false), [path]);
-  const roots = CATEGORIES.filter((c) => !c.parent && c.showInMenu);
+  const roots = categories.filter((c) => !c.parent && c.showInMenu);
   return (
     <div className="relative z-30 bg-brand">
       <div className="mx-auto flex h-[52px] max-w-page items-center gap-7 px-3.5 md:h-[60px] md:pr-4">
@@ -45,7 +45,7 @@ export function NavBar() {
           <div className="absolute left-0 right-0 top-full z-10 mx-auto max-w-page px-3.5">
             <div className="w-full max-w-[410px] rounded-b-card bg-white py-2 shadow-card ring-1 ring-line">
               {roots.map((c) => {
-                const kids = CATEGORIES.filter((k) => k.parent === c.id && k.showInMenu);
+                const kids = categories.filter((k) => k.parent === c.id && k.showInMenu);
                 return (
                   <div key={c.id} className="group relative">
                     <Link href={`/danh-muc/${c.slug}`} className="flex items-center justify-between px-5 py-3 text-[15px] text-gray-700 hover:bg-page hover:text-brand">

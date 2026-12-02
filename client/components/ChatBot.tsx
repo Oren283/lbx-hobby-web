@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bot, ChevronRight, MessageCircle, Minus, Send } from "lucide-react";
 import type { Product } from "@/lib/data";
 import { vnd, cx } from "@/lib/format";
-import { visibleProducts } from "@/lib/catalog";
+import { searchProducts } from "@/lib/remote";
 import { Img } from "./ui";
 
 type Msg = { role: "user" | "assistant"; content: string; cards?: Product[] };
@@ -12,15 +12,16 @@ type Msg = { role: "user" | "assistant"; content: string; cards?: Product[] };
 const GREETING: Msg = { role: "assistant", content: "Xin chào! Mình là LBX Bot 👋 Bạn đang tìm mô hình nào? Mình có thể tư vấn sản phẩm, giá, hàng order hay chính sách giao hàng." };
 const QUICK = ["Gợi ý Gundam dưới 1 triệu", "Hàng order bao lâu về?", "Cửa hàng ở đâu?", "Có trả góp không?"];
 
-/** CHỈ LÀ GIAO DIỆN: câu trả lời mẫu theo từ khóa. Khi gắn AI thật, thay hàm này bằng lời gọi API. */
-function mockReply(text: string): Msg {
+/** CHỈ LÀ GIAO DIỆN: câu trả lời mẫu theo từ khóa (gợi ý sản phẩm lấy từ API thật). Khi gắn AI thật, thay hàm này. */
+async function mockReply(text: string): Promise<Msg> {
   const t = text.toLowerCase();
   const say = (content: string, cards?: Product[]): Msg => ({ role: "assistant", content, cards });
   if (t.includes("order")) return say("Hàng có chữ “[ HÀNG ORDER ]” là hàng đặt trước, thời gian về khoảng 10 – 15 ngày bạn nhé.");
   if (t.includes("ở đâu") || t.includes("cửa hàng") || t.includes("địa chỉ")) return say("LBX HOBBY có 3 chi nhánh: Đống Đa (Hà Nội), Phú Nhuận và Quận 7 (TP Hồ Chí Minh). Bạn xem bản đồ ở trang Hệ thống cửa hàng nhé.");
   if (t.includes("trả góp")) return say("Shop hỗ trợ trả góp 0% qua thẻ Visa / Master / JCB bạn nhé.");
   if (t.includes("gundam") || t.includes("gợi ý")) {
-    const cards = visibleProducts().filter((p) => p.name.toUpperCase().includes("GUNDAM") && p.price <= 1000000 && p.stock > 0).slice(0, 3);
+    const cards = await searchProducts({ q: "gundam", maxPrice: 1000000, inStock: true, limit: 3 }).catch(() => [] as Product[]);
+    if (!cards.length) return say("Hiện mình chưa tìm thấy mẫu Gundam dưới 1 triệu còn hàng. Bạn xem thêm ở mục Sản phẩm nhé.");
     return say("Mình gợi ý vài mẫu Gundam dưới 1 triệu đang còn hàng, bạn bấm để xem chi tiết nhé:", cards);
   }
   return say("Đây là bản giao diện thử nên mình chưa trả lời được câu này. Bạn gọi hotline 0326186094 hoặc nhắn Zalo giúp mình nhé.");
@@ -44,8 +45,9 @@ export function ChatBot() {
     setInput("");
     setMsgs((m) => [...m, { role: "user", content: text }]);
     setBusy(true);
-    timer.current = setTimeout(() => {
-      setMsgs((m) => [...m, mockReply(text)]);
+    timer.current = setTimeout(async () => {
+      const reply = await mockReply(text);
+      setMsgs((m) => [...m, reply]);
       setBusy(false);
     }, 600);
   };

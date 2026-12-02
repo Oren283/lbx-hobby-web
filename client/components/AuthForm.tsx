@@ -11,20 +11,26 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
   const [f, setF] = useState({ name: "", email: "", phone: "", pw: "", pw2: "" });
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => { setF({ ...f, [k]: e.target.value }); setErr(""); };
   const reg = mode === "register";
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (reg) {
       if (!f.name.trim()) return setErr("Vui lòng nhập họ tên.");
       if (!/^\S+@\S+\.\S+$/.test(f.email)) return setErr("Email không hợp lệ.");
       if (f.pw.length < 8) return setErr("Mật khẩu tối thiểu 8 kí tự.");
       if (f.pw !== f.pw2) return setErr("Mật khẩu nhập lại không khớp.");
-      const r = register({ name: f.name.trim(), email: f.email.trim(), phone: f.phone.trim(), pw: f.pw });
+      setBusy(true);
+      const r = await register({ name: f.name.trim(), email: f.email.trim(), phone: f.phone.trim(), pw: f.pw });
+      setBusy(false);
       if (r) return setErr(r);
     } else {
-      const r = login(f.email, f.pw);
+      setBusy(true);
+      const r = await login(f.email, f.pw);
+      setBusy(false);
       if (r) return setErr(r);
     }
     router.push("/tai-khoan");
@@ -44,8 +50,8 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         <input className={inputCls} type="password" placeholder="Mật khẩu" value={f.pw} onChange={set("pw")} autoComplete={reg ? "new-password" : "current-password"} />
         {reg && <input className={inputCls} type="password" placeholder="Nhập lại mật khẩu" value={f.pw2} onChange={set("pw2")} autoComplete="new-password" />}
         {err && <p className="text-center text-sm text-brand">{err}</p>}
-        <button className={cx(pill("primary"), "w-full")}>{reg ? "Đăng ký" : "Đăng nhập"}</button>
-        {!reg && (
+        <button disabled={busy} className={cx(pill("primary"), "w-full disabled:opacity-60")}>{busy ? "Đang xử lý…" : reg ? "Đăng ký" : "Đăng nhập"}</button>
+        {!reg && process.env.NODE_ENV !== "production" && (
           <p className="rounded-tile bg-page px-3 py-2 text-center text-xs text-gray-500">
             Tài khoản demo: <b>khach@lbxhobby.vn</b> / <b>12345678</b>
           </p>

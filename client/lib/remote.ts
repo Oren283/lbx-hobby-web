@@ -1,0 +1,93 @@
+/**
+ * Lời gọi backend từ trình duyệt (API.md §6). Chỉ lib/store.tsx và vài client island (ChatBot, checkout) dùng file này.
+ * Trả về kiểu UI (lib/data.ts) nhờ lib/mappers.ts.
+ */
+import { request, type Paged } from "./api";
+import type { Order, Product, Review, Store, VietQR } from "./data";
+import { toOrder, toProduct, toReview, toStore, type ApiOrder, type ApiProduct, type ApiReview, type ApiStore, type ApiUser, type ReviewSummary } from "./mappers";
+
+/* ───────────── Tài khoản (§6.1) ───────────── */
+
+type Session = { accessToken: string; user: ApiUser };
+export const login = (email: string, password: string) => request<Session>("/auth/login", { method: "POST", body: { email, password }, auth: false });
+export const register = (body: { name: string; email: string; phone?: string; password: string }) =>
+  request<Session>("/auth/register", { method: "POST", body, auth: false });
+export const logout = () => request<void>("/auth/logout", { method: "POST", auth: false });
+
+/* ───────────── Catalog ở trình duyệt ───────────── */
+
+/** Làm mới giá + số lượng có thể bán cho các dòng giỏ hàng (§9.1). Sku không còn bán sẽ không có trong kết quả. */
+export async function productsBySku(skus: string[]): Promise<Product[]> {
+  if (!skus.length) return [];
+  return (await request<ApiProduct[]>("/products", { query: { skus, limit: 100 }, auth: false })).map(toProduct);
+}
+
+export const searchProducts = async (query: Record<string, string | number | boolean>) =>
+  (await request<ApiProduct[]>("/products", { query, auth: false })).map(toProduct);
+
+export const loadStores = async (): Promise<Store[]> => (await request<ApiStore[]>("/stores", { auth: false })).map(toStore);
+
+/* ───────────── Checkout (§6.5) ───────────── */
+
+export type CartItem = { sku: string; qty: number };
+export type Quote = {
+  items: { sku: string; name: string; price: number; qty: number; available: number; lineTotal: number }[];
+  subtotal: number;
+  promo: { code: string; type: string; discount: number; freeShip: boolean } | null;
+  discount: number;
+  shipFee: number;
+  fee: number;
+  total: number;
+};
+export const quote = (body: { items: CartItem[]; method: "SHIP" | "PICKUP"; province?: string; promoCode?: string }) =>
+  request<Quote>("/checkout/quote", { method: "POST", body });
+
+export type OrderInput = {
+  items: (CartItem & { price: number })[];
+  customer: { name: string; phone: string; email: string };
+  method: "SHIP" | "PICKUP";
+  province?: string;
+  address?: string;
+  storeId?: string | null;
+  payment: "VIETQR" | "COD";
+  promoCode?: string;
+  note?: string;
+};
+export type PlacedOrder = { order: Order; accessKey: string; vietqr?: VietQR };
+export async function placeOrder(body: OrderInput): Promise<PlacedOrder> {
+  const o = await request<ApiOrder>("/orders", { method: "POST", body });
+  return { order: toOrder(o), accessKey: o.accessKey ?? "", vietqr: o.paymentInfo?.vietqr };
+}
+
+/** GET /orders/:code: cần accessKey (khách vãng lai) hoặc token của chủ đơn. */
+export async function viewOrder(code: string, key?: string): Promise<{ order: Order; vietqr?: VietQR }> {
+  const o = await request<ApiOrder>(`/orders/${encodeURIComponent(code)}`, { query: { key } });
+  return { order: toOrder(o), vietqr: o.paymentInfo?.vietqr };
+}
+
+/* ───────────── Đơn của tôi + yêu thích (§6.6) ───────────── */
+
+export async function myOrders(): Promise<Order[]> {
+  const out: Order[] = [];
+  for (let page = 1; ; page++) {
+    const r = await request<Paged<ApiOrder>>("/me/orders", { query: { page, limit: 100 }, raw: true });
+    out.push(...r.data.map(toOrder));
+    if (page >= r.meta.totalPages) return out;
+  }
+}
+export const cancelMyOrder = async (code: string, reason: string) =>
+  toOrder(await request<ApiOrder>(`/me/orders/${encodeURIComponent(code)}/cancel`, { method: "POST", body: { reason } }));
+
+export const myWishlist = async () => (await request<ApiProduct[]>("/me/wishlist")).map(toProduct);
+export const addWish = (sku: string) => request<void>(`/me/wishlist/${encodeURIComponent(sku)}`, { method: "PUT" });
+export const removeWish = (sku: string) => request<void>(`/me/wishlist/${encodeURIComponent(sku)}`, { method: "DELETE" });
+
+/* ───────────── Đánh giá (§6.3) ───────────── */
+
+/** Đánh giá đã duyệt (+ đánh giá chờ duyệt của chính khách khi đăng nhập) và tóm tắt sao. */
+export async function productReviews(slug: string): Promise<{ items: Review[]; summary: ReviewSummary }> {
+  const r = await request<Paged<ApiReview> & { meta: { summary: ReviewSummary } }>(`/products/${encodeURIComponent(slug)}/reviews`, { query: { limit: 100 }, raw: true });
+  return { items: r.data.map(toReview), summary: r.meta.summary };
+}
+export const addReview = async (slug: string, body: { star: number; text: string; name?: string }) =>
+  toReview(await request<ApiReview>(`/products/${encodeURIComponent(slug)}/reviews`, { method: "POST", body }));

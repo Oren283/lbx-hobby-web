@@ -2,33 +2,33 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CircleDollarSign, Package, ShieldCheck, Ticket } from "lucide-react";
-import { PRODUCTS } from "@/lib/data";
+import type { Post, Product } from "@/lib/data";
 import { cx } from "@/lib/format";
 import { ProductCard } from "@/components/ProductCard";
 import { Breadcrumb, Img } from "@/components/ui";
-import { categoryName, getProduct, publishedPosts, related, samePriceRange } from "@/lib/catalog";
+import { getPosts, getProduct, getStores, productSlugs, related, samePriceRange } from "@/lib/catalog";
 import { BuyBox } from "./BuyBox";
 import { Gallery } from "./Gallery";
 
 type Props = { params: Promise<{ slug: string }> };
 
-export function generateStaticParams() {
-  return PRODUCTS.map((p) => ({ slug: p.slug }));
+/** Prerender sản phẩm đang có lúc build; sản phẩm mới render lần đầu khi có người mở (ISR 60 giây, xem lib/catalog.ts). */
+export async function generateStaticParams() {
+  return (await productSlugs()).map((slug) => ({ slug }));
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const p = getProduct((await params).slug);
+  const p = await getProduct((await params).slug);
   return { title: p?.name ?? "Sản phẩm" };
 }
 
-function Sidebar() {
+function Sidebar({ news }: { news?: Post }) {
   const perks = [
     [Package, "Dịch vụ đóng gói riêng", true],
     [CircleDollarSign, "Tích điểm đặc quyền", false],
     [ShieldCheck, "Quà tặng bí mật", true],
     [Ticket, "Mã giảm giá đặc quyền", false],
   ] as const;
-  const news = publishedPosts()[0];
   const head = "whitespace-nowrap text-2xl font-medium leading-none xl:text-[30px]";
   return (
     <aside className="flex w-full shrink-0 flex-col gap-5 xl:w-[370px]">
@@ -44,15 +44,15 @@ function Sidebar() {
         ))}
       </div>
       <span className={head}>TIN MỚI NHẤT</span>
-      <Link href={`/tin-tuc/${news.slug}`} className="flex flex-col gap-3">
+      {news && <Link href={`/tin-tuc/${news.slug}`} className="flex flex-col gap-3">
         <Img className="h-[260px] w-full rounded-tile xl:h-[360px]" icon={40} />
         <span className="text-[15px] leading-6 hover:text-brand">{news.title}</span>
-      </Link>
+      </Link>}
     </aside>
   );
 }
 
-function Related({ title, items }: { title: string; items: ReturnType<typeof related> }) {
+function Related({ title, items }: { title: string; items: Product[] }) {
   return (
     <section className="flex flex-col gap-2.5 px-4 pb-10 pt-12">
       <h2 className="flex h-[76px] items-center justify-center bg-white text-[26px] font-medium text-accent md:text-[36px]">{title}</h2>
@@ -68,22 +68,25 @@ function Related({ title, items }: { title: string; items: ReturnType<typeof rel
 }
 
 export default async function ProductPage({ params }: Props) {
-  const p = getProduct((await params).slug);
+  const { slug } = await params;
+  const p = await getProduct(slug);
   if (!p) notFound();
+  const [rel, same, stores, [news]] = await Promise.all([related(slug), samePriceRange(slug), getStores(), getPosts(1)]);
+  const leaf = p.categoryPath.at(-1);
   return (
     <div>
       <div className="p-4">
-        <Breadcrumb items={[{ label: "Trang chủ", href: "/" }, { label: categoryName(p.category), href: `/danh-muc/${p.category}` }, { label: p.name }]} />
+        <Breadcrumb items={[{ label: "Trang chủ", href: "/" }, { label: leaf?.name ?? p.category, href: `/danh-muc/${p.category}` }, { label: p.name }]} />
       </div>
       <div className="flex flex-col items-stretch px-4 tab:flex-row">
         <Gallery p={p} />
         <div className="flex min-w-0 flex-1 flex-col gap-8 bg-white px-4 pb-[30px] pt-6 xl:flex-row">
-          <BuyBox p={p} />
-          <Sidebar />
+          <BuyBox p={p} stores={stores} />
+          <Sidebar news={news} />
         </div>
       </div>
-      <Related title="Sản phẩm liên quan" items={related(p)} />
-      <Related title="Sản phẩm cùng phân khúc" items={samePriceRange(p)} />
+      <Related title="Sản phẩm liên quan" items={rel} />
+      <Related title="Sản phẩm cùng phân khúc" items={same} />
     </div>
   );
 }

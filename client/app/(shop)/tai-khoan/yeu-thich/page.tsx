@@ -1,11 +1,9 @@
 "use client";
-import { PRODUCTS } from "@/lib/data";
 import { useShop } from "@/lib/store";
 import { ProductCard } from "@/components/ProductCard";
 
 export default function Wishlist() {
-  const { wishlist, toggleWish } = useShop();
-  const items = PRODUCTS.filter((p) => wishlist.includes(p.sku));
+  const { wishProducts: items, toggleWish } = useShop();
   return (
     <div className="flex flex-col gap-5">
       <h1 className="text-2xl font-medium text-accent">Sản phẩm yêu thích</h1>

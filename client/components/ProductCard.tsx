@@ -6,7 +6,7 @@ import { Img } from "./ui";
 /** Product Card (figma node 2:57): 6px radius, card shadow, ảnh vuông, padding 16/20/20, gap 14. */
 export function ProductCard({ p, className }: { p: Product; className?: string }) {
   const off = discountPct(p.price, p.oldPrice);
-  const out = p.stock === 0;
+  const out = p.available === 0;
   return (
     <Link
       href={`/san-pham/${p.slug}`}

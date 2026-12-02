@@ -15,6 +15,8 @@ export default function MyOrderDetail({ params }: { params: Promise<{ code: stri
   const { orders, cancelOrder } = useShop();
   const [cancel, setCancel] = useState(false);
   const [reason, setReason] = useState(REASONS[0]);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
   const o = orders.find((x) => x.code === code);
   if (!o) return <p className="text-sm text-gray-500">Không tìm thấy đơn hàng {code}.</p>;
   const flow: ShipStatus[] = o.method === "PICKUP" ? ["Chờ xác nhận", "Đang xử lý", "Đã giao hàng"] : ["Chờ xác nhận", "Đang xử lý", "Đang giao", "Đã giao hàng"];
@@ -28,7 +30,7 @@ export default function MyOrderDetail({ params }: { params: Promise<{ code: stri
         <StatusPill s={o.paid} />
         <StatusPill s={o.ship} />
         {o.ship === "Chờ xác nhận" && (
-          <button onClick={() => setCancel(true)} className="ml-auto text-sm text-brand underline">Hủy đơn hàng</button>
+          <button onClick={() => { setErr(""); setCancel(true); }} className="ml-auto text-sm text-brand underline">Hủy đơn hàng</button>
         )}
       </div>
       {o.ship !== "Đã hủy" && (
@@ -88,9 +90,22 @@ export default function MyOrderDetail({ params }: { params: Promise<{ code: stri
                 </label>
               ))}
             </div>
+            {err && <p role="alert" className="text-sm text-brand">{err}</p>}
             <div className="flex justify-end gap-2">
               <button onClick={() => setCancel(false)} className="rounded-full px-5 py-2.5 text-sm shadow-hairline">Không</button>
-              <button onClick={() => { cancelOrder(o.code, reason); setCancel(false); }} className={cx(pill("primary"), "h-10")}>Hủy đơn</button>
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  const e = await cancelOrder(o.code, reason);
+                  setBusy(false);
+                  if (e) setErr(e);
+                  else setCancel(false);
+                }}
+                className={cx(pill("primary"), "h-10 disabled:opacity-60")}
+              >
+                Hủy đơn
+              </button>
             </div>
           </div>
         </div>

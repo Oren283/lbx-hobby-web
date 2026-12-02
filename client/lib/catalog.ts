@@ -1,43 +1,96 @@
-/** Truy vấn catalog phía server (hiện đọc dữ liệu mẫu; sau thay bằng fetch `GET /api/products`). */
-import { CATEGORIES, PRODUCTS, POSTS, categoryTree, type Product } from "@/lib/data";
+/**
+ * Truy vấn catalog cho Server Components: gọi backend (API.md §6.2, §6.4) với ISR 60 giây.
+ * KHÔNG import file này trong Client Component (dùng lib/remote.ts ở trình duyệt).
+ *
+ * Lỗi mạng (server tắt, lúc build): danh sách trả [] để trang vẫn render, ISR sẽ nạp lại sau tối đa 60 giây.
+ * Sản phẩm không tồn tại / không còn bán: trả null để trang gọi notFound().
+ */
+import { API_URL } from "./api";
+import type { Category, Post, Product, ProductDetail, Store } from "./data";
+import { toCategory, toPost, toProduct, toProductDetail, toStore, type ApiCategory, type ApiPost, type ApiProduct, type ApiStore } from "./mappers";
 
-export const visibleProducts = () => PRODUCTS.filter((p) => p.status === "Đang bán");
+const REVALIDATE = 60;
 
-export const getProduct = (slug: string) => PRODUCTS.find((p) => p.slug === slug && p.status === "Đang bán");
+class NotFound extends Error {}
 
-export const getCategory = (slug: string) => CATEGORIES.find((c) => c.slug === slug);
-
-export function categoryName(slug: string) {
-  if (slug === "tat-ca") return "Tất cả sản phẩm";
-  if (slug === "hang-moi-ve") return "Hàng mới về";
-  if (slug === "hang-order") return "Hàng Order";
-  return getCategory(slug)?.name ?? slug;
+async function apiGet<T>(path: string, query: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
+  const url = new URL(API_URL + path);
+  for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
+  const res = await fetch(url, { next: { revalidate: REVALIDATE } });
+  if (res.status === 404) throw new NotFound();
+  if (!res.ok) throw new Error(`GET ${path} → ${res.status}`);
+  return (await res.json()).data as T;
 }
 
-export function productsIn(slug: string, q?: string): Product[] {
-  let list = visibleProducts();
-  if (slug === "hang-moi-ve") list = list.filter((p) => p.isNew);
-  else if (slug === "hang-order") list = list.filter((p) => p.name.toUpperCase().includes("HÀNG ORDER"));
-  else if (slug !== "tat-ca") {
-    const tree = categoryTree(slug);
-    list = list.filter((p) => tree.includes(p.category));
+/** Danh sách: lỗi thì log và trả fallback để trang không sập. */
+async function safe<T>(fn: () => Promise<T>, fallback: T, what: string): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!(e instanceof NotFound)) console.error(`[catalog] Không tải được ${what}:`, (e as Error).message);
+    return fallback;
   }
-  if (q) {
-    const k = q.toLowerCase();
-    list = list.filter((p) => (p.name + " " + p.brand + " " + p.sku).toLowerCase().includes(k));
+}
+
+/* ───────────── Danh mục ───────────── */
+
+export const getCategories = (): Promise<Category[]> =>
+  safe(async () => (await apiGet<ApiCategory[]>("/categories")).map(toCategory), [], "danh mục");
+
+const SPECIAL: Record<string, string> = { "tat-ca": "Tất cả sản phẩm", "hang-moi-ve": "Hàng mới về", "hang-order": "Hàng Order" };
+
+export function categoryName(slug: string, cats: Category[]) {
+  return SPECIAL[slug] ?? cats.find((c) => c.slug === slug)?.name ?? slug;
+}
+
+/* ───────────── Sản phẩm ───────────── */
+
+/**
+ * Sản phẩm đang bán trong danh mục (gồm danh mục con), hoặc tat-ca / hang-moi-ve / hang-order.
+ * CategoryView lọc và sắp xếp tiếp ở trình duyệt nên lấy tối đa 100 sản phẩm.
+ */
+export const productsIn = (slug: string, q?: string, limit = 100): Promise<Product[]> =>
+  safe(async () => (await apiGet<ApiProduct[]>("/products", { category: slug, q, limit })).map(toProduct), [], `sản phẩm (${slug})`);
+
+export const featuredProducts = (limit = 6): Promise<Product[]> =>
+  safe(async () => (await apiGet<ApiProduct[]>("/products", { featured: true, limit })).map(toProduct), [], "sản phẩm nổi bật");
+
+/** null khi không có / không còn bán. Lỗi mạng ném ra để Next hiện trang lỗi thay vì báo nhầm "không tìm thấy". */
+export async function getProduct(slug: string): Promise<ProductDetail | null> {
+  try {
+    return toProductDetail(await apiGet<ApiProduct>(`/products/${encodeURIComponent(slug)}`));
+  } catch (e) {
+    if (e instanceof NotFound) return null;
+    throw e;
   }
-  return list;
 }
 
-export function related(p: Product, n = 4) {
-  const tree = categoryTree(CATEGORIES.find((c) => c.id === CATEGORIES.find((x) => x.slug === p.category)?.parent)?.slug ?? p.category);
-  return visibleProducts().filter((x) => x.sku !== p.sku && tree.includes(x.category)).slice(0, n);
-}
+export const related = (slug: string, limit = 4): Promise<Product[]> =>
+  safe(async () => (await apiGet<ApiProduct[]>(`/products/${encodeURIComponent(slug)}/related`, { limit })).map(toProduct), [], "sản phẩm liên quan");
 
-export function samePriceRange(p: Product, n = 4) {
-  return visibleProducts()
-    .filter((x) => x.sku !== p.sku && Math.abs(x.price - p.price) <= p.price * 0.6)
-    .slice(0, n);
-}
+export const samePriceRange = (slug: string, limit = 4): Promise<Product[]> =>
+  safe(async () => (await apiGet<ApiProduct[]>(`/products/${encodeURIComponent(slug)}/similar-price`, { limit })).map(toProduct), [], "sản phẩm cùng phân khúc");
 
-export const publishedPosts = () => POSTS.filter((p) => p.status === "Đã đăng");
+/** Slug để prerender trang sản phẩm lúc build (trang khác render lần đầu khi có người mở). */
+export const productSlugs = (): Promise<string[]> =>
+  safe(async () => (await apiGet<ApiProduct[]>("/products", { limit: 100 })).map((p) => p.slug), [], "slug sản phẩm");
+
+/* ───────────── Cửa hàng ───────────── */
+
+export const getStores = (): Promise<Store[]> => safe(async () => (await apiGet<ApiStore[]>("/stores")).map(toStore), [], "cửa hàng");
+
+/* ───────────── Tin tức (§6.4) ───────────── */
+
+/** Bài đã đăng (+ bài lên lịch đã tới giờ), mới nhất trước, KHÔNG có nội dung. */
+export const getPosts = (limit = 20): Promise<Post[]> =>
+  safe(async () => (await apiGet<ApiPost[]>("/posts", { limit })).map(toPost), [], "tin tức");
+
+/** null khi không có / chưa đăng. */
+export async function getPost(slug: string): Promise<Post | null> {
+  try {
+    return toPost(await apiGet<ApiPost>(`/posts/${encodeURIComponent(slug)}`));
+  } catch (e) {
+    if (e instanceof NotFound) return null;
+    throw e;
+  }
+}

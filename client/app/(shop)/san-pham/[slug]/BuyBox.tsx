@@ -1,19 +1,23 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeftRight, ArrowRight, Bell, Check, CreditCard, Heart, MapPin, Phone, RefreshCw, Truck } from "lucide-react";
-import { STORES, type Product } from "@/lib/data";
+import type { Product, Store } from "@/lib/data";
 import { discountPct, vnd, cx } from "@/lib/format";
 import { useShop } from "@/lib/store";
 import { pill } from "@/components/ui";
 
-export function BuyBox({ p }: { p: Product }) {
-  const { stockOf, addToCart, wishlist, toggleWish } = useShop();
+export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
+  const { stockOf, refreshStock, addToCart, wishlist, toggleWish } = useShop();
   const router = useRouter();
   const [q, setQ] = useState(1);
   const [added, setAdded] = useState(false);
-  const stock = stockOf(p.sku);
+  // Trang được cache 60 giây nên lấy lại số lượng có thể bán mới nhất khi mở
+  useEffect(() => {
+    refreshStock([p.sku]);
+  }, [p.sku, refreshStock]);
+  const stock = stockOf(p.sku, p.available);
   const out = stock === 0;
   const liked = wishlist.includes(p.sku);
   const off = discountPct(p.price, p.oldPrice);
@@ -58,12 +62,12 @@ export function BuyBox({ p }: { p: Product }) {
       ) : (
         <>
           <button
-            onClick={() => { addToCart(p.sku, q); setAdded(true); setTimeout(() => setAdded(false), 2000); }}
+            onClick={() => { addToCart(p.sku, q, true, { ...p, available: stock }); setAdded(true); setTimeout(() => setAdded(false), 2000); }}
             className={pill("primary")}
           >
             {added && <Check size={18} />} {added ? "Đã thêm vào giỏ" : "Thêm vào giỏ hàng"}
           </button>
-          <button onClick={() => { addToCart(p.sku, q, false); router.push("/thanh-toan"); }} className={pill("secondary")}>
+          <button onClick={() => { addToCart(p.sku, q, false, { ...p, available: stock }); router.push("/thanh-toan"); }} className={pill("secondary")}>
             Mua ngay
           </button>
         </>
@@ -72,7 +76,7 @@ export function BuyBox({ p }: { p: Product }) {
         <MapPin size={16} className="text-gray-400" />
         <span className="text-[15px] font-medium">Chi nhánh</span>
       </div>
-      {STORES.map((s) => (
+      {stores.map((s) => (
         <div key={s.id} className="flex flex-col gap-2 rounded-tile p-4 shadow-hairline">
           <div className="flex items-center gap-2"><MapPin size={16} className="text-gray-400" /><span className="text-[15px] font-medium">{s.name}</span></div>
           <div className="flex flex-col gap-2 px-6">

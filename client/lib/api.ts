@@ -1,8 +1,7 @@
 /**
  * HTTP client của storefront → backend Node.js + MongoDB (đặc tả: ../../API.md).
  *
- * CHƯA được dùng: lib/store.tsx vẫn chạy bằng dữ liệu mẫu + localStorage.
- * Khi nối backend, thay từng action trong store bằng các hàm ở đây, GIỮ NGUYÊN interface `Shop`.
+ * Dùng ở trình duyệt (lib/remote.ts → lib/store.tsx). Server Components đọc catalog qua lib/catalog.ts.
  *
  * - Base URL: NEXT_PUBLIC_API_URL (mặc định http://localhost:4000/api/v1).
  * - Xác thực khách: access token (Bearer) giữ trong bộ nhớ; refresh token nằm trong cookie httpOnly
@@ -62,15 +61,29 @@ export async function request<T>(path: string, opts: Opts & { raw?: boolean } = 
   return (opts.raw ? json : json?.data) as T;
 }
 
+/**
+ * Làm mới phiên bằng cookie lbx_rt. Trả về `{ accessToken, user }` hoặc null.
+ * Server xoay vòng refresh token (mỗi token dùng 1 lần) nên các lời gọi đồng thời dùng chung MỘT request.
+ */
+let refreshing: Promise<{ accessToken: string; user: unknown } | null> | null = null;
+export function refreshSession<U = unknown>(): Promise<{ accessToken: string; user: U } | null> {
+  refreshing ??= request<{ accessToken: string; user: unknown }>("/auth/refresh", { method: "POST", auth: false, retry: false })
+    .then((r) => {
+      setAccessToken(r.accessToken);
+      return r;
+    })
+    .catch(() => {
+      setAccessToken(null);
+      return null;
+    })
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing as Promise<{ accessToken: string; user: U } | null>;
+}
+
 export async function refresh(): Promise<boolean> {
-  try {
-    const r = await request<{ accessToken: string }>("/auth/refresh", { method: "POST", auth: false, retry: false });
-    setAccessToken(r.accessToken);
-    return true;
-  } catch {
-    setAccessToken(null);
-    return false;
-  }
+  return (await refreshSession()) !== null;
 }
 
 /* ───────────── Ánh xạ enum server ↔ nhãn UI (xem API.md §2.6) ───────────── */
@@ -79,6 +92,8 @@ export const SHIP_FROM_API: Record<string, ShipStatus> = {
 };
 export const PAY_FROM_API: Record<string, PayStatus> = { UNPAID: "Chờ thanh toán", PAID: "Đã thanh toán", REFUNDED: "Hoàn tiền" };
 export const REVIEW_FROM_API = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", HIDDEN: "Ẩn" } as const;
+export const PRODUCT_STATUS_FROM_API = { ACTIVE: "Đang bán", HIDDEN: "Ẩn", DISCONTINUED: "Ngừng bán" } as const;
+export const STORE_FROM_API = { OPEN: "Mở cửa", CLOSED: "Đóng cửa" } as const;
 export const invert = <K extends string, V extends string>(m: Record<K, V>) =>
   Object.fromEntries(Object.entries(m).map(([k, v]) => [v, k])) as Record<V, K>;
 

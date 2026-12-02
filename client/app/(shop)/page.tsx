@@ -5,7 +5,7 @@ import { Logo } from "@/components/Logo";
 import { ProductCard } from "@/components/ProductCard";
 import { NewsCard } from "@/components/NewsCard";
 import { Img, SectionHead } from "@/components/ui";
-import { productsIn, publishedPosts, visibleProducts } from "@/lib/catalog";
+import { featuredProducts, getPosts, productsIn } from "@/lib/catalog";
 
 function TikTokHero() {
   const stats = [["645", "Đang Follow"], ["46.3K", "Follower"], ["801K", "Thích"]];
@@ -92,8 +92,8 @@ function Brands() {
   );
 }
 
-function ProductSection({ title, sub, slug }: { title: string; sub?: string; slug: string }) {
-  const items = productsIn(slug).slice(0, 4);
+async function ProductSection({ title, sub, slug }: { title: string; sub?: string; slug: string }) {
+  const items = await productsIn(slug, undefined, 4);
   return (
     <section className="flex flex-col gap-[22px] bg-white px-4 py-[30px]">
       <SectionHead title={title} sub={sub} href={`/danh-muc/${slug}`} />
@@ -132,8 +132,8 @@ function Marketplaces() {
   );
 }
 
-export default function HomePage() {
-  const featured = visibleProducts().filter((p) => p.featured).slice(0, 6);
+export default async function HomePage() {
+  const [featured, posts] = await Promise.all([featuredProducts(6), getPosts(4)]);
   return (
     <div className="flex flex-col gap-6">
       <TikTokHero />
@@ -148,7 +148,7 @@ export default function HomePage() {
       <section className="flex flex-col gap-[22px] bg-white px-4 py-[30px]">
         <SectionHead title="Hobby News" href="/tin-tuc" />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 tab:grid-cols-4">
-          {publishedPosts().slice(0, 4).map((n) => <NewsCard key={n.slug} post={n} />)}
+          {posts.map((n) => <NewsCard key={n.slug} post={n} />)}
         </div>
       </section>
       <Marketplaces />

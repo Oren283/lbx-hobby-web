@@ -1,17 +1,21 @@
 "use client";
 /**
- * State phía khách (demo): giỏ hàng, tài khoản, đơn hàng, yêu thích, đánh giá.
- * Lưu localStorage. Khi có backend: thay từng action bằng lời gọi API (xem docs/API.md),
- * giữ nguyên interface của context để các component không phải sửa.
+ * State phía khách.
+ * - NỐI BACKEND (lib/remote.ts): đăng nhập/đăng ký/phiên (cookie lbx_rt), đơn của tôi, đặt hàng, hủy đơn, yêu thích, giá + tồn của giỏ.
+ * - Ở TRÌNH DUYỆT: giỏ hàng (`lbx-cart`, server chỉ kiểm tra lúc báo giá/đặt hàng), yêu thích khi chưa đăng nhập (`lbx-wish`),
+ *   accessKey của đơn khách vãng lai (`lbx-order-keys`).
+ * - Đánh giá: Gallery gọi thẳng lib/remote.ts (không giữ trong store).
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ORDERS, PRODUCTS, REVIEWS, type Order, type Product, type Review } from "@/lib/data";
+import type { Order, Product, VietQR } from "@/lib/data";
+import { ApiError, refreshSession, setAccessToken } from "@/lib/api";
+import * as remote from "@/lib/remote";
+import type { ApiUser } from "@/lib/mappers";
 
 export type CartLine = { sku: string; qty: number };
-export type User = { name: string; email: string; phone?: string };
-type Account = User & { pw: string };
-
-const DEMO_ACCOUNT: Account = { name: "Minh Cường", email: "khach@lbxhobby.vn", phone: "0364716708", pw: "12345678" };
+export type User = { id: string; name: string; email: string; phone?: string };
+type Result = string | null;
+export type PlaceResult = { error: Result; fields?: Record<string, string>; placed?: remote.PlacedOrder };
 
 function usePersisted<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(initial);
@@ -30,73 +34,165 @@ function usePersisted<T>(key: string, initial: T) {
 }
 
 type Shop = {
-  /** true sau khi đã đọc localStorage (tránh redirect sai khi hydrate) */
+  /** true sau khi đã thử khôi phục phiên và đọc localStorage (tránh redirect sai khi hydrate) */
   ready: boolean;
   cart: CartLine[];
   cartCount: number;
   cartProducts: (CartLine & { p: Product })[];
   subtotal: number;
-  addToCart: (sku: string, qty?: number, openDrawer?: boolean) => void;
+  /** `p`: sản phẩm đang xem (có sẵn giá + số lượng có thể bán) để không phải gọi API lại. */
+  addToCart: (sku: string, qty?: number, openDrawer?: boolean, p?: Product) => void;
   setQty: (sku: string, qty: number) => void;
   removeFromCart: (sku: string) => void;
   clearCart: () => void;
   drawerOpen: boolean;
   setDrawerOpen: (v: boolean) => void;
-  stockOf: (sku: string) => number;
+  /** Số lượng có thể bán mới nhất đã biết; `fallback` khi chưa tải (vd. giá trị server-render). */
+  stockOf: (sku: string, fallback?: number) => number;
+  /** Tải lại giá + số lượng có thể bán (trang sản phẩm gọi khi mở để không dùng số liệu cache 60 giây). */
+  refreshStock: (skus: string[]) => Promise<void>;
   user: User | null;
-  login: (email: string, pw: string) => string | null;
-  register: (u: Account) => string | null;
-  logout: () => void;
+  login: (email: string, pw: string) => Promise<Result>;
+  register: (u: { name: string; email: string; phone?: string; pw: string }) => Promise<Result>;
+  logout: () => Promise<void>;
   orders: Order[];
   findOrder: (code: string) => Order | undefined;
-  placeOrder: (o: Order) => void;
-  cancelOrder: (code: string, reason: string) => void;
+  /** Đơn bất kỳ người xem được: của tài khoản, hoặc đơn khách vãng lai đặt trên trình duyệt này (accessKey). */
+  getOrder: (code: string) => Promise<{ order: Order; vietqr?: VietQR } | null>;
+  placeOrder: (input: remote.OrderInput) => Promise<PlaceResult>;
+  cancelOrder: (code: string, reason: string) => Promise<Result>;
   wishlist: string[];
+  wishProducts: Product[];
   toggleWish: (sku: string) => void;
-  reviews: Review[];
-  addReview: (r: Omit<Review, "id" | "status" | "reply">) => void;
 };
 
 const Ctx = createContext<Shop | null>(null);
+const toUser = (u: ApiUser): User => ({ id: u.id, name: u.name, email: u.email, phone: u.phone });
+/** Khóa localStorage của bản demo cũ, nay đã chuyển lên server. */
+const STALE_KEYS = ["lbx-user", "lbx-accounts", "lbx-orders", "lbx-reviews"];
+const NETWORK = "Không kết nối được máy chủ, vui lòng thử lại.";
 
 export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = usePersisted<CartLine[]>("lbx-cart", []);
-  const [user, setUser] = usePersisted<User | null>("lbx-user", null);
-  const [accounts, setAccounts] = usePersisted<Account[]>("lbx-accounts", [DEMO_ACCOUNT]);
-  const [placed, setPlaced] = usePersisted<Order[]>("lbx-orders", []);
-  const [wishlist, setWishlist] = usePersisted<string[]>("lbx-wish", []);
-  const [myReviews, setMyReviews] = usePersisted<Review[]>("lbx-reviews", []);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [guestWish, setGuestWish] = usePersisted<string[]>("lbx-wish", []);
+  const [orderKeys, setOrderKeys] = usePersisted<Record<string, string>>("lbx-order-keys", {});
+  const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
+  const [info, setInfo] = useState<Record<string, Product>>({});
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [wishProducts, setWishProducts] = useState<Product[]>([]);
+  const [userWish, setUserWish] = useState<string[]>([]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const allOrders = useMemo(() => {
-    const codes = new Set(placed.map((o) => o.code));
-    return [...placed, ...ORDERS.filter((o) => !codes.has(o.code))];
-  }, [placed]);
+  const fail = useCallback((e: unknown): string => {
+    if (e instanceof ApiError) {
+      if (e.code === "UNAUTHENTICATED" || e.code === "TOKEN_EXPIRED") {
+        setAccessToken(null);
+        setUser(null);
+      }
+      return e.message;
+    }
+    return NETWORK;
+  }, []);
 
-  const stockOf = useCallback(
-    (sku: string) => {
-      const p = PRODUCTS.find((x) => x.sku === sku);
-      if (!p) return 0;
-      const sold = placed.filter((o) => o.ship !== "Đã hủy").flatMap((o) => o.items).filter((x) => x.sku === sku).reduce((s, x) => s + x.qty, 0);
-      return Math.max(0, p.stock - sold);
+  // Khởi động: dọn khóa demo cũ, khôi phục phiên từ cookie (API.md §3 bước 4).
+  useEffect(() => {
+    STALE_KEYS.forEach((k) => localStorage.removeItem(k));
+    refreshSession<ApiUser>().then((r) => {
+      if (r) setUser(toUser(r.user));
+      setReady(true);
+    });
+  }, []);
+
+  /* ───── Giỏ hàng: giá + tồn lấy từ server ───── */
+
+  const remember = useCallback((ps: Product[]) => setInfo((m) => ({ ...m, ...Object.fromEntries(ps.map((p) => [p.sku, p])) })), []);
+  const refreshStock = useCallback(
+    async (skus: string[]) => {
+      try {
+        remember(await remote.productsBySku(skus));
+      } catch {
+        /* mất mạng: giữ số liệu cũ, checkout sẽ báo lỗi khi báo giá */
+      }
     },
-    [placed],
+    [remember],
   );
+  const cartKey = cart.map((l) => l.sku).sort().join(",");
+  useEffect(() => {
+    if (cartKey) refreshStock(cartKey.split(","));
+  }, [cartKey, refreshStock]);
+
+  const stockOf = useCallback((sku: string, fallback = 0) => info[sku]?.available ?? fallback, [info]);
+
+  /* ───── Dữ liệu theo tài khoản ───── */
+
+  const loadOrders = useCallback(async () => {
+    try {
+      setOrders(await remote.myOrders());
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail]);
+  const loadWish = useCallback(async () => {
+    try {
+      const ps = await remote.myWishlist();
+      setWishProducts(ps);
+      setUserWish(ps.map((p) => p.sku));
+      remember(ps);
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail, remember]);
+
+  useEffect(() => {
+    if (!user) {
+      setOrders([]);
+      setUserWish([]);
+      setWishProducts([]);
+      return;
+    }
+    loadOrders();
+    // Gộp yêu thích lưu lúc chưa đăng nhập lên tài khoản rồi xóa bản cục bộ (API.md §6.6)
+    const local = guestWish;
+    (async () => {
+      if (local.length) {
+        await Promise.allSettled(local.map((sku) => remote.addWish(sku)));
+        setGuestWish([]);
+      }
+      await loadWish();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  // useCallback: trang gọi trong useEffect nên cần tham chiếu ổn định. Đọc key qua ref để không đổi mỗi khi đặt đơn.
+  const orderKeysRef = useRef(orderKeys);
+  orderKeysRef.current = orderKeys;
+  const getOrder = useCallback(async (code: string) => {
+    try {
+      return await remote.viewOrder(code, orderKeysRef.current[code]);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "NOT_FOUND") return null;
+      throw e;
+    }
+  }, []);
+
+  /* ───── Context value ───── */
 
   const value: Shop = useMemo(() => {
-    const cartProducts = cart
-      .map((l) => ({ ...l, p: PRODUCTS.find((x) => x.sku === l.sku)! }))
-      .filter((l) => l.p);
+    const cartProducts = cart.filter((l) => info[l.sku]).map((l) => ({ ...l, p: info[l.sku] }));
+    const startSession = (r: { accessToken: string; user: ApiUser }) => {
+      setAccessToken(r.accessToken);
+      setUser(toUser(r.user));
+    };
     return {
       ready,
       cart,
       cartCount: cart.reduce((s, l) => s + l.qty, 0),
       cartProducts,
       subtotal: cartProducts.reduce((s, l) => s + l.p.price * l.qty, 0),
-      addToCart: (sku, qty = 1, open = true) => {
-        const max = stockOf(sku);
+      addToCart: (sku, qty = 1, open = true, p) => {
+        if (p) remember([p]);
+        const max = p?.available ?? info[sku]?.available ?? 0;
         if (!max) return;
         setCart((list) => {
           const cur = list.find((l) => l.sku === sku);
@@ -111,36 +207,78 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       drawerOpen,
       setDrawerOpen,
       stockOf,
+      refreshStock,
       user,
-      login: (email, pw) => {
-        const a = accounts.find((x) => x.email.toLowerCase() === email.trim().toLowerCase());
-        if (!a || a.pw !== pw) return "Email hoặc mật khẩu không đúng.";
-        setUser({ name: a.name, email: a.email, phone: a.phone });
-        return null;
+      login: async (email, pw) => {
+        try {
+          startSession(await remote.login(email.trim(), pw));
+          return null;
+        } catch (e) {
+          return fail(e);
+        }
       },
-      register: (u) => {
-        if (accounts.some((x) => x.email.toLowerCase() === u.email.toLowerCase())) return "Email đã được đăng ký.";
-        setAccounts((l) => [...l, u]);
-        setUser({ name: u.name, email: u.email, phone: u.phone });
-        return null;
+      register: async (u) => {
+        try {
+          startSession(await remote.register({ name: u.name, email: u.email, phone: u.phone || undefined, password: u.pw }));
+          return null;
+        } catch (e) {
+          // Lỗi từng ô (details.fields): hiện ô đầu tiên vì form đăng ký chỉ có một dòng thông báo
+          if (e instanceof ApiError && e.code === "VALIDATION_ERROR") {
+            const fields = (e.details as { fields?: Record<string, string> } | undefined)?.fields;
+            if (fields) return Object.values(fields)[0];
+          }
+          return fail(e);
+        }
       },
-      logout: () => setUser(null),
-      orders: user ? allOrders.filter((o) => o.customer.email === user.email) : [],
-      findOrder: (code) => allOrders.find((o) => o.code === code),
-      placeOrder: (o) => setPlaced((l) => [o, ...l]),
-      cancelOrder: (code, reason) =>
-        setPlaced((l) => {
-          const o = allOrders.find((x) => x.code === code);
-          if (!o) return l;
-          const next: Order = { ...o, ship: "Đã hủy", log: [...o.log, { t: new Date().toLocaleString("vi-VN"), msg: `Khách hủy đơn: ${reason}`, by: "Khách hàng" }] };
-          return [next, ...l.filter((x) => x.code !== code)];
-        }),
-      wishlist,
-      toggleWish: (sku) => setWishlist((w) => (w.includes(sku) ? w.filter((x) => x !== sku) : [...w, sku])),
-      reviews: [...myReviews, ...REVIEWS],
-      addReview: (r) => setMyReviews((l) => [{ ...r, id: Date.now(), status: "Chờ duyệt", reply: "" }, ...l]),
+      logout: async () => {
+        await remote.logout().catch(() => {});
+        setAccessToken(null);
+        setUser(null);
+      },
+      orders,
+      findOrder: (code) => orders.find((o) => o.code === code),
+      getOrder,
+      placeOrder: async (input) => {
+        try {
+          const placed = await remote.placeOrder(input);
+          setOrderKeys((m) => ({ ...m, [placed.order.code]: placed.accessKey }));
+          if (user) loadOrders();
+          return { error: null, placed };
+        } catch (e) {
+          // Giá / tồn đổi: làm mới giỏ để khách thấy số liệu đúng
+          if (e instanceof ApiError && (e.code === "PRICE_CHANGED" || e.code === "OUT_OF_STOCK")) refreshStock(cart.map((l) => l.sku));
+          const fields = e instanceof ApiError ? (e.details as { fields?: Record<string, string> } | undefined)?.fields : undefined;
+          return { error: fail(e), fields };
+        }
+      },
+      cancelOrder: async (code, reason) => {
+        try {
+          const o = await remote.cancelMyOrder(code, reason);
+          setOrders((l) => l.map((x) => (x.code === code ? o : x)));
+          return null;
+        } catch (e) {
+          return fail(e);
+        }
+      },
+      wishlist: user ? userWish : guestWish,
+      wishProducts,
+      toggleWish: (sku) => {
+        if (!user) {
+          setGuestWish((w) => (w.includes(sku) ? w.filter((x) => x !== sku) : [...w, sku]));
+          return;
+        }
+        const liked = userWish.includes(sku);
+        // Cập nhật lạc quan, lỗi thì tải lại từ server
+        setUserWish((w) => (liked ? w.filter((x) => x !== sku) : [...w, sku]));
+        if (liked) setWishProducts((ps) => ps.filter((p) => p.sku !== sku));
+        (liked ? remote.removeWish(sku) : remote.addWish(sku)).then(loadWish, (e) => {
+          fail(e);
+          loadWish();
+        });
+      },
     };
-  }, [ready, cart, drawerOpen, stockOf, user, accounts, allOrders, wishlist, myReviews, setCart, setUser, setAccounts, setPlaced, setWishlist, setMyReviews]);
+  }, [ready, cart, info, drawerOpen, stockOf, refreshStock, remember, user, orders, getOrder, userWish, guestWish, wishProducts,
+    fail, loadOrders, loadWish, setCart, setGuestWish, setOrderKeys]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

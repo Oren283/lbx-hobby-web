@@ -42,7 +42,7 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
                 </Link>
               );
             })}
-            <button onClick={() => { logout(); router.push("/dang-nhap"); }} className="flex items-center gap-3 rounded-card px-3 py-2.5 text-left text-[15px] text-gray-700 hover:bg-page">
+            <button onClick={async () => { await logout(); router.push("/dang-nhap"); }} className="flex items-center gap-3 rounded-card px-3 py-2.5 text-left text-[15px] text-gray-700 hover:bg-page">
               <LogOut size={18} /> Đăng xuất
             </button>
           </nav>
