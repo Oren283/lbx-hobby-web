@@ -455,13 +455,13 @@ Response: `Paged<ProductPublic>` plus filter facets for the category page sideba
 ### 6.3 Reviews
 
 #### `GET /products/:slug/reviews`. Auth: optional
-→ `Paged<Review>` with `APPROVED` reviews, newest first. When a customer token is sent, the response also includes that customer's own `PENDING` reviews (the UI shows them with a "chờ duyệt" label). Also returns `meta.summary: { avg, count, byStar: {5: n, …} }`.
+→ `Paged<ReviewPublic>` with `APPROVED` reviews, newest first. `ReviewPublic` = `{ id, sku, user, star, text, status, reply, createdAt }`: this endpoint is public, so it **never** returns the reviewer's `email` or `customerId`. When a customer token is sent, the response also includes that customer's own `PENDING` reviews (the UI shows them with a "chờ duyệt" label). Also returns `meta.summary: { avg, count, byStar: {5: n, …} }`.
 
 #### `POST /products/:slug/reviews`. Auth: optional
 ```json
 { "star": 5, "text": "Khớp chắc, nhựa đẹp.", "name": "Hoàng Long" }
 ```
-`name` is required only for guests. For logged-in customers the server takes the name and email from the account. → `201 { data: Review }` with `status: "PENDING"`. Validation: `star` is 1–5, `text` 1–2000 chars.
+`name` is required only for guests (`400 VALIDATION_ERROR` with `fields.name` otherwise). For logged-in customers the server takes the name and email from the account. → `201 { data: ReviewPublic }` with `status: "PENDING"`. Validation: `star` is 1–5, `text` 1–2000 chars.
 
 ### 6.4 Content
 
@@ -506,7 +506,9 @@ Guest checkout is allowed. When a customer token is sent, the order is linked to
   "note": "Gọi trước khi giao"
 }
 ```
-→ `201 { data: Order & { accessKey: string, payment: { vietqr?: { bin, account, accountName, amount, addInfo, qrUrl } } } }`
+→ `201 { data: Order & { accessKey: string, paymentInfo?: { vietqr: { bin, account, accountName, amount, addInfo, qrUrl } } } }`
+
+`paymentInfo` is a separate field because `Order.payment` is already the method code (`"VIETQR"`/`"COD"`). It is present while the order is `VIETQR`, `UNPAID` and not `CANCELLED`, on this response and on every storefront order read (`GET /orders/:code`, `/me/orders/:code`), so the success page can redraw the QR after a reload.
 
 - `price` is the price the customer saw. If it differs from the current price, return `422 PRICE_CHANGED` with `details.items` so the UI can refresh the quote.
 - Do everything in **one MongoDB transaction**: re-validate stock and promo, compute totals, allocate the order code, insert the order with `ship: PENDING`, `paid: UNPAID`, and log `"Đơn hàng được tạo từ website"` by `"Hệ thống"`, then increment `promo.used`. Stock is **not** deducted here. It becomes "held" (§8.3).
@@ -537,7 +539,14 @@ Wishlist for guests: the UI keeps it in localStorage. After login, the client sh
 ### 6.7 Payment webhook (server-to-server)
 
 #### `POST /webhooks/vietqr`
-This is called by the bank or payment gateway, not by the frontends. Verify the HMAC signature header (`X-Signature`, secret in env), then match on `addInfo` = order code and the amount. If `amount ≥ total` and the order is `UNPAID`, set it to `PAID`, append `"VietQR: nhận {amount}₫"` by `"Webhook"`, and write an audit entry. The endpoint must be idempotent on the provider's transaction id. Respond `200 { "ok": true }`.
+This is called by the bank or payment gateway, not by the frontends.
+```json
+// request (X-Signature: hex HMAC-SHA256 of the raw request body, key = env VIETQR_WEBHOOK_SECRET)
+{ "transactionId": "FT26335123456", "amount": 949000, "addInfo": "WEB13532 chuyen khoan" }
+```
+Errors: `401 UNAUTHENTICATED` (missing or wrong signature, or no secret configured), `400 VALIDATION_ERROR`. Each `transactionId` is stored in `payment_events` (unique), so a repeated delivery returns `200 { ok: true }` without changing anything. The order code is the first `WEB\d+` match in `addInfo`.
+
+Verify the HMAC signature header (`X-Signature`, secret in env), then match on `addInfo` = order code and the amount. If `amount ≥ total` and the order is `UNPAID`, set it to `PAID`, append `"VietQR: nhận {amount}₫"` by `"Webhook"`, and write an audit entry. The endpoint must be idempotent on the provider's transaction id. Respond `200 { "ok": true }`.
 
 ---
 
@@ -556,8 +565,13 @@ Every endpoint needs a staff token. **Perm** is the page key from §4. Every suc
 | `PATCH` | `/admin/me` | profile | `{ name?, phone? }` | `Staff` (audit "Cập nhật hồ sơ") |
 | `PATCH` | `/admin/me/password` | profile | `{ currentPassword, newPassword }` | `204` |
 | `GET` | `/admin/roles` | profile | | `{ [role]: { label, pages } }` |
+| `POST` | `/admin/auth/impersonate` | role owner | `{ staffId }` | `{ accessToken, user: Staff & { pages, impersonatedBy: { id, name } } }`. Replaces the session (new `lbx_adm_rt`). Target must be active and not yourself (`409`). Audit "Đăng nhập thay" |
+| `POST` | `/admin/auth/unimpersonate` | staff (impersonating) | | `{ accessToken, user }` back as the owner. `400` when not impersonating. Audit "Thoát đăng nhập thay" |
+| `GET` | `/admin/me/activity` | profile | `?limit=20` (max 100) | `AuditLog[]` written by the caller, newest first. Feeds "Hoạt động gần đây của tôi" on `/ho-so`, which every role can open (the full log needs `audit`) |
 
-Login and logout are audited ("Đăng nhập" / "Đăng xuất", target "Tài khoản"). The top-bar **"Xem: …" role switcher** (`loginAs`) is a demo feature. Remove it when integrating, or replace it with an owner-only `POST /admin/auth/impersonate { staffId }` that is audited.
+Login and logout are audited ("Đăng nhập" / "Đăng xuất", target "Tài khoản").
+
+**Impersonation.** An impersonated access token carries `imp: <ownerId>`, and the refresh token stores `impersonatorId`, so a page reload keeps the impersonation. Every request re-checks that the owner is still an active `owner` (otherwise `401`). While impersonating, the caller has exactly the target's permissions. Every audit entry is written as `"<target name> (qua <owner name>)"`, and `PATCH /admin/me/password` is refused (`403`). Use "Đặt lại mật khẩu" in staff management instead. `GET /admin/me`, login, refresh and impersonate responses include `impersonatedBy` while it is active.
 
 ### 7.2 Dashboard
 
@@ -566,18 +580,20 @@ Login and logout are audited ("Đăng nhập" / "Đăng xuất", target "Tài kh
 ```json
 { "data": {
   "today": { "revenue": 949000, "orders": 2 },
+  "date": "2026-11-23",
   "pending": 2, "shipping": 1, "lowStock": 3,
-  "revenue14d": [ { "date": "2026-11-10", "revenue": 4200000 } ],
+  "lowStockItems": [ { "sku", "name", "stock", "minStock" } ],   // up to 10, lowest stock first
+  "revenue14d": [ { "date": "2026-11-10", "revenue": 4200000, "orders": 3 } ],   // 14 days ending at `date`, VN days
   "recentOrders": [ /* 6 latest Order, summary fields */ ],
   "topProducts": [ { "sku", "name", "sold", "revenue" } ]
 } }
 ```
-Revenue counts orders with `ship ≠ CANCELLED`. `lowStock` counts products with `status ≠ HIDDEN` and `stock ≤ minStock`.
+Revenue counts orders with `ship ≠ CANCELLED`, grouped by the VN calendar day of `createdAt`. `lowStock` counts products with `status ≠ HIDDEN` and `stock ≤ minStock`. `topProducts` is the top 5 by quantity over the same 14 days. `pending`/`shipping`/`lowStock` are global counts, so roles without `products` (sales) still see stock alerts here.
 
 ### 7.3 Notifications
 
 #### `GET /admin/notifications`. Perm: profile
-This is the bell in the top bar. It returns only the items the caller's role can act on:
+This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), pending reviews (`reviews`), and `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`). Up to 20 of each:
 ```json
 { "data": [ { "kind": "order", "key": "WEB13531", "msg": "Đơn mới WEB13531 · Hoàng Long", "href": "/don-hang/WEB13531" },
             { "kind": "review", "key": "r3", "msg": "Đánh giá 5★ chờ duyệt của Đỗ Nam", "href": "/danh-gia" },
@@ -595,7 +611,7 @@ This is the bell in the top bar. It returns only the items the caller's role can
 | `POST` | `/admin/orders/:code/payment` | orders + role owner/manager/sales | `{ "paid": "PAID" }` or `{ "paid": "REFUNDED" }` |
 | `POST` | `/admin/orders/:code/cancel` | orders + role owner/manager/sales | `{ "reason"?: string }` |
 | `POST` | `/admin/orders/:code/notes` | orders | `{ "note": "Khách hẹn chiều" }`. Appends log `"Ghi chú: …"` |
-| `GET` | `/admin/orders/:code/invoice` | orders | `text/html` printable invoice (optional. The UI can keep rendering it locally) |
+| `GET` | `/admin/orders/:code/invoice` | orders | `text/html` printable invoice (no script). Customer-entered text is HTML-escaped. The admin fetches it with its token and opens it in a print window |
 
 Every one of these returns the updated `{ data: Order }`. Log messages, with the staff name as `by`:
 
@@ -650,7 +666,7 @@ A `parent` must be a root category (2 levels max). Changing a slug updates `prod
 | Method | Path | Perm | Notes |
 |---|---|---|---|
 | `GET` | `/admin/inventory` | inventory | `?q&page&limit` → rows `{ sku, name, stock, held, available, cost, value, minStock, status }`, plus `meta.totalValue = Σ stock × cost` |
-| `GET` | `/admin/stock-moves` | inventory | `?sku` (stock card, "thẻ kho") `&dir&type&from&to&page&limit`, sorted `-createdAt` |
+| `GET` | `/admin/stock-moves` | inventory | `?sku` (stock card, "thẻ kho") `&q` (slip or sku, contains) `&dir&type&from&to&page&limit`, sorted `-createdAt` |
 | `POST` | `/admin/stock/imports` | inventory | purchase receipt, see below |
 | `POST` | `/admin/stock/adjustments` | inventory | stocktake, see below |
 
@@ -661,7 +677,7 @@ Purchase receipt ("Nhập mua"):
 // 201
 { "data": { "slip": "PN0014", "moves": [ StockMove ] } }
 ```
-The supplier must be `ACTIVE`. Each line has `qty ≥ 1` and `unitCost ≥ 0`, and skus are unique within the request. Effect, in a transaction: `stock += qty`, `cost = unitCost`, and insert `IN / PURCHASE` moves with `note = supplier.code`. Audit: `Nhập kho` · `Kho hàng` · `{slip} · {supplier} · {n} dòng`.
+The supplier must be `ACTIVE`. Each line has `qty ≥ 1` and `unitCost ≥ 0`, and skus are unique within the request. Effect, in a transaction: `stock += qty`, `cost = unitCost`, and insert `IN / PURCHASE` moves with `note = supplier.code` (plus ` · {note}` when the request has one) and `supplierId`. Audit: `Nhập kho` · `Kho hàng` · `{slip} · {supplier} · {n} dòng`.
 
 Stocktake ("Kiểm kho"):
 ```json
@@ -669,7 +685,9 @@ Stocktake ("Kiểm kho"):
 ```
 `diff = actual − stock`. If `diff ≠ 0`, set `stock = actual` and insert an `ADJ / STOCKTAKE` move with `qty = diff` and `unitCost = cost`. Audit: `Kiểm kho` · `{slip} · {sku}: {old} → {actual}`. If `diff = 0`, return `200 { data: { slip: null } }` and write nothing.
 
-Slip numbers: prefix plus a zero-padded sequence from the `counters` collection. Prefixes are `PN` (import), `XK` (sale out), `TH` (return), `KK` (stocktake).
+Slip numbers: prefix plus a zero-padded sequence from the `counters` collection. Prefixes are `PN` (import), `XK` (sale out), `TH` (return), `KK` (stocktake). Opening stock on product create (§7.5) is an `ADJ / STOCKTAKE` move on a `KK` slip with `note: "Tồn đầu kỳ"`.
+
+Concurrency: an import uses `$inc`, so parallel imports add up correctly. A stocktake only applies if `stock` is still the value it read; otherwise it returns `409 VERSION_CONFLICT`.
 
 ### 7.8 Suppliers
 
@@ -685,16 +703,16 @@ Slip numbers: prefix plus a zero-padded sequence from the `counters` collection.
 | Method | Path | Perm | Notes |
 |---|---|---|---|
 | `GET` | `/admin/customers` | customers | Aggregated from `orders`, grouped by `customer.phone` and merged with registered `customers`. `?q` (name, phone, email) `&tier&sort=-spent&page&limit` |
-| `GET` | `/admin/customers/:key` | customers | `key` = phone. → `{ name, phone, email, registered: boolean, orders, spent, lastOrderAt, tier, recentOrders: Order[] }` |
+| `GET` | `/admin/customers/:key` | customers | `key` = phone (or the email for an account with no phone and no orders). 20 most recent orders. → `{ name, phone, email, registered: boolean, orders, spent, lastOrderAt, tier, recentOrders: Order[] }` |
 
-Tier: `spent ≥ 5.000.000` → `VIP`, `≥ 1.000.000` → `Thân thiết`, otherwise `Mới`. `spent` sums only non-cancelled orders. Implement it with a MongoDB aggregation pipeline, or a materialized `customer_stats` collection updated on order changes.
+Tier: `spent ≥ 5.000.000` → `VIP`, `≥ 1.000.000` → `Thân thiết`, otherwise `Mới`. `spent` sums only non-cancelled orders, while `orders` counts all of them. A group is `registered` when an account matches by `customerId`, email or phone. Registered accounts with no orders are listed too, with `orders: 0`. List rows: `{ key, name, phone, email, registered, orders, spent, lastOrderAt, tier }`, plus `meta.counts` per tier. Implement it with a MongoDB aggregation pipeline, or a materialized `customer_stats` collection updated on order changes.
 
 ### 7.10 Reviews
 
 | Method | Path | Perm | Notes |
 |---|---|---|---|
-| `GET` | `/admin/reviews` | reviews | `?status&star&sku&q&page&limit`, includes `productName` |
-| `PATCH` | `/admin/reviews/:id` | reviews | `{ status?, reply? }`. Audit "Duyệt đánh giá" / "Ẩn đánh giá" / "Trả lời đánh giá" |
+| `GET` | `/admin/reviews` | reviews | `?status&star&sku&q&page&limit`, includes `productName` and `email`. `meta.counts: { PENDING, APPROVED, HIDDEN }` feeds the tabs |
+| `PATCH` | `/admin/reviews/:id` | reviews | `{ status?, reply? }`. Audit "Duyệt đánh giá" / "Ẩn đánh giá" / "Phản hồi đánh giá" (the string the admin UI already uses; one entry per change) |
 | `DELETE` | `/admin/reviews/:id` | reviews | `204`. Audit "Xóa đánh giá" |
 
 Recompute the product's `ratingAvg` and `ratingCount` whenever a review's status changes or the review is deleted.
@@ -709,6 +727,8 @@ Recompute the product's `ratingAvg` and `ratingCount` whenever a review's status
 | `PATCH` | `/admin/posts/:slug` | news | partial. The slug may change (`409` if taken) |
 | `DELETE` | `/admin/posts/:slug` | news | `204` |
 
+Audit (target "Tin tức"): "Thêm bài viết", "Cập nhật bài viết", "Xóa bài viết".
+
 `SCHEDULED` posts require a `publishAt` in the future. The storefront query treats them as published once `publishAt ≤ now`, so no cron job is needed.
 
 ### 7.12 Stores (branches)
@@ -720,6 +740,8 @@ Recompute the product's `ratingAvg` and `ratingCount` whenever a review's status
 | `PATCH` | `/admin/stores/:id` | stores | partial |
 | `DELETE` | `/admin/stores/:id` | stores | `409 IN_USE` if `PICKUP` orders reference it and are not finished. Otherwise `204` |
 
+`mapQuery` defaults to the address. Audit (target "Cửa hàng"): "Thêm cửa hàng", "Cập nhật cửa hàng", "Xóa cửa hàng".
+
 ### 7.13 Promos
 
 | Method | Path | Perm | Notes |
@@ -729,7 +751,7 @@ Recompute the product's `ratingAvg` and `ratingCount` whenever a review's status
 | `PATCH` | `/admin/promos/:code` | promos, role owner/manager | partial (code can't change) |
 | `DELETE` | `/admin/promos/:code` | promos, role owner/manager | if `used > 0`, set it to `PAUSED` instead → `{ result: "paused" }` |
 
-Validation: `PERCENT` value is 1–100. `AMOUNT` value > 0. `FREESHIP` value is 0.
+Validation: `PERCENT` value is 1–100. `AMOUNT` value > 0. `FREESHIP` value is 0 (checked on the merged values, so a `PATCH` that only changes `type` can fail). `expiresAt` is sent and returned as a date `YYYY-MM-DD`. `?status=` filters on `effectiveStatus`. Audit (target "Khuyến mãi"): "Thêm khuyến mãi", "Cập nhật khuyến mãi", "Tạm dừng khuyến mãi" / "Xóa khuyến mãi".
 
 ### 7.14 Staff
 
@@ -740,7 +762,7 @@ Validation: `PERCENT` value is 1–100. `AMOUNT` value > 0. `FREESHIP` value is 
 | `PATCH` | `/admin/staff/:id` | staff | `{ name?, phone?, role?, active? }` |
 | `POST` | `/admin/staff/:id/reset-password` | staff | `{ password }` → `204`. Revokes the staff member's sessions |
 
-Guards: you can't deactivate yourself or change your own role. The last active `owner` can't be demoted or deactivated (`409 CONFLICT`).
+Guards (`409 CONFLICT`, Vietnamese message): you can't deactivate yourself or change your own role. The last active `owner` can't be demoted or deactivated. Email must be unique. Deactivating revokes the member's sessions. Audit (target "Nhân viên"): "Thêm nhân viên", "Cập nhật nhân viên", "Đặt lại mật khẩu".
 
 ### 7.15 Audit log
 
@@ -821,7 +843,7 @@ Every successful admin mutation writes one `audit_logs` entry in the same reques
 
 ### 8.9 Concurrency
 
-Use MongoDB transactions (this needs a replica set; for local dev use `mongod --replSet rs0` or Atlas) for order creation, status, payment and cancel changes, imports and stocktakes. Optionally, admin `PATCH` endpoints accept `version` (the document's `updatedAt` or `__v`) and return `409 VERSION_CONFLICT` when it is stale.
+Use MongoDB transactions (this needs a replica set; for local dev use `mongod --replSet rs0` or Atlas) for order creation, status, payment and cancel changes, imports and stocktakes. On a standalone `mongod` (dev only) the server runs the same steps without a transaction and logs a warning at startup. Orders use optimistic concurrency (`__v`), so two staff changing the same order at once get `409 VERSION_CONFLICT` instead of a silent overwrite. Optionally, admin `PATCH` endpoints accept `version` (the document's `updatedAt` or `__v`) and return `409 VERSION_CONFLICT` when it is stale.
 
 ---
 
@@ -854,7 +876,7 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | Store member | Endpoint |
 |---|---|
 | `login`, `logout`, `user`, `ready` | `/admin/auth/*`, `GET /admin/me` |
-| `loginAs` | remove (demo) or `POST /admin/auth/impersonate` |
+| `loginAs` | `impersonate(staffId)` / `stopImpersonating()` → `POST /admin/auth/impersonate` / `unimpersonate` (owner only) |
 | `can(page)` | `user.pages.includes(page)` from `/admin/me`. The server enforces it anyway |
 | `theme`, `toggleTheme` | stay local (localStorage `lbx-adm-theme`) |
 | `audit()` | **remove the calls**, because the server writes the log |
