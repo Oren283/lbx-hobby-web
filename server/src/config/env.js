@@ -1,0 +1,55 @@
+// Đọc .env và kiểm tra bằng zod: thiếu/sai biến môi trường thì dừng ngay khi khởi động.
+import dotenv from "dotenv";
+import { z } from "zod";
+
+dotenv.config({ quiet: true });
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().positive().default(4000),
+  MONGODB_URI: z.string().min(1),
+  CORS_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
+
+  JWT_CUSTOMER_SECRET: z.string().min(32, "JWT_CUSTOMER_SECRET cần ít nhất 32 ký tự"),
+  JWT_STAFF_SECRET: z.string().min(32, "JWT_STAFF_SECRET cần ít nhất 32 ký tự"),
+  ACCESS_TOKEN_TTL: z.string().default("15m"),
+  CUSTOMER_REFRESH_DAYS: z.coerce.number().positive().default(30),
+  STAFF_REFRESH_HOURS: z.coerce.number().positive().default(12),
+
+  CLOUDINARY_CLOUD_NAME: z.string().optional().default(""),
+  CLOUDINARY_API_KEY: z.string().optional().default(""),
+  CLOUDINARY_API_SECRET: z.string().optional().default(""),
+  CLOUDINARY_FOLDER: z.string().default("lbx-hobby"),
+
+  SMTP_HOST: z.string().optional().default(""),
+  SMTP_PORT: z.coerce.number().default(587),
+  SMTP_USER: z.string().optional().default(""),
+  SMTP_PASS: z.string().optional().default(""),
+  MAIL_FROM: z.string().default("LBX HOBBY <no-reply@lbxhobby.vn>"),
+
+  // Đơn hàng (API.md §8.1, §8.4)
+  SHIPPING_FEE_INNER: z.coerce.number().int().min(0).default(29000),
+  SHIPPING_FEE_OUTER: z.coerce.number().int().min(0).default(39000),
+  COD_AUTO_PAID: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+
+  // VietQR (API.md §6.5, §6.7)
+  VIETQR_BIN: z.string().default("970407"),
+  VIETQR_ACCOUNT: z.string().default("19036000000000"),
+  VIETQR_ACCOUNT_NAME: z.string().default("LBX HOBBY"),
+  VIETQR_WEBHOOK_SECRET: z.string().optional().default(""),
+});
+
+const parsed = schema.safeParse(process.env);
+if (!parsed.success) {
+  console.error("❌ Biến môi trường không hợp lệ:");
+  for (const i of parsed.error.issues) console.error(`  - ${i.path.join(".")}: ${i.message}`);
+  process.exit(1);
+}
+
+const e = parsed.data;
+export const env = {
+  ...e,
+  isProd: e.NODE_ENV === "production",
+  isTest: e.NODE_ENV === "test",
+  corsOrigins: e.CORS_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean),
+};

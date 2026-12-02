@@ -1,0 +1,67 @@
+import { z } from "zod";
+import { PRODUCT_STATUS } from "../../constants/enums.js";
+import { paginationSchema } from "../../utils/query.js";
+
+const bool = z.enum(["true", "false"]).transform((v) => v === "true");
+const sku = z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,40}$/, { error: "SKU chỉ gồm chữ, số, dấu gạch ngang." });
+
+/* ───── Storefront, API.md §6.2 ───── */
+export const slugParams = z.object({ slug: z.string().min(1) });
+
+export const publicListQuery = z.object({
+  ...paginationSchema,
+  category: z.string().optional(),
+  q: z.string().trim().max(100).optional(),
+  brand: z.string().optional(),
+  minPrice: z.coerce.number().int().min(0).optional(),
+  maxPrice: z.coerce.number().int().min(0).optional(),
+  inStock: bool.optional(),
+  featured: bool.optional(),
+  isNew: bool.optional(),
+  skus: z.string().optional(),
+  sort: z.enum(["newest", "price_asc", "price_desc", "bestselling", "name"]).default("newest"),
+});
+
+export const limitQuery = z.object({ limit: z.coerce.number().int().min(1).max(20).default(4) });
+
+/* ───── Admin, API.md §7.5 ───── */
+export const skuParams = z.object({ sku });
+
+export const adminListQuery = z.object({
+  ...paginationSchema,
+  q: z.string().trim().max(100).optional(),
+  category: z.string().optional(),
+  status: z.string().optional(), // ACTIVE,HIDDEN
+  stock: z.string().optional(), // in,low,out
+  sort: z.string().optional(),
+});
+
+const productInput = z.object({
+  sku,
+  name: z.string().trim().min(1, { error: "Vui lòng nhập tên sản phẩm." }).max(300),
+  slug: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
+  brand: z.string().trim().min(1, { error: "Vui lòng nhập thương hiệu." }).max(100),
+  category: z.string().trim().toLowerCase().min(1, { error: "Vui lòng chọn danh mục." }),
+  price: z.number().int().positive({ error: "Giá phải lớn hơn 0." }),
+  oldPrice: z.number().int().positive().nullable().optional(),
+  cost: z.number().int().min(0, { error: "Giá vốn không được âm." }),
+  minStock: z.number().int().min(0).optional(),
+  status: z.enum(PRODUCT_STATUS),
+  isNew: z.boolean().optional(),
+  featured: z.boolean().optional(),
+  isPreorder: z.boolean().optional(),
+  images: z.array(z.url()).max(20).optional(),
+  description: z.string().max(50_000).optional(),
+  stock: z.number().int().min(0).optional(), // chỉ khi tạo (tồn đầu kỳ)
+});
+
+const oldPriceRule = (d) => d.oldPrice == null || d.price == null || d.oldPrice > d.price;
+const oldPriceErr = { error: "Giá cũ phải lớn hơn giá bán.", path: ["oldPrice"] };
+
+export const createBody = productInput.refine(oldPriceRule, oldPriceErr);
+
+// PATCH: không cho đổi sku, không cho sửa stock (chỉ qua nghiệp vụ kho, §7.7)
+export const updateBody = productInput.omit({ sku: true, stock: true }).partial().refine(oldPriceRule, oldPriceErr);
+
+export const bulkStatusBody = z.object({ skus: z.array(sku).min(1).max(500), status: z.enum(PRODUCT_STATUS) });
+export const bulkDeleteBody = z.object({ skus: z.array(sku).min(1).max(500) });

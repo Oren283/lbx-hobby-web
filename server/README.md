@@ -1,0 +1,97 @@
+# LBX HOBBY Server
+
+Backend REST API cho `client/` và `admin/`, viết theo đặc tả [../API.md](../API.md).
+Stack: Node.js + Express 5, MongoDB + Mongoose, JWT + bcryptjs, Multer + Cloudinary, Helmet + CORS, zod, express-rate-limit, compression, nodemailer, Swagger, supertest.
+
+## Chạy
+
+```bash
+cp .env.example .env     # rồi sửa giá trị (secret JWT, Cloudinary, SMTP)
+npm install
+npm run seed             # XÓA rồi nạp dữ liệu mẫu: danh mục, sản phẩm, nhân viên, khách demo
+npm run dev              # nodemon, http://localhost:4000/api/v1
+npm test                 # node:test + supertest
+```
+
+- Tài liệu API (Swagger UI): http://localhost:4000/api-docs
+- Tài khoản demo sau khi seed: khách `khach@lbxhobby.vn` / `12345678`; nhân viên `owner@`, `quanly@`, `banhang@`, `kho@`, `bientap@lbxhobby.vn` / `admin123`.
+
+## Cấu trúc (MVC + chia theo chức năng)
+
+```
+server/
+├─ src/
+│  ├─ server.js              điểm khởi động: kết nối DB rồi listen
+│  ├─ app.js                 tạo Express app (helmet, cors, compression, cookie, morgan, swagger, routes, lỗi)
+│  ├─ config/                env (zod), db, cloudinary, mailer, swagger
+│  ├─ constants/             enums (§1.5), roles + ma trận quyền (§4)
+│  ├─ middlewares/           auth (customer/staff, requirePage, requireRole), validate (zod),
+│  │                         rateLimit, upload (multer), requestId, errorHandler
+│  ├─ utils/                 ApiError (mã lỗi §5), response (envelope §1.3), tokens (JWT, cookie), query, slugify
+│  ├─ routes/index.js        gom route, mount tại /api/v1
+│  └─ modules/               mỗi chức năng một thư mục
+│     ├─ auth/               đăng ký/đăng nhập khách, session (refresh token xoay vòng)
+│     ├─ customers/          model Customer, /me (+ wishlist), /admin/customers (gom theo SĐT + hạng)
+│     ├─ dashboard/          /admin/dashboard (doanh thu 14 ngày giờ VN, bán chạy, sắp hết), /admin/notifications
+│     ├─ staff/              /admin/auth/*, /admin/me, /admin/roles, /admin/staff (luôn còn ≥ 1 owner hoạt động)
+│     ├─ categories/         /categories, /admin/categories
+│     ├─ products/           /products, /admin/products
+│     ├─ uploads/            /admin/uploads (Cloudinary)
+│     ├─ orders/             /checkout/quote, /orders, /me/orders, /admin/orders (+ /invoice HTML in), /webhooks/vietqr
+│     │                      (pricing.service: phí ship + mã giảm giá + tồn; order.service: máy trạng thái, thanh toán)
+│     ├─ inventory/          StockMove, hàng đang giữ (held), trừ/hoàn kho theo đơn (§8.2–8.3),
+│     │                      /admin/inventory, /admin/stock-moves, nhập mua (PN), kiểm kho (KK)
+│     ├─ suppliers/          /admin/suppliers (mã NCC tự sinh, xóa → ngừng hợp tác khi đã có phiếu nhập)
+│     ├─ promos/             mã giảm giá: kiểm tra + trừ lượt (§8.5), /admin/promos (owner/manager sửa, sales xem)
+│     ├─ stores/             /stores, /admin/stores (xóa bị chặn khi còn đơn nhận tại cửa hàng)
+│     ├─ counters/           số thứ tự nguyên tử: mã đơn WEB…, phiếu XK…/TH…
+│     ├─ reviews/            /products/:slug/reviews, /admin/reviews (tính lại ratingAvg/ratingCount)
+│     ├─ posts/              /posts, /admin/posts (bài lên lịch tự hiện khi tới giờ, không cần cron)
+│     └─ audit/              model AuditLog + audit() (§8.8), /admin/audit-logs, /admin/me/activity
+├─ scripts/seed.js
+└─ tests/                    *.test.js (supertest)
+```
+
+Mỗi module gồm:
+
+| File | Vai trò |
+|---|---|
+| `x.model.js` | **Model**: schema Mongoose |
+| `x.validation.js` | schema zod cho body/query/params |
+| `x.service.js` | nghiệp vụ, truy vấn DB (không biết gì về req/res) |
+| `x.controller.js` | **Controller**: đọc req, gọi service, ghi audit, trả response |
+| `x.routes.js` | **Route**: middleware (auth, quyền, validate) + controller, kèm comment `@openapi` |
+
+View của MVC chính là JSON trả về (`toApi()`, `toPublic()`, `toAdmin()`, `toUser()` trên model).
+
+## Quy ước
+
+- Lỗi: `throw new ApiError("CODE")` ở bất kỳ đâu. Express 5 tự chuyển lỗi của hàm async tới `errorHandler`, nên không cần `try/catch` hay `asyncHandler`.
+- Response: dùng `ok`, `created`, `noContent`, `paged` trong `utils/response.js`.
+- Mọi thao tác admin thành công gọi `audit(req, action, target, detail)` với chuỗi tiếng Việt giống admin UI.
+- Thêm endpoint: cập nhật `API.md` trước, rồi tạo/sửa module, rồi mount trong `routes/index.js`.
+
+## Transaction
+
+Đơn hàng và kho chạy trong `withTransaction()` (`src/utils/transaction.js`). Transaction chỉ có trên **replica set** (Atlas, hoặc `mongod --replSet rs0` rồi `rs.initiate()`). Với `mongod` standalone, server vẫn chạy nhưng các bước diễn ra tuần tự và in cảnh báo; đơn hàng có khóa lạc quan (`__v`) nên sửa trùng lúc sẽ trả `409 VERSION_CONFLICT`. Khi deploy, luôn dùng replica set.
+
+## Thử webhook VietQR
+
+Đặt `VIETQR_WEBHOOK_SECRET` trong `.env`, rồi ký raw body bằng HMAC-SHA256 (hex) ở header `X-Signature`:
+
+```js
+const body = JSON.stringify({ transactionId: "FT1", amount: 890000, addInfo: "WEB13532" });
+const sig = crypto.createHmac("sha256", process.env.VIETQR_WEBHOOK_SECRET).update(body).digest("hex");
+```
+
+## Test
+
+`npm test` chạy `tests/*.test.js`. Các file test tích hợp dùng DB riêng (`lbx-hobby-test`, `lbx-hobby-test-inventory`; đổi gốc bằng `TEST_MONGODB_URI`), xóa sạch mỗi lần chạy và tự bỏ qua khi không có MongoDB. `node --test` chạy các file **song song**, nên mỗi file test mới cần một DB riêng.
+
+## Đăng nhập thay (impersonate)
+
+Owner gọi `POST /admin/auth/impersonate { staffId }` để thao tác với đúng quyền của nhân viên đó. Access token mang claim `imp`, refresh token lưu `impersonatorId` (tải lại trang vẫn giữ). Mỗi request kiểm tra owner gốc còn hoạt động. Nhật ký ghi `"Tên NV (qua Tên owner)"`. Thoát bằng `POST /admin/auth/unimpersonate`.
+
+## Mở rộng
+
+Khách hàng (`/admin/customers`) được tính khi đọc bằng aggregation trên `orders`. Khi số đơn lên hàng trăm nghìn, nên chuyển sang collection `customer_stats` cập nhật mỗi khi đơn đổi trạng thái (API.md §7.9).

@@ -1,0 +1,69 @@
+import mongoose from "mongoose";
+import { toJSONPlugin } from "../../utils/mongoose.js";
+import { PRODUCT_STATUS } from "../../constants/enums.js";
+import { foldText } from "../../utils/slugify.js";
+
+// API.md §2.1
+const productSchema = new mongoose.Schema(
+  {
+    sku: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    brand: { type: String, required: true, trim: true },
+    category: { type: String, required: true, lowercase: true }, // slug danh mục
+    price: { type: Number, required: true, min: 1 },
+    oldPrice: { type: Number, default: null },
+    images: { type: [String], default: [] },
+    description: { type: String, default: "" },
+    isNew: { type: Boolean, default: false },
+    featured: { type: Boolean, default: false },
+    isPreorder: { type: Boolean, default: false },
+    status: { type: String, enum: PRODUCT_STATUS, default: "ACTIVE" },
+    sold: { type: Number, default: 0 },
+    ratingAvg: { type: Number, default: 0 },
+    ratingCount: { type: Number, default: 0 },
+
+    // (admin) only
+    cost: { type: Number, default: 0, min: 0 },
+    stock: { type: Number, default: 0 },
+    minStock: { type: Number, default: 3 },
+
+    // Tìm kiếm không dấu: name + brand + sku, chữ thường (API.md §10)
+    searchText: { type: String, default: "" },
+  },
+  { timestamps: true, collection: "products", suppressReservedKeysWarning: true },
+);
+
+productSchema.index({ category: 1, status: 1 });
+productSchema.index({ status: 1, featured: 1 });
+productSchema.index({ status: 1, isNew: 1 });
+productSchema.index({ searchText: 1 });
+
+productSchema.pre("save", function () {
+  if (this.isModified("name") || this.isModified("brand") || this.isModified("sku")) {
+    this.searchText = foldText(`${this.name} ${this.brand} ${this.sku}`);
+  }
+});
+
+productSchema.plugin(toJSONPlugin);
+
+const ADMIN_ONLY = ["cost", "stock", "minStock"];
+
+/** ProductPublic: bỏ field admin, thêm available = stock − held (API.md §8.3). */
+productSchema.methods.toPublic = function (held = 0) {
+  const o = this.toJSON();
+  for (const k of ADMIN_ONLY) delete o[k];
+  delete o.searchText;
+  if (o.oldPrice == null) delete o.oldPrice;
+  o.available = Math.max(0, (this.stock ?? 0) - held);
+  return o;
+};
+
+/** Product đầy đủ cho admin. */
+productSchema.methods.toAdmin = function () {
+  const o = this.toJSON();
+  delete o.searchText;
+  return o;
+};
+
+export const Product = mongoose.model("Product", productSchema);

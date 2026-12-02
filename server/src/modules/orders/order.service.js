@@ -1,0 +1,319 @@
+// Nghiệp vụ đơn hàng (API.md §6.5–6.7, §7.4, §8.1–8.6).
+import crypto from "node:crypto";
+import { Order } from "./order.model.js";
+import { PaymentEvent } from "./paymentEvent.model.js";
+import { priceCart } from "./pricing.service.js";
+import { Store } from "../stores/store.model.js";
+import { consumePromo } from "../promos/promo.service.js";
+import { nextSeq } from "../counters/counter.service.js";
+import { deductForOrder, restockForOrder } from "../inventory/inventory.service.js";
+import { ApiError } from "../../utils/ApiError.js";
+import { withTransaction, opts } from "../../utils/transaction.js";
+import { csv, skipOf, parseSort, escapeRegex } from "../../utils/query.js";
+import { vnd, fmtDateVN, dateRange } from "../../utils/format.js";
+import { sha256 } from "../../utils/tokens.js";
+import { SHIP_STATUS, SHIP_LABEL, PAY_LABEL } from "../../constants/enums.js";
+import { env } from "../../config/env.js";
+
+const notFound = () => new ApiError("NOT_FOUND", "Không tìm thấy đơn hàng.");
+const FLOW = { SHIP: ["PENDING", "PROCESSING", "SHIPPING", "DELIVERED"], PICKUP: ["PENDING", "PROCESSING", "DELIVERED"] };
+const FINAL = ["DELIVERED", "CANCELLED"];
+const OUT_STATES = ["SHIPPING", "DELIVERED"];
+
+/* ───────────── Hiển thị cho storefront ───────────── */
+
+function vietqrInfo(order) {
+  const { VIETQR_BIN: bin, VIETQR_ACCOUNT: account, VIETQR_ACCOUNT_NAME: accountName } = env;
+  const qs = new URLSearchParams({ amount: String(order.total), addInfo: order.code, accountName });
+  return { bin, account, accountName, amount: order.total, addInfo: order.code, qrUrl: `https://img.vietqr.io/image/${bin}-${account}-compact2.png?${qs}` };
+}
+
+/** Order + paymentInfo (khi còn chờ chuyển khoản). */
+export function toStorefront(order) {
+  const o = order.toApi();
+  if (order.payment === "VIETQR" && order.paid === "UNPAID" && order.ship !== "CANCELLED") o.paymentInfo = { vietqr: vietqrInfo(order) };
+  return o;
+}
+
+/* ───────────── Checkout ───────────── */
+
+export const quote = (input) => priceCart(input);
+
+/** POST /orders: tạo đơn trong 1 transaction, KHÔNG trừ kho (hàng chuyển sang "đang giữ", §8.3). */
+export async function createOrder(input, customer) {
+  const accessKey = crypto.randomBytes(24).toString("base64url"); // 32 ký tự
+
+  const order = await withTransaction(async (session) => {
+    const q = await priceCart(input, { session, checkPrices: true });
+
+    let storeId;
+    if (input.method === "PICKUP") {
+      const store = await Store.findOne({ _id: input.storeId, status: "OPEN" }, null, opts(session));
+      if (!store) throw new ApiError("VALIDATION_ERROR", undefined, { fields: { storeId: "Cửa hàng không tồn tại hoặc đang đóng cửa." } });
+      storeId = store._id;
+    }
+    if (q.promo) await consumePromo(q.promo.code, session);
+
+    const code = `WEB${await nextSeq("order", session)}`;
+    const [doc] = await Order.create(
+      [
+        {
+          code,
+          customer: { ...input.customer, ...(customer ? { customerId: customer._id } : {}) },
+          method: input.method,
+          address: input.method === "SHIP" ? input.address : "",
+          province: input.method === "SHIP" ? input.province : "",
+          storeId,
+          payment: input.payment,
+          note: input.note,
+          promoCode: q.promo?.code,
+          items: q.items.map(({ sku, name, price, qty }) => ({ sku, name, price, qty })),
+          subtotal: q.subtotal,
+          discount: q.discount,
+          fee: q.fee,
+          total: q.total,
+          log: [{ t: new Date(), msg: "Đơn hàng được tạo từ website", by: "Hệ thống" }],
+          accessKeyHash: sha256(accessKey),
+        },
+      ],
+      opts(session),
+    );
+    return doc;
+  });
+
+  return { ...toStorefront(order), accessKey };
+}
+
+/* ───────────── Xem đơn (storefront) ───────────── */
+
+/** Đơn thuộc về khách khi trùng customerId hoặc trùng email tài khoản (§6.6). */
+const ownerFilter = (customer) => ({ $or: [{ "customer.customerId": customer._id }, { "customer.email": customer.email.toLowerCase() }] });
+
+/** GET /orders/:code: cần ?key đúng hoặc token của chủ đơn; sai thì 404 (không 403) để không dò được mã đơn. */
+export async function findForViewer(code, key, customer) {
+  const order = await Order.findOne({ code }).select("+accessKeyHash");
+  if (!order) throw notFound();
+  const keyOk = key && order.accessKeyHash && crypto.timingSafeEqual(Buffer.from(sha256(key)), Buffer.from(order.accessKeyHash));
+  const ownerOk = customer && (String(order.customer.customerId) === String(customer._id) || order.customer.email === customer.email.toLowerCase());
+  if (!keyOk && !ownerOk) throw notFound();
+  return toStorefront(order);
+}
+
+export async function listMine(customer, query) {
+  const filter = ownerFilter(customer);
+  const statuses = csv(query.status).filter((s) => SHIP_STATUS.includes(s));
+  if (statuses.length) filter.ship = { $in: statuses };
+  const [items, total] = await Promise.all([
+    Order.find(filter).sort({ createdAt: -1 }).skip(skipOf(query)).limit(query.limit),
+    Order.countDocuments(filter),
+  ]);
+  return { items: items.map(toStorefront), total };
+}
+
+async function findMine(customer, code) {
+  const order = await Order.findOne({ code, ...ownerFilter(customer) });
+  if (!order) throw notFound();
+  return order;
+}
+
+export const getMine = async (customer, code) => toStorefront(await findMine(customer, code));
+
+/** Khách chỉ hủy được khi còn PENDING (§6.6). Đã thanh toán thì giữ PAID chờ nhân viên hoàn tiền. */
+export async function cancelByCustomer(customer, code, reason) {
+  const order = await findMine(customer, code);
+  if (order.ship !== "PENDING") throw new ApiError("ORDER_NOT_CANCELLABLE");
+  order.ship = "CANCELLED";
+  order.cancelReason = reason;
+  order.addLog(`Khách hủy đơn: ${reason}`, "Khách hàng");
+  await order.save();
+  return toStorefront(order);
+}
+
+/* ───────────── Admin ───────────── */
+
+function adminFilter(query, { withShip = true } = {}) {
+  const f = {};
+  if (query.q) {
+    const rx = new RegExp(escapeRegex(query.q), "i");
+    f.$or = [{ code: rx }, { "customer.name": rx }, { "customer.phone": rx }, { "customer.email": rx }];
+  }
+  for (const k of ["paid", "payment", "method", ...(withShip ? ["ship"] : [])]) {
+    const v = csv(query[k]);
+    if (v.length) f[k] = { $in: v };
+  }
+  const range = dateRange(query.from, query.to);
+  if (range) f.createdAt = range;
+  return f;
+}
+
+const SORT_FIELDS = ["createdAt", "total", "code"];
+
+/** GET /admin/orders: kèm meta.counts cho các tab (đếm theo mọi bộ lọc trừ ship). */
+export async function listAdmin(query) {
+  const filter = adminFilter(query);
+  const sort = parseSort(query.sort, SORT_FIELDS, { createdAt: -1 });
+  const [items, total, countRows] = await Promise.all([
+    Order.find(filter).sort({ ...sort, _id: -1 }).skip(skipOf(query)).limit(query.limit),
+    Order.countDocuments(filter),
+    Order.aggregate([{ $match: adminFilter(query, { withShip: false }) }, { $group: { _id: "$ship", n: { $sum: 1 } } }]),
+  ]);
+  const counts = Object.fromEntries(SHIP_STATUS.map((s) => [s, 0]));
+  for (const r of countRows) counts[r._id] = r.n;
+  counts.all = countRows.reduce((s, r) => s + r.n, 0);
+  return { items: items.map((o) => o.toApi({ admin: true })), total, counts };
+}
+
+/** GET /admin/orders/export: CSV có BOM để Excel đọc đúng tiếng Việt. */
+export async function exportCsv(query) {
+  const orders = await Order.find(adminFilter(query)).sort(parseSort(query.sort, SORT_FIELDS, { createdAt: -1 })).limit(10_000);
+  const cell = (v) => {
+    const s = String(v ?? "");
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const rows = [
+    ["Mã đơn", "Ngày", "Khách hàng", "SĐT", "Tổng tiền", "Thanh toán", "Vận chuyển"],
+    ...orders.map((o) => [o.code, fmtDateVN(o.createdAt), o.customer.name, o.customer.phone, o.total, PAY_LABEL[o.paid], SHIP_LABEL[o.ship]]),
+  ];
+  return "﻿" + rows.map((r) => r.map(cell).join(",")).join("\r\n");
+}
+
+export async function getAdmin(code) {
+  const order = await Order.findOne({ code });
+  if (!order) throw notFound();
+  return order.toApi({ admin: true });
+}
+
+/** Tải đơn trong transaction rồi chạy `mutate`. Trả về đơn đã lưu. */
+async function mutateOrder(code, mutate) {
+  return withTransaction(async (session) => {
+    const order = await Order.findOne({ code }, null, opts(session));
+    if (!order) throw notFound();
+    await mutate(order, session);
+    return order;
+  });
+}
+
+/**
+ * POST /admin/orders/:code/status (§8.1, §8.2)
+ * @returns {{ order, from, to }}
+ */
+export async function changeStatus(code, { ship: to, carrier, track }, staff) {
+  let from;
+  const order = await mutateOrder(code, async (order, session) => {
+    from = order.ship;
+    const flow = FLOW[order.method];
+    if (to === "CANCELLED" || FINAL.includes(from) || flow[flow.indexOf(from) + 1] !== to) {
+      throw new ApiError("INVALID_TRANSITION", to === "CANCELLED" ? "Dùng chức năng hủy đơn để hủy." : undefined);
+    }
+    if (from === "PENDING" && staff.role === "warehouse") throw new ApiError("FORBIDDEN", "Nhân viên kho không thể xác nhận đơn mới.");
+
+    if (to === "SHIPPING") {
+      if (!track) throw new ApiError("TRACKING_REQUIRED", undefined, { fields: { track: "Bắt buộc." } });
+      order.carrier = carrier ?? "GHN";
+      order.track = track;
+    }
+    order.ship = to;
+    order.addLog(
+      to === "PROCESSING"
+        ? "Xác nhận đơn"
+        : to === "SHIPPING"
+          ? `Giao cho vận chuyển · ${order.carrier} ${order.track}`
+          : order.method === "PICKUP"
+            ? "Khách đã nhận hàng"
+            : "Đánh dấu đã giao",
+      staff.name,
+    );
+    if (to === "DELIVERED" && env.COD_AUTO_PAID && order.payment === "COD" && order.paid === "UNPAID") {
+      order.paid = "PAID";
+      order.addLog(`Xác nhận đã thu ${vnd(order.total)}₫`, "Hệ thống");
+    }
+
+    const needDeduct = OUT_STATES.includes(to) && !order.stockOut;
+    if (needDeduct) order.stockOut = true;
+    await order.save(); // kiểm tra phiên bản trước khi động vào kho
+    if (needDeduct) await deductForOrder(order, session);
+  });
+  return { order: order.toApi({ admin: true }), from, to };
+}
+
+/** POST /admin/orders/:code/payment: UNPAID→PAID (chưa hủy), PAID→REFUNDED (đã hủy). */
+export async function setPayment(code, paid, staff) {
+  const order = await mutateOrder(code, async (order) => {
+    if (paid === "PAID" && order.paid === "UNPAID" && order.ship !== "CANCELLED") {
+      order.addLog(`Xác nhận đã thu ${vnd(order.total)}₫`, staff.name);
+    } else if (paid === "REFUNDED" && order.paid === "PAID" && order.ship === "CANCELLED") {
+      order.addLog(`Hoàn tiền ${vnd(order.total)}₫`, staff.name);
+    } else {
+      throw new ApiError("INVALID_TRANSITION", "Không thể chuyển trạng thái thanh toán.");
+    }
+    order.paid = paid;
+    await order.save();
+  });
+  return order.toApi({ admin: true });
+}
+
+/** POST /admin/orders/:code/cancel: hủy từ mọi trạng thái chưa kết thúc; đã xuất kho thì hoàn kho. */
+export async function cancelByStaff(code, reason, staff) {
+  const order = await mutateOrder(code, async (order, session) => {
+    if (FINAL.includes(order.ship)) throw new ApiError("INVALID_TRANSITION", "Đơn đã kết thúc, không thể hủy.");
+    const needRestock = order.stockOut;
+    order.ship = "CANCELLED";
+    if (reason) order.cancelReason = reason;
+    order.stockOut = false;
+    order.addLog(`Đơn hàng đã bị hủy${reason ? ` · ${reason}` : ""}`, staff.name);
+    await order.save();
+    if (needRestock) await restockForOrder(order, session);
+  });
+  return order.toApi({ admin: true });
+}
+
+export async function addNote(code, note, staff) {
+  const order = await mutateOrder(code, async (order) => {
+    order.addLog(`Ghi chú: ${note}`, staff.name);
+    await order.save();
+  });
+  return order.toApi({ admin: true });
+}
+
+/* ───────────── Webhook VietQR (§6.7) ───────────── */
+
+/** Xác thực chữ ký HMAC-SHA256 (hex) của raw body. */
+export function verifySignature(rawBody, signature) {
+  if (!env.VIETQR_WEBHOOK_SECRET || !rawBody || !signature) return false;
+  const expected = crypto.createHmac("sha256", env.VIETQR_WEBHOOK_SECRET).update(rawBody).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(signature).trim().toLowerCase());
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Ghi nhận chuyển khoản. Idempotent theo transactionId.
+ * @returns {Promise<{ duplicate?: true, result?: "PAID"|"IGNORED", order? }>}
+ */
+export async function applyBankTransfer({ transactionId, amount, addInfo }) {
+  if (await PaymentEvent.exists({ transactionId })) return { duplicate: true };
+  const orderCode = addInfo.toUpperCase().match(/WEB\d+/)?.[0];
+
+  try {
+    return await withTransaction(async (session) => {
+      const order = orderCode ? await Order.findOne({ code: orderCode }, null, opts(session)) : null;
+      let result = "IGNORED";
+      let reason;
+      if (!order) reason = "Không tìm thấy đơn";
+      else if (order.paid !== "UNPAID") reason = `Đơn đang ${order.paid}`;
+      else if (order.ship === "CANCELLED") reason = "Đơn đã hủy";
+      else if (amount < order.total) reason = `Thiếu tiền: ${amount} < ${order.total}`;
+      else {
+        order.paid = "PAID";
+        order.addLog(`VietQR: nhận ${vnd(amount)}₫`, "Webhook");
+        await order.save();
+        result = "PAID";
+      }
+      await PaymentEvent.create([{ transactionId, amount, addInfo, orderCode, result, reason }], opts(session));
+      return { result, order };
+    });
+  } catch (err) {
+    if (err.code === 11000) return { duplicate: true }; // giao dịch trùng gửi đồng thời
+    throw err;
+  }
+}

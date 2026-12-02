@@ -1,0 +1,27 @@
+import mongoose from "mongoose";
+import { toJSONPlugin } from "../../utils/mongoose.js";
+
+// API.md §2.2: 2 cấp (danh mục gốc + danh mục con).
+const categorySchema = new mongoose.Schema(
+  {
+    slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    parent: { type: mongoose.Schema.Types.ObjectId, ref: "Category", default: null, index: true },
+    visible: { type: Boolean, default: true },
+    showInMenu: { type: Boolean, default: true },
+    sortOrder: { type: Number, default: 0 },
+  },
+  { timestamps: true, collection: "categories" },
+);
+
+categorySchema.plugin(toJSONPlugin);
+
+/** Shape trả về: parent là id dạng string, bỏ khi là danh mục gốc. */
+categorySchema.methods.toApi = function (extra = {}) {
+  const o = this.toJSON();
+  if (o.parent) o.parent = String(o.parent);
+  else delete o.parent;
+  return { ...o, ...extra };
+};
+
+export const Category = mongoose.model("Category", categorySchema);

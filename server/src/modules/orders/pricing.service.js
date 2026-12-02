@@ -1,0 +1,71 @@
+// Tính tiền giỏ hàng, dùng chung cho POST /checkout/quote và POST /orders (API.md §6.5, §8.3–8.5).
+import { Product } from "../products/product.model.js";
+import { heldBySku } from "../inventory/inventory.service.js";
+import { evaluatePromo } from "../promos/promo.service.js";
+import { ApiError } from "../../utils/ApiError.js";
+import { foldText } from "../../utils/slugify.js";
+import { opts } from "../../utils/transaction.js";
+import { env } from "../../config/env.js";
+
+const INNER = ["ha noi", "ho chi minh"];
+
+/** §8.4: PICKUP 0đ, Hà Nội / TP HCM phí nội thành, tỉnh khác phí ngoại thành. */
+export function shippingFee(method, province) {
+  if (method === "PICKUP") return 0;
+  const p = foldText(province ?? "");
+  return INNER.some((x) => p.includes(x)) ? env.SHIPPING_FEE_INNER : env.SHIPPING_FEE_OUTER;
+}
+
+/** Gộp các dòng trùng sku, giữ thứ tự xuất hiện. Giá khách thấy lấy theo dòng đầu tiên. */
+function mergeLines(items) {
+  const m = new Map();
+  for (const x of items) {
+    const cur = m.get(x.sku);
+    if (cur) cur.qty += x.qty;
+    else m.set(x.sku, { ...x });
+  }
+  return [...m.values()];
+}
+
+/**
+ * @param {{ items: {sku, qty, price?}[], method, province, promoCode? }} input
+ * @param {{ session?, checkPrices?: boolean }} options checkPrices: so giá khách thấy với giá hiện tại (khi đặt đơn)
+ */
+export async function priceCart(input, { session = null, checkPrices = false } = {}) {
+  const lines = mergeLines(input.items);
+  const skus = lines.map((l) => l.sku);
+  const [products, held] = await Promise.all([
+    Product.find({ sku: { $in: skus }, status: "ACTIVE" }, null, opts(session)),
+    heldBySku(skus, session),
+  ]);
+  const bySku = new Map(products.map((p) => [p.sku, p]));
+
+  const outOfStock = [];
+  const priceChanged = [];
+  const items = lines.map((l) => {
+    const p = bySku.get(l.sku);
+    const available = p ? Math.max(0, p.stock - (held.get(l.sku) ?? 0)) : 0;
+    if (l.qty > available) outOfStock.push({ sku: l.sku, available });
+    if (p && checkPrices && l.price != null && l.price !== p.price) priceChanged.push({ sku: l.sku, price: p.price });
+    return { sku: l.sku, name: p?.name ?? l.sku, price: p?.price ?? 0, qty: l.qty, available, lineTotal: (p?.price ?? 0) * l.qty };
+  });
+
+  // Báo giá đổi trước để UI làm mới giá, rồi mới tới hết hàng.
+  if (priceChanged.length) throw new ApiError("PRICE_CHANGED", undefined, { items: priceChanged });
+  if (outOfStock.length) throw new ApiError("OUT_OF_STOCK", undefined, { items: outOfStock });
+
+  const subtotal = items.reduce((s, x) => s + x.lineTotal, 0);
+  const shipFee = shippingFee(input.method, input.province);
+
+  let promo = null;
+  let discount = 0;
+  let freeShip = false;
+  if (input.promoCode) {
+    const r = await evaluatePromo(input.promoCode, subtotal, session);
+    ({ discount, freeShip } = r);
+    promo = { code: r.promo.code, type: r.promo.type, discount, freeShip };
+  }
+
+  const fee = freeShip ? 0 : shipFee;
+  return { items, subtotal, promo, discount, shipFee, fee, total: Math.max(0, subtotal - discount) + fee };
+}
