@@ -100,6 +100,24 @@ async function fetchAuthed(path: string, query?: Opts["query"]): Promise<Respons
   return res;
 }
 
+/** Gửi 1 file (multipart/form-data, trường "file"). Token hết hạn → refresh một lần rồi thử lại. */
+export async function upload<T>(path: string, file: File): Promise<T> {
+  const go = () => {
+    const body = new FormData();
+    body.append("file", file);
+    // KHÔNG tự đặt Content-Type: trình duyệt tự thêm boundary của multipart
+    return fetch(API_URL + path, { method: "POST", credentials: "include", headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {}, body });
+  };
+  let res = await go();
+  if (res.status === 401 && (await refresh())) res = await go();
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    const e = json?.error;
+    throw new ApiError(res.status, e?.code ?? "UNKNOWN", e?.message ?? "Không tải được ảnh lên.", e?.details);
+  }
+  return json.data as T;
+}
+
 /** Nội dung dạng chữ (vd. hóa đơn HTML). */
 export const requestText = async (path: string, query?: Opts["query"]) => (await fetchAuthed(path, query)).text();
 

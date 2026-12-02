@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Ban, Eye, EyeOff, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Ban, Eye, EyeOff, Loader2, Pencil, Plus, Star, Trash2, X } from "lucide-react";
 import { categoryTree, stockLabel, type Product, type ProductStatus } from "@/lib/data";
 import { vnd, discountPct } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
@@ -9,6 +9,70 @@ import { Badge, Btn, Card, CheckBox, Field, Modal, PageHead, Search, Table, Thum
 const PSTATUS: ProductStatus[] = ["Đang bán", "Ẩn", "Ngừng bán"];
 type Draft = Omit<Product, "price" | "oldPrice" | "stock" | "cost"> & { price: string; oldPrice: string; stock: string; cost: string; orig: string | null };
 const STORE_URL = process.env.NEXT_PUBLIC_STORE_URL ?? "http://localhost:3000";
+const MAX_IMAGES = 20; // giới hạn của server (API.md §7.5)
+const MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Quản lý ảnh trong form: tải lên ngay khi chọn (POST /admin/uploads), sản phẩm chỉ đổi khi bấm "Lưu".
+ * Ảnh đầu tiên là ảnh đại diện. `update` nhận hàm để không ghi đè các ô khác người dùng đang gõ trong lúc chờ tải.
+ */
+function ImageEditor({ images, update }: { images: string[]; update: (fn: (prev: string[]) => string[]) => void }) {
+  const { uploadImage } = useAdmin();
+  const [pending, setPending] = useState(0);
+  const [err, setErr] = useState("");
+  const add = async (files: FileList | null) => {
+    const list = [...(files ?? [])].slice(0, Math.max(0, MAX_IMAGES - images.length));
+    if (!list.length) return;
+    setErr("");
+    setPending((n) => n + list.length);
+    const errors: string[] = [];
+    for (const file of list) {
+      // Kiểm tra nhanh ở trình duyệt; server vẫn kiểm tra lại theo nội dung file
+      const r = file.size > MAX_BYTES ? { error: "ảnh tối đa 5 MB." } : await uploadImage(file);
+      setPending((n) => n - 1);
+      if (r.error || !("url" in r) || !r.url) errors.push(`${file.name}: ${r.error}`);
+      else {
+        const url = r.url;
+        update((prev) => [...prev, url]);
+      }
+    }
+    setErr(errors.join(" · "));
+  };
+  const move = (i: number) => update((prev) => [prev[i], ...prev.filter((_, j) => j !== i)]);
+  const remove = (i: number) => update((prev) => prev.filter((_, j) => j !== i));
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap gap-2">
+        {images.map((src, i) => (
+          <div key={src} className="group relative">
+            <Thumb s={72} src={src} alt={`Ảnh ${i + 1}`} />
+            {i === 0 ? (
+              <span className="absolute inset-x-0 bottom-0 rounded-b-md bg-black/55 py-0.5 text-center text-[10px] font-medium text-white">Ảnh đại diện</span>
+            ) : (
+              <button type="button" onClick={() => move(i)} title="Đặt làm ảnh đại diện" aria-label={`Đặt ảnh ${i + 1} làm ảnh đại diện`} className="absolute bottom-1 left-1 flex size-6 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100">
+                <Star size={13} />
+              </button>
+            )}
+            <button type="button" onClick={() => remove(i)} title="Bỏ ảnh" aria-label={`Bỏ ảnh ${i + 1}`} className="absolute right-1 top-1 flex size-6 items-center justify-center rounded-full bg-black/55 text-white">
+              <X size={13} />
+            </button>
+          </div>
+        ))}
+        {Array.from({ length: pending }, (_, i) => (
+          <div key={`p${i}`} className="flex size-[72px] items-center justify-center rounded-md bg-a-hover" aria-label="Đang tải ảnh lên"><Loader2 size={20} className="animate-spin text-a-muted" /></div>
+        ))}
+        {images.length + pending < MAX_IMAGES && (
+          <label title="Thêm ảnh" className="flex size-[72px] cursor-pointer items-center justify-center rounded-md border border-dashed border-a-line hover:bg-a-hover focus-within:ring-2 focus-within:ring-a-link">
+            <Plus size={20} className="text-a-muted" />
+            <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" aria-label="Thêm ảnh sản phẩm" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+          </label>
+        )}
+      </div>
+      <span className="text-xs text-a-muted">JPG, PNG hoặc WEBP, tối đa 5 MB/ảnh. Ảnh đầu tiên là ảnh đại diện; di chuột vào ảnh khác và bấm ★ để đổi.</span>
+      {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
+    </div>
+  );
+}
 
 export default function ProductsPage() {
   const { products, categories, saveProduct, setProductStatus, deleteProducts, can } = useAdmin();
@@ -54,6 +118,10 @@ export default function ProductsPage() {
   const save = async () => {
     if (!edit) return;
     const { orig, ...d } = edit;
+    // Kiểm tra nhanh trước khi gửi (server vẫn kiểm tra lại)
+    if (!(+d.price > 0)) return setErr("Giá bán phải lớn hơn 0.");
+    if (+d.oldPrice && +d.oldPrice <= +d.price) return setErr(`Giá gốc (${vnd(+d.oldPrice)}) phải lớn hơn giá bán (${vnd(+d.price)}). Để trống nếu sản phẩm không giảm giá.`);
+    if (+d.cost < 0) return setErr("Giá vốn không được âm.");
     setBusy(true);
     const e = await saveProduct(
       {
@@ -68,6 +136,7 @@ export default function ProductsPage() {
         status: d.status,
         isNew: d.isNew,
         featured: d.featured,
+        images: d.images,
         stock: orig ? undefined : +d.stock || 0, // sửa: tồn chỉ đổi qua Kho hàng
       },
       orig,
@@ -92,7 +161,7 @@ export default function ProductsPage() {
         title="Sản phẩm"
         sub={`${products.length} sản phẩm`}
         right={writable && (
-          <Btn kind="primary" icon={Plus} onClick={() => open({ orig: null, sku: "", slug: "", name: "", brand: "Bandai", category: categories[0]?.slug ?? "", price: "", oldPrice: "", stock: "0", cost: "", minStock: 3, status: "Đang bán", sold: 0 })}>
+          <Btn kind="primary" icon={Plus} onClick={() => open({ orig: null, sku: "", slug: "", name: "", brand: "Bandai", category: categories[0]?.slug ?? "", price: "", oldPrice: "", stock: "0", cost: "", minStock: 3, status: "Đang bán", sold: 0, images: [] })}>
             Thêm sản phẩm
           </Btn>
         )}
@@ -132,7 +201,7 @@ export default function ProductsPage() {
               w: "24px",
               r: (p) => <CheckBox on={sel.includes(p.sku)} onClick={() => setSel((s) => (s.includes(p.sku) ? s.filter((x) => x !== p.sku) : [...s, p.sku]))} />,
             },
-            { h: "Sản phẩm", r: (p) => <div className="flex items-center gap-3"><Thumb /><div className="flex min-w-0 flex-col"><span className="font-medium">{p.name}</span><span className="text-[13px] text-a-muted">{p.sku}</span></div></div> },
+            { h: "Sản phẩm", r: (p) => <div className="flex items-center gap-3"><Thumb src={p.images[0]} /><div className="flex min-w-0 flex-col"><span className="font-medium">{p.name}</span><span className="text-[13px] text-a-muted">{p.sku}</span></div></div> },
             { h: "Danh mục", w: "120px", r: (p) => <span className="text-[13px]">{catName(p.category)}</span> },
             { h: "Giá", w: "120px", align: "right", r: (p) => <div className="flex flex-col"><span className="font-semibold text-brand">{vnd(p.price)}</span>{p.oldPrice && <span className="text-xs text-a-muted line-through">{vnd(p.oldPrice)}</span>}</div> },
             { h: "Tồn kho", w: "80px", align: "center", r: (p) => <span className={p.stock <= p.minStock ? "font-semibold text-t-warn" : "font-semibold"}>{p.stock}</span> },
@@ -163,10 +232,7 @@ export default function ProductsPage() {
       >
         {edit && (
           <>
-            <div className="flex gap-2">
-              {[0, 1, 2].map((i) => <Thumb key={i} s={72} />)}
-              <div className="flex size-[72px] items-center justify-center rounded-md border border-dashed border-a-line"><Plus size={20} className="text-a-muted" /></div>
-            </div>
+            <ImageEditor images={edit.images} update={(fn) => setEdit((e) => (e ? { ...e, images: fn(e.images) } : e))} />
             {f("name", "Tên sản phẩm")}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {edit.orig ? <Field label="Mã sản phẩm"><input value={edit.sku} disabled className={inputCls} /></Field> : f("sku", "Mã sản phẩm")}
@@ -208,7 +274,10 @@ export default function ProductsPage() {
           }
         >
           <div className="grid gap-5 md:grid-cols-[240px_minmax(0,1fr)]">
-            <div className="flex flex-col gap-2"><Thumb s={240} /></div>
+            <div className="flex flex-col gap-2">
+              <Thumb s={240} src={v.images[0]} alt={v.name} />
+              {v.images.length > 1 && <div className="flex flex-wrap gap-1.5">{v.images.slice(1, 7).map((src) => <Thumb key={src} s={36} src={src} />)}</div>}
+            </div>
             <div className="flex min-w-0 flex-col gap-3">
               <div className="flex flex-wrap gap-2"><Badge>{stockLabel(v)}</Badge>{discountPct(v.price, v.oldPrice) > 0 && <Badge tone="bad">-{discountPct(v.price, v.oldPrice)}%</Badge>}</div>
               <span className="text-lg font-semibold">{v.name}</span>

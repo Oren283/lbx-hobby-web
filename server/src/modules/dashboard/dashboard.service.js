@@ -31,7 +31,7 @@ export async function dashboard(date = todayVN()) {
     ]),
     Order.countDocuments({ ship: "PENDING" }),
     Order.countDocuments({ ship: "SHIPPING" }),
-    Product.find(LOW_STOCK).sort({ stock: 1, name: 1 }).limit(10).select("sku name stock minStock status").lean(),
+    Product.find(LOW_STOCK).sort({ stock: 1, name: 1 }).limit(10).select("sku name stock minStock status images").lean(),
     Product.countDocuments(LOW_STOCK),
     Order.find().sort({ createdAt: -1 }).limit(6),
     Order.aggregate([
@@ -56,7 +56,7 @@ export async function dashboard(date = todayVN()) {
     pending,
     shipping,
     lowStock: lowCount,
-    lowStockItems: lowItems.map(({ sku, name, stock, minStock }) => ({ sku, name, stock, minStock })),
+    lowStockItems: lowItems.map(({ sku, name, stock, minStock, images }) => ({ sku, name, stock, minStock, ...(images?.[0] ? { image: images[0] } : {}) })),
     revenue14d,
     recentOrders: recent.map((o) => o.toApi({ admin: true })),
     topProducts: top.map((t) => ({ sku: t._id, name: t.name, sold: t.sold, revenue: t.revenue })),

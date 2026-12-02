@@ -73,6 +73,8 @@ type Admin = {
 
   products: Product[];
   saveProduct: (input: remote.ProductInput, origSku: string | null) => Promise<Result>;
+  /** Tải ảnh lên server, trả URL (chưa gắn vào sản phẩm cho tới khi bấm Lưu). */
+  uploadImage: (file: File) => Promise<{ error: Result; url?: string }>;
   setProductStatus: (skus: string[], status: ProductStatus) => Promise<Result>;
   deleteProducts: (skus: string[]) => Promise<{ error: Result; discontinued: string[] }>;
 
@@ -179,7 +181,10 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         setAccessToken(null);
         setUser(null);
       }
-      return e.message;
+      // Lỗi từng ô (details.fields, API.md §5): hiện lý do cụ thể thay cho "Dữ liệu không hợp lệ." chung chung
+      const fields = (e.details as { fields?: Record<string, string> } | undefined)?.fields;
+      const reasons = fields ? [...new Set(Object.values(fields))] : [];
+      return reasons.length ? `${e.message} ${reasons.join(" ")}` : e.message;
     }
     return "Không kết nối được máy chủ. Kiểm tra server (cổng 4000) đang chạy.";
   }, []);
@@ -390,6 +395,13 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       products,
       // Tạo mới có thể ghi phiếu tồn đầu kỳ → tải lại thẻ kho
       saveProduct: (input, origSku) => mutate(() => remote.saveProduct(input, origSku), origSku ? ["products"] : ["products", "moves"]),
+      uploadImage: async (file) => {
+        try {
+          return { error: null, url: await remote.uploadImage(file) };
+        } catch (e) {
+          return { error: fail(e) };
+        }
+      },
       setProductStatus: (skus, status) => mutate(() => remote.setProductStatus(skus, status), ["products"]),
       deleteProducts: async (skus) => {
         let discontinued: string[] = [];

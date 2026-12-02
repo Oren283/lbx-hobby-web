@@ -22,9 +22,11 @@ export type Product = {
   sold: number;
   isNew?: boolean;
   featured?: boolean;
+  /** URL ảnh tuyệt đối (Cloudinary, hoặc {server}/uploads khi dev). Ảnh đầu tiên là ảnh đại diện. */
+  images: string[];
 };
 
-export type Category = { id: string; slug: string; name: string; parent?: string; visible: boolean; showInMenu: boolean };
+export type Category = { id: string; slug: string; name: string; parent?: string; image?: string; visible: boolean; showInMenu: boolean };
 
 export type ShipStatus = "Chờ xác nhận" | "Đang xử lý" | "Đang giao" | "Đã giao hàng" | "Đã hủy";
 export type PayStatus = "Chờ thanh toán" | "Đã thanh toán" | "Hoàn tiền";
@@ -119,7 +121,7 @@ export type Dashboard = {
   pending: number;
   shipping: number;
   lowStock: number;
-  lowStockItems: { sku: string; name: string; stock: number; minStock: number }[];
+  lowStockItems: { sku: string; name: string; stock: number; minStock: number; image?: string }[];
   revenue14d: { date: string; revenue: number; orders: number }[];
   recentOrders: Order[];
   topProducts: { sku: string; name: string; sold: number; revenue: number }[];

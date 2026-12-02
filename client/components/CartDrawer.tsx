@@ -46,7 +46,7 @@ export function CartDrawer() {
             <div className="flex-1 overflow-y-auto px-5 pt-5">
               {cartProducts.map((l, i) => (
                 <div key={l.sku} className={cx("mb-5 flex gap-4 pb-5", i < cartProducts.length - 1 && "border-b border-line")}>
-                  <Img className="size-[54px] rounded-sm shadow-hairline" icon={18} />
+                  <Img className="size-[54px] rounded-sm shadow-hairline" icon={18} src={l.p.images[0]} alt={l.p.name} sizes="54px" />
                   <div className="flex min-w-0 flex-1 flex-col gap-3.5">
                     <Link href={`/san-pham/${l.p.slug}`} onClick={close} className="text-[15px] font-medium leading-[24px] text-ink-900 hover:text-brand md:text-base">
                       {l.p.name}

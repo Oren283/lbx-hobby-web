@@ -180,10 +180,13 @@ export function Modal({ open, title, onClose, children, footer, width = 560 }: {
   );
 }
 
-export function Thumb({ s = 44 }: { s?: number }) {
+/** Ảnh vuông; không có `src` thì hiện ô xám + biểu tượng như trước. */
+export function Thumb({ s = 44, src, alt = "" }: { s?: number; src?: string; alt?: string }) {
   return (
-    <div className="flex shrink-0 items-center justify-center rounded-md bg-a-hover" style={{ width: s, height: s }}>
+    <div className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-md bg-a-hover" style={{ width: s, height: s }}>
       <ImageIcon size={s * 0.4} className="text-a-muted" />
+      {/* eslint-disable-next-line @next/next/no-img-element -- ảnh quản trị, không cần tối ưu */}
+      {src && <img src={src} alt={alt} loading="lazy" className="absolute inset-0 size-full object-cover" />}
     </div>
   );
 }

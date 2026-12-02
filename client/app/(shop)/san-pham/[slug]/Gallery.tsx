@@ -158,18 +158,20 @@ export function Gallery({ p }: { p: Product }) {
   const [i, setI] = useState(0);
   const [tab, setTab] = useState(0);
   const [more, setMore] = useState(false);
+  const pics = p.images;
+  const n = pics.length || 5; // chưa có ảnh: giữ 5 ô placeholder như thiết kế
   const arrow = "absolute top-1/2 flex size-[38px] -translate-y-1/2 items-center justify-center rounded-full bg-white/75 text-gray-400 shadow-hairline";
   return (
     <div className="flex w-full shrink-0 flex-col gap-[26px] border-line bg-white px-4 pb-10 pt-6 tab:w-[470px] tab:border-r">
       <div className="relative px-[34px]">
-        <Img className="aspect-square w-full tab:aspect-auto tab:h-[440px]" icon={40} />
-        <button className={`${arrow} left-0`} onClick={() => setI((i + 4) % 5)} aria-label="Ảnh trước"><ChevronLeft size={16} /></button>
-        <button className={`${arrow} right-0`} onClick={() => setI((i + 1) % 5)} aria-label="Ảnh sau"><ChevronRight size={16} /></button>
+        <Img className="aspect-square w-full tab:aspect-auto tab:h-[440px]" icon={40} src={pics[i]} alt={`${p.name} – ảnh ${i + 1}`} sizes="(max-width: 1100px) 100vw, 400px" priority />
+        {n > 1 && <button className={`${arrow} left-0`} onClick={() => setI((i + n - 1) % n)} aria-label="Ảnh trước"><ChevronLeft size={16} /></button>}
+        {n > 1 && <button className={`${arrow} right-0`} onClick={() => setI((i + 1) % n)} aria-label="Ảnh sau"><ChevronRight size={16} /></button>}
       </div>
       <div className="flex gap-2.5">
-        {[0, 1, 2, 3, 4].map((n) => (
-          <button key={n} onClick={() => setI(n)} className={cx("flex-1 rounded-sm", n === i && "shadow-[inset_0_0_0_2px_var(--color-accent)]")}>
-            <Img className={cx("h-[64px] w-full md:h-[78px]", n === i && "bg-transparent")} icon={24} />
+        {Array.from({ length: Math.min(n, 5) }, (_, k) => (
+          <button key={k} onClick={() => setI(k)} aria-label={`Xem ảnh ${k + 1}`} className={cx("flex-1 rounded-sm", k === i && "shadow-[inset_0_0_0_2px_var(--color-accent)]")}>
+            <Img className={cx("h-[64px] w-full md:h-[78px]", k === i && "bg-transparent")} icon={24} src={pics[k]} sizes="90px" />
           </button>
         ))}
       </div>

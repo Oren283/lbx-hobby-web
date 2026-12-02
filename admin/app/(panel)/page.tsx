@@ -46,7 +46,7 @@ export default function Dashboard() {
           {d.lowStockItems.length === 0 && <span className="text-sm text-a-muted">Không có sản phẩm nào sắp hết.</span>}
           {d.lowStockItems.map((p) => (
             <div key={p.sku} className="flex items-center gap-2.5">
-              <Thumb s={36} />
+              <Thumb s={36} src={p.image} />
               <span className="min-w-0 flex-1 truncate text-[13px]">{p.name}</span>
               <Badge tone={p.stock ? "warn" : "bad"}>{p.stock ? `Còn ${p.stock}` : "Hết hàng"}</Badge>
             </div>

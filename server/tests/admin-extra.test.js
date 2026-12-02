@@ -8,6 +8,14 @@ import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import request from "supertest";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+
+// Upload: luôn lưu ra thư mục tạm (không đụng server/uploads, không gửi lên Cloudinary kể cả khi .env có cấu hình)
+const UPLOAD_DIR = path.join(os.tmpdir(), `lbx-upload-test-${process.pid}`);
+process.env.UPLOAD_DIR = UPLOAD_DIR;
+process.env.CLOUDINARY_CLOUD_NAME = "";
 
 const { default: app } = await import("../src/app.js");
 const { Product } = await import("../src/modules/products/product.model.js");
@@ -72,6 +80,30 @@ describe("khách hàng / dashboard / thông báo / hóa đơn / đăng nhập th
   after(async () => {
     await mongoose.connection.db.dropDatabase();
     await mongoose.disconnect();
+    fs.rmSync(UPLOAD_DIR, { recursive: true, force: true });
+  });
+
+  test("upload ảnh: kiểm tra nội dung file, lưu local khi dev, ảnh nhúng được từ origin khác", async () => {
+    // PNG 1×1 hợp lệ
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4f40000000049454e44ae426082", "hex");
+    const up = (who, buf, name, type) => request(app).post(`${P}/uploads`).set("Authorization", `Bearer ${tok[who]}`).attach("file", buf, { filename: name, contentType: type });
+
+    const r = await up("warehouse", png, "kit.png", "image/png");
+    assert.equal(r.status, 201);
+    assert.match(r.body.data.url, /^http:\/\/localhost:\d+\/uploads\/\d{4}-\d{2}\/[a-f0-9]{24}\.png$/);
+    const file = await request(app).get(new URL(r.body.data.url).pathname);
+    assert.equal(file.status, 200);
+    assert.match(file.headers["content-type"], /image\/png/);
+    assert.equal(file.headers["cross-origin-resource-policy"], "cross-origin");
+
+    // File chữ giả làm PNG (đúng đuôi + mimetype) → bị từ chối theo nội dung
+    const fake = await up("warehouse", Buffer.from("<svg onload=alert(1)>"), "x.png", "image/png");
+    assert.equal(fake.status, 400);
+    assert.equal(fake.body.error.details.fields.file, "Nội dung không phải ảnh.");
+    assert.equal((await up("warehouse", png, "x.gif", "image/gif")).status, 400); // mimetype không cho phép
+    assert.equal((await up("editor", png, "tin.png", "image/png")).status, 201); // biên tập (news) được upload ảnh bài viết
+    assert.equal((await up("sales", png, "x.png", "image/png")).status, 403);
+    assert.equal((await request(app).get("/uploads/khong-co.png")).status, 404);
   });
 
   test("khách hàng: gom theo SĐT, bỏ đơn hủy khỏi 'đã chi', gộp tài khoản, hạng", async () => {

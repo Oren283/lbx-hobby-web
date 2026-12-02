@@ -13,6 +13,7 @@ import { vnd, cx } from "@/lib/format";
 import { ApiError } from "@/lib/api";
 import { loadStores, quote as fetchQuote, type Quote } from "@/lib/remote";
 import { useShop } from "@/lib/store";
+import { Img } from "@/components/ui";
 
 const PROVINCES = ["TP Hồ Chí Minh", "Hà Nội", "Đà Nẵng", "Hải Phòng", "Cần Thơ", "Bình Dương", "Đồng Nai", "Khánh Hòa", "Thừa Thiên Huế", "Tỉnh thành khác"];
 const feeFor = (prov: string) => (prov === "TP Hồ Chí Minh" || prov === "Hà Nội" ? 29000 : 39000);
@@ -222,7 +223,7 @@ export default function CheckoutPage() {
             {cartProducts.map((l) => (
               <div key={l.sku} className="flex items-center gap-3">
                 <span className="relative flex size-12 shrink-0 items-center justify-center rounded-lg border border-co-border bg-white">
-                  <ImageIcon size={18} className="text-slate-ph" />
+                  {l.p.images[0] ? <Img className="size-full rounded-lg" src={l.p.images[0]} alt={l.p.name} sizes="48px" /> : <ImageIcon size={18} className="text-slate-ph" />}
                   <span className="absolute -right-2 -top-2 flex size-5 items-center justify-center rounded-full bg-co-blue text-[11px] text-white">{l.qty}</span>
                 </span>
                 <span className="flex-1 text-sm leading-5 text-co-ink-2">{l.p.name}</span>

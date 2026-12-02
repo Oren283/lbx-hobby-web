@@ -14,6 +14,7 @@ import { requestId } from "./middlewares/requestId.js";
 import { globalLimiter } from "./middlewares/rateLimit.js";
 import { errorHandler, notFoundHandler } from "./middlewares/errorHandler.js";
 import routes from "./routes/index.js";
+import { uploadRoot, usesLocalUploads } from "./config/storage.js";
 
 // Thông báo lỗi validate mặc định bằng tiếng Việt
 z.config(z.locales.vi());
@@ -43,6 +44,19 @@ export function createApp() {
   // Tài liệu API: http://localhost:4000/api-docs
   app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec, { customSiteTitle: "LBX HOBBY API" }));
   app.get("/api-docs.json", (_req, res) => res.json(swaggerSpec));
+
+  // Ảnh tải lên khi chưa có Cloudinary (dev). Cho phép trang ở origin khác (client :3000, admin :3001) nhúng ảnh:
+  // helmet mặc định Cross-Origin-Resource-Policy: same-origin sẽ chặn thẻ <img> từ origin khác.
+  if (usesLocalUploads()) {
+    app.use(
+      "/uploads",
+      (_req, res, next) => {
+        res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+        next();
+      },
+      express.static(uploadRoot, { index: false, dotfiles: "deny", maxAge: "30d", immutable: true }),
+    );
+  }
 
   app.use("/api/v1", globalLimiter, routes);
 

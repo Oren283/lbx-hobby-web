@@ -79,7 +79,7 @@ export function ChatBot() {
             <div className={cx(bubble, m.role === "user" ? "self-end rounded-2xl rounded-br-sm bg-brand text-white" : botBubble)}>{m.content}</div>
             {m.cards?.map((p) => (
               <Link key={p.sku} href={`/san-pham/${p.slug}`} onClick={() => setOpen(false)} className="flex items-center gap-2.5 rounded-lg bg-white p-2 shadow-hairline">
-                <Img className="size-12 shrink-0 rounded-tile" icon={18} />
+                <Img className="size-12 shrink-0 rounded-tile" icon={18} src={p.images[0]} alt={p.name} sizes="48px" />
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="line-clamp-2 text-xs font-medium leading-4 text-ink-800">{p.name}</span>
                   <span className="text-[13px] font-medium leading-none text-brand">{vnd(p.price)}</span>

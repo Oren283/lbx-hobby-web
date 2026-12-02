@@ -20,6 +20,9 @@ const schema = z.object({
   CLOUDINARY_API_KEY: z.string().optional().default(""),
   CLOUDINARY_API_SECRET: z.string().optional().default(""),
   CLOUDINARY_FOLDER: z.string().default("lbx-hobby"),
+  // Không có Cloudinary (chỉ dev/test): ảnh lưu ra đĩa và phục vụ tại {PUBLIC_URL}/uploads/...
+  PUBLIC_URL: z.string().url().optional(),
+  UPLOAD_DIR: z.string().default("uploads"),
 
   SMTP_HOST: z.string().optional().default(""),
   SMTP_PORT: z.coerce.number().default(587),
@@ -52,4 +55,5 @@ export const env = {
   isProd: e.NODE_ENV === "production",
   isTest: e.NODE_ENV === "test",
   corsOrigins: e.CORS_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean),
+  publicUrl: (e.PUBLIC_URL ?? `http://localhost:${e.PORT}`).replace(/\/$/, ""),
 };

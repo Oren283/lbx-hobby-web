@@ -1,13 +1,22 @@
+import Image from "next/image";
 import Link from "next/link";
 import { ChevronRight, ImageIcon, Star } from "lucide-react";
 import { cx } from "@/lib/format";
 
-/** Ô ảnh placeholder (nền #E9EDF3 + glyph xám) — file thiết kế không có ảnh thật. */
-export function Img({ className, icon = 36, src, alt = "" }: { className?: string; icon?: number; src?: string; alt?: string }) {
+/** Cloudinary (CDN) thì để next/image tối ưu; ảnh khác (ảnh local khi dev) hiển thị nguyên bản. */
+const optimizable = (src: string) => src.startsWith("https://res.cloudinary.com/");
+
+/**
+ * Khung ảnh: nền placeholder (#E9EDF3 + glyph xám) luôn ở dưới, có `src` thì ảnh phủ lên (next/image, object-cover).
+ * `sizes`: bề rộng hiển thị để trình duyệt tải đúng cỡ ảnh — đặt theo chỗ dùng.
+ */
+export function Img({
+  className, icon = 36, src, alt = "", sizes = "(max-width: 768px) 50vw, 25vw", priority = false,
+}: { className?: string; icon?: number; src?: string; alt?: string; sizes?: string; priority?: boolean }) {
   return (
     <div className={cx("relative flex shrink-0 items-center justify-center overflow-hidden bg-ph", className)}>
       <ImageIcon size={icon} strokeWidth={1.5} className="text-slate-ph" />
-      {src && <img src={src} alt={alt} className="absolute inset-0 h-full w-full object-cover" />}
+      {src && <Image src={src} alt={alt} fill sizes={sizes} preload={priority} unoptimized={!optimizable(src)} className="object-cover" />}
     </div>
   );
 }

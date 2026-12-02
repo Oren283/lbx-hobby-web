@@ -10,7 +10,7 @@ const CARRIERS = ["GHN", "GHTK", "Viettel Post", "J&T"];
 
 export default function OrderDetail({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
-  const { orders, syncing, setOrderStatus, setOrderPayment, cancelOrder, addOrderNote, printInvoice, user } = useAdmin();
+  const { orders, products, syncing, setOrderStatus, setOrderPayment, cancelOrder, addOrderNote, printInvoice, user } = useAdmin();
   const o = orders.find((x) => x.code === code);
   const [track, setTrack] = useState("");
   const [carrier, setCarrier] = useState("GHN");
@@ -103,7 +103,7 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
               minWidth={520}
               rows={o.items}
               cols={[
-                { h: "Sản phẩm", r: (x) => <div className="flex items-center gap-3"><Thumb s={52} /><div className="flex min-w-0 flex-col"><span className="font-medium">{x.name}</span><span className="text-[13px] text-a-muted">Mã sản phẩm: {x.sku}</span></div></div> },
+                { h: "Sản phẩm", r: (x) => <div className="flex items-center gap-3"><Thumb s={52} src={products.find((p) => p.sku === x.sku)?.images[0]} /><div className="flex min-w-0 flex-col"><span className="font-medium">{x.name}</span><span className="text-[13px] text-a-muted">Mã sản phẩm: {x.sku}</span></div></div> },
                 { h: "Đơn giá", w: "100px", align: "right", r: (x) => vnd(x.price) },
                 { h: "SL", w: "40px", align: "center", r: (x) => x.qty },
                 { h: "Tổng", w: "110px", align: "right", r: (x) => <span className="font-semibold">{vnd(x.price * x.qty)}</span> },

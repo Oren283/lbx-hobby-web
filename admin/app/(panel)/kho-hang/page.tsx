@@ -85,7 +85,7 @@ export default function InventoryPage() {
             minWidth={900}
             rows={rows}
             cols={[
-              { h: "Sản phẩm", r: (p) => <div className="flex items-center gap-3"><Thumb s={40} /><div className="flex min-w-0 flex-col"><span className="truncate font-medium">{p.name}</span><span className="text-[13px] text-a-muted">{p.sku}</span></div></div> },
+              { h: "Sản phẩm", r: (p) => <div className="flex items-center gap-3"><Thumb s={40} src={p.images[0]} /><div className="flex min-w-0 flex-col"><span className="truncate font-medium">{p.name}</span><span className="text-[13px] text-a-muted">{p.sku}</span></div></div> },
               { h: "Tồn thực tế", w: "100px", align: "center", r: (p) => <b>{p.stock}</b> },
               { h: "Đang giữ", w: "90px", align: "center", r: (p) => <span className="text-a-muted">{held(p.sku)}</span> },
               { h: "Có thể bán", w: "100px", align: "center", r: (p) => { const n = Math.max(0, p.stock - held(p.sku)); return <span className={cx("font-semibold", n === 0 ? "text-t-bad" : n <= p.minStock ? "text-t-warn" : "text-t-ok")}>{n}</span>; } },

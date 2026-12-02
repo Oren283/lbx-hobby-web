@@ -7,7 +7,7 @@
  */
 import {
   MOVE_TYPE_FROM_API, PAY_FROM_API, POST_FROM_API, PRODUCT_STATUS_FROM_API, PROMO_FROM_API, REVIEW_FROM_API, SHIP_FROM_API,
-  STORE_FROM_API, SUPPLIER_FROM_API, download, fromIso, invert, request, requestText, type Paged,
+  STORE_FROM_API, SUPPLIER_FROM_API, download, fromIso, invert, request, requestText, upload, type Paged,
 } from "./api";
 import type {
   Category, CustomerRow, Dashboard, Notice, Order, PayStatus, Post, Product, ProductStatus, Promo, Review, Role, ShipStatus, Staff, StockMove, Store, Supplier,
@@ -24,9 +24,9 @@ type ApiOrder = {
 };
 type ApiProduct = {
   sku: string; slug: string; name: string; brand: string; category: string; price: number; oldPrice?: number | null;
-  cost: number; stock: number; minStock: number; status: string; sold: number; isNew?: boolean; featured?: boolean;
+  cost: number; stock: number; minStock: number; status: string; sold: number; isNew?: boolean; featured?: boolean; images?: string[];
 };
-type ApiCategory = { id: string; slug: string; name: string; parent?: string; visible: boolean; showInMenu: boolean };
+type ApiCategory = { id: string; slug: string; name: string; parent?: string; image?: string; visible: boolean; showInMenu: boolean };
 type ApiSupplier = Omit<Supplier, "status"> & { status: string };
 type ApiMove = Omit<StockMove, "t" | "type"> & { createdAt: string; type: keyof typeof MOVE_TYPE_FROM_API };
 type ApiAudit = { id: string; t: string; by: string; action: string; target: string; detail: string };
@@ -63,10 +63,10 @@ const toOrder = (o: ApiOrder): Order => ({
 const toProduct = (p: ApiProduct): Product => ({
   sku: p.sku, slug: p.slug, name: p.name, brand: p.brand, category: p.category,
   price: p.price, oldPrice: p.oldPrice ?? undefined, cost: p.cost, stock: p.stock, minStock: p.minStock,
-  status: PRODUCT_STATUS_FROM_API[p.status], sold: p.sold, isNew: p.isNew, featured: p.featured,
+  status: PRODUCT_STATUS_FROM_API[p.status], sold: p.sold, isNew: p.isNew, featured: p.featured, images: p.images ?? [],
 });
 
-const toCategory = (c: ApiCategory): Category => ({ id: c.id, slug: c.slug, name: c.name, parent: c.parent, visible: c.visible, showInMenu: c.showInMenu });
+const toCategory = (c: ApiCategory): Category => ({ id: c.id, slug: c.slug, name: c.name, parent: c.parent, image: c.image || undefined, visible: c.visible, showInMenu: c.showInMenu });
 
 const toSupplier = (s: ApiSupplier): Supplier => ({ ...s, status: SUPPLIER_FROM_API[s.status as keyof typeof SUPPLIER_FROM_API] });
 
@@ -139,7 +139,7 @@ export const exportOrders = (filters: { ship?: ShipStatus; paid?: PayStatus; q?:
 
 export type ProductInput = {
   sku: string; name: string; brand: string; category: string; price: number; oldPrice: number | null;
-  cost: number; minStock: number; status: ProductStatus; isNew?: boolean; featured?: boolean; stock?: number;
+  cost: number; minStock: number; status: ProductStatus; isNew?: boolean; featured?: boolean; stock?: number; images: string[];
 };
 export async function saveProduct(input: ProductInput, origSku: string | null) {
   const { status, stock, sku, ...rest } = input;
@@ -156,7 +156,7 @@ export const deleteProducts = (skus: string[]) =>
 
 /* ───────────── Danh mục (§7.6) ───────────── */
 
-export type CategoryInput = { name: string; slug?: string; parent?: string | null; visible: boolean; showInMenu: boolean };
+export type CategoryInput = { name: string; slug?: string; parent?: string | null; image?: string; visible: boolean; showInMenu: boolean };
 export const createCategory = async (body: CategoryInput) => toCategory(await request<ApiCategory>("/admin/categories", { method: "POST", body }));
 export const updateCategory = async (id: string, body: Partial<CategoryInput>) => toCategory(await request<ApiCategory>(`/admin/categories/${id}`, { method: "PATCH", body }));
 export const deleteCategory = (id: string) => request<void>(`/admin/categories/${id}`, { method: "DELETE" });
@@ -278,3 +278,8 @@ export async function loadCustomer(key: string) {
 /* ───────────── Hóa đơn (§7.4) ───────────── */
 
 export const invoiceHtml = (code: string) => requestText(`/admin/orders/${encodeURIComponent(code)}/invoice`);
+
+/* ───────────── Ảnh (§7.5) ───────────── */
+
+/** Tải 1 ảnh lên (jpg/png/webp ≤ 5 MB) → URL tuyệt đối để lưu vào product.images. */
+export const uploadImage = async (file: File) => (await upload<{ url: string }>("/admin/uploads", file)).url;
