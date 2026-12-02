@@ -1,8 +1,7 @@
 /**
  * HTTP client của admin → backend Node.js + MongoDB (đặc tả: ../../API.md, phần /admin/*).
  *
- * CHƯA được dùng: lib/store.tsx vẫn chạy bằng dữ liệu mẫu + localStorage.
- * Khi nối backend, thay từng setter/action trong store bằng các hàm ở đây, GIỮ NGUYÊN interface `Admin`.
+ * Chỉ lib/store.tsx và lib/remote.ts gọi các hàm ở đây; trang KHÔNG gọi fetch trực tiếp.
  *
  * - Base URL: NEXT_PUBLIC_API_URL (mặc định http://localhost:4000/api/v1) — cùng backend với storefront.
  * - Xác thực nhân viên: access token (Bearer) giữ trong bộ nhớ; refresh token trong cookie httpOnly
@@ -62,21 +61,50 @@ export async function request<T>(path: string, opts: Opts & { raw?: boolean } = 
   return (opts.raw ? json : json?.data) as T;
 }
 
+/**
+ * Làm mới phiên bằng cookie lbx_adm_rt. Trả về `{ accessToken, user }` hoặc null.
+ * Server xoay vòng refresh token (mỗi token dùng 1 lần), nên các lời gọi đồng thời
+ * phải dùng chung MỘT request; nếu không, request thứ hai sẽ thất bại và đăng xuất người dùng.
+ */
+let refreshing: Promise<{ accessToken: string; user: unknown } | null> | null = null;
+export function refreshSession<U = unknown>(): Promise<{ accessToken: string; user: U } | null> {
+  refreshing ??= request<{ accessToken: string; user: unknown }>("/admin/auth/refresh", { method: "POST", auth: false, retry: false })
+    .then((r) => {
+      setAccessToken(r.accessToken);
+      return r;
+    })
+    .catch(() => {
+      setAccessToken(null);
+      return null;
+    })
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing as Promise<{ accessToken: string; user: U } | null>;
+}
+
 export async function refresh(): Promise<boolean> {
-  try {
-    const r = await request<{ accessToken: string }>("/admin/auth/refresh", { method: "POST", auth: false, retry: false });
-    setAccessToken(r.accessToken);
-    return true;
-  } catch {
-    setAccessToken(null);
-    return false;
-  }
+  return (await refreshSession()) !== null;
 }
 
 /** Tải file (CSV xuất Excel, hóa đơn…) có kèm token. */
+/** GET có token, trả Response thô (CSV, HTML…). Token hết hạn → refresh một lần rồi thử lại, giống request(). */
+async function fetchAuthed(path: string, query?: Opts["query"]): Promise<Response> {
+  const go = () => fetch(buildUrl(path, query), { credentials: "include", headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
+  let res = await go();
+  if (res.status === 401 && (await refresh())) res = await go();
+  if (!res.ok) {
+    const e = (await res.json().catch(() => null))?.error;
+    throw new ApiError(res.status, e?.code ?? "DOWNLOAD_FAILED", e?.message ?? "Không tải được file.");
+  }
+  return res;
+}
+
+/** Nội dung dạng chữ (vd. hóa đơn HTML). */
+export const requestText = async (path: string, query?: Opts["query"]) => (await fetchAuthed(path, query)).text();
+
 export async function download(path: string, filename: string, query?: Opts["query"]) {
-  const res = await fetch(buildUrl(path, query), { credentials: "include", headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
-  if (!res.ok) throw new ApiError(res.status, "DOWNLOAD_FAILED", "Không tải được file.");
+  const res = await fetchAuthed(path, query);
   const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(await res.blob()), download: filename });
   a.click();
   URL.revokeObjectURL(a.href);
@@ -93,6 +121,7 @@ export const POST_FROM_API = { PUBLISHED: "Đã đăng", DRAFT: "Nháp", SCHEDUL
 export const PROMO_FROM_API = { ACTIVE: "Hoạt động", PAUSED: "Tạm dừng", EXPIRED: "Hết hạn" } as const;
 export const STORE_FROM_API = { OPEN: "Mở cửa", CLOSED: "Đóng cửa" } as const;
 export const SUPPLIER_FROM_API = { ACTIVE: "Đang hợp tác", INACTIVE: "Ngừng hợp tác" } as const;
+export const MOVE_TYPE_FROM_API = { PURCHASE: "Nhập mua", SALE: "Xuất bán", RETURN: "Khách trả hàng", STOCKTAKE: "Kiểm kho" } as const;
 export const invert = <K extends string, V extends string>(m: Record<K, V>) =>
   Object.fromEntries(Object.entries(m).map(([k, v]) => [v, k])) as Record<V, K>;
 

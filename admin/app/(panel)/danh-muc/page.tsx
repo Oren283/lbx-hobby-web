@@ -7,30 +7,35 @@ import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, Field, Modal, PageHead, Table, inputCls } from "@/components/ui";
 
 export default function CategoriesPage() {
-  const { categories, setCategories, products, audit } = useAdmin();
+  const { categories, products, saveCategory, toggleCategory, deleteCategory } = useAdmin();
   const [edit, setEdit] = useState<(Category & { isNew?: boolean }) | null>(null);
   const [err, setErr] = useState("");
+  const [listErr, setListErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [del, setDel] = useState<Category | null>(null);
   // Hiển thị dạng cây: cha rồi tới con
   const ordered = categories.filter((c) => !c.parent).flatMap((c) => [c, ...categories.filter((k) => k.parent === c.id)]);
   const count = (c: Category) => products.filter((p) => categoryTree(c.slug, categories).includes(p.category)).length;
-  const save = () => {
+
+  const save = async () => {
     if (!edit) return;
-    const slug = edit.slug || slugify(edit.name);
-    if (categories.some((c) => c.slug === slug && c.id !== edit.id)) return setErr("Đường dẫn (slug) đã tồn tại.");
-    const { isNew, ...c } = { ...edit, slug };
-    setCategories((l) => (isNew ? [...l, c] : l.map((x) => (x.id === c.id ? c : x))));
-    audit(isNew ? "Thêm danh mục" : "Cập nhật danh mục", "Danh mục", c.name);
-    setEdit(null);
+    setBusy(true);
+    const e = await saveCategory(
+      { name: edit.name.trim(), slug: edit.slug || undefined, parent: edit.parent ?? null, visible: edit.visible, showInMenu: edit.showInMenu },
+      edit.isNew ? null : edit.id,
+    );
+    setBusy(false);
+    setErr(e ?? "");
+    if (!e) setEdit(null);
   };
-  const remove = (c: Category) => {
-    if (count(c) > 0 || categories.some((k) => k.parent === c.id)) return alert("Danh mục còn sản phẩm hoặc danh mục con, không thể xóa.");
-    setCategories((l) => l.filter((x) => x.id !== c.id));
-    audit("Xóa danh mục", "Danh mục", c.name);
+  const remove = async (c: Category) => {
+    setBusy(true);
+    const e = await deleteCategory(c.id); // server trả 409 IN_USE nếu còn sản phẩm / danh mục con
+    setBusy(false);
+    setListErr(e ?? "");
+    setDel(null);
   };
-  const toggle = (c: Category, k: "visible" | "showInMenu") => {
-    setCategories((l) => l.map((x) => (x.id === c.id ? { ...x, [k]: !x[k] } : x)));
-    audit("Cập nhật danh mục", "Danh mục", `${c.name} · ${k === "visible" ? "hiển thị" : "menu"}: ${c[k] ? "bật → tắt" : "tắt → bật"}`);
-  };
+  const toggle = async (c: Category, k: "visible" | "showInMenu") => setListErr((await toggleCategory(c, k)) ?? "");
   const sw = (on: boolean, f: () => void) => (
     <button onClick={f} role="switch" aria-checked={on} className={`relative h-5 w-9 rounded-full transition-colors ${on ? "bg-t-ok" : "bg-a-line"}`}>
       <span className={`absolute top-0.5 size-4 rounded-full bg-white transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
@@ -41,9 +46,10 @@ export default function CategoriesPage() {
       <PageHead
         title="Danh mục"
         sub={`${categories.length} danh mục`}
-        right={<Btn kind="primary" icon={Plus} onClick={() => { setErr(""); setEdit({ id: "c" + Date.now(), slug: "", name: "", visible: true, showInMenu: true, isNew: true }); }}>Thêm danh mục</Btn>}
+        right={<Btn kind="primary" icon={Plus} onClick={() => { setErr(""); setEdit({ id: "", slug: "", name: "", visible: true, showInMenu: true, isNew: true }); }}>Thêm danh mục</Btn>}
       />
       <Card>
+        {listErr && <span role="alert" className="text-sm text-t-bad">{listErr}</span>}
         <Table
           minWidth={760}
           rows={ordered}
@@ -53,11 +59,11 @@ export default function CategoriesPage() {
             { h: "Sản phẩm", w: "90px", align: "center", r: (c) => <Badge tone="info">{count(c)}</Badge> },
             { h: "Hiển thị", w: "80px", align: "center", r: (c) => sw(c.visible, () => toggle(c, "visible")) },
             { h: "Menu", w: "70px", align: "center", r: (c) => sw(c.showInMenu, () => toggle(c, "showInMenu")) },
-            { h: "", w: "90px", align: "right", r: (c) => <div className="flex gap-0.5"><Btn kind="quiet" icon={Pencil} title="Sửa" onClick={() => { setErr(""); setEdit(c); }} /><Btn kind="quiet" icon={Trash2} title="Xóa" className="text-t-bad" onClick={() => remove(c)} /></div> },
+            { h: "", w: "90px", align: "right", r: (c) => <div className="flex gap-0.5"><Btn kind="quiet" icon={Pencil} title="Sửa" onClick={() => { setErr(""); setEdit(c); }} /><Btn kind="quiet" icon={Trash2} title="Xóa" className="text-t-bad" onClick={() => setDel(c)} /></div> },
           ]}
         />
       </Card>
-      <Modal open={!!edit} title={edit?.isNew ? "Thêm danh mục" : "Sửa danh mục"} onClose={() => setEdit(null)} footer={<><Btn onClick={() => setEdit(null)}>Hủy</Btn><Btn kind="primary" disabled={!edit?.name.trim()} onClick={save}>Lưu</Btn></>}>
+      <Modal open={!!edit} title={edit?.isNew ? "Thêm danh mục" : "Sửa danh mục"} onClose={() => setEdit(null)} footer={<><Btn onClick={() => setEdit(null)}>Hủy</Btn><Btn kind="primary" disabled={busy || !edit?.name.trim()} onClick={save}>Lưu</Btn></>}>
         {edit && (
           <>
             <Field label="Tên danh mục"><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} className={inputCls} /></Field>
@@ -68,9 +74,18 @@ export default function CategoriesPage() {
                 {categories.filter((c) => !c.parent && c.id !== edit.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </Field>
-            {err && <span className="text-sm text-t-bad">{err}</span>}
+            {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
           </>
         )}
+      </Modal>
+      <Modal
+        open={!!del}
+        title={`Xóa danh mục “${del?.name ?? ""}”?`}
+        onClose={() => setDel(null)}
+        width={440}
+        footer={<><Btn onClick={() => setDel(null)}>Không</Btn><Btn kind="danger" disabled={busy} onClick={() => del && remove(del)}>Xóa</Btn></>}
+      >
+        <span className="text-sm text-a-muted">Danh mục còn sản phẩm hoặc danh mục con sẽ không xóa được.</span>
       </Modal>
     </>
   );

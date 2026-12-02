@@ -1,18 +1,21 @@
 "use client";
 /**
- * State admin (demo, localStorage). Mỗi collection có setter + mọi thay đổi ghi nhật ký thao tác.
- * Khi nối backend: thay setter bằng gọi `/api/admin/*` (docs/API.md) — server mới là nơi kiểm tra quyền.
+ * State admin. MỌI dữ liệu lấy từ backend qua lib/remote.ts → /admin/*; chỉ giao diện sáng/tối lưu localStorage.
+ * Server kiểm tra quyền và tự ghi nhật ký (API.md §8.8); trang gọi các action async bên dưới,
+ * mỗi action trả về null (thành công) hoặc thông báo lỗi tiếng Việt để hiện ngay cạnh nút.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
-  CATEGORIES, ORDERS, POSTS, PRODUCTS, PROMOS, REVIEWS, STAFF, STOCK_MOVES, STORES, SUPPLIERS, ROLES,
-  type AdminPage, type Category, type Order, type Post, type Product, type Promo, type Review, type Staff,
-  type StockMove, type Store, type Supplier,
+  ROLES,
+  type AdminPage, type Category, type CustomerRow, type Dashboard, type Notice, type Order, type PayStatus, type Post, type Product, type ProductStatus, type Promo,
+  type Review, type ShipStatus, type Staff, type StockMove, type Store, type Supplier,
 } from "@/lib/data";
-import { nowVN } from "@/lib/format";
+import { ApiError, refreshSession, setAccessToken } from "@/lib/api";
+import * as remote from "@/lib/remote";
 
-export type AuditEntry = { id: number; t: string; by: string; action: string; target: string; detail: string };
-type Setter<T> = (fn: (prev: T) => T) => void;
+export type AuditEntry = { id: string; ts: number; t: string; by: string; action: string; target: string; detail: string };
+/** Kết quả action: null = thành công, chuỗi = thông báo lỗi tiếng Việt để hiện ngay cạnh nút. */
+type Result = string | null;
 
 function usePersisted<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(initial);
@@ -33,153 +36,459 @@ function usePersisted<T>(key: string, initial: T) {
 type Admin = {
   ready: boolean;
   user: Staff | null;
-  login: (email: string, pw: string) => string | null;
-  loginAs: (s: Staff) => void;
-  logout: () => void;
+  login: (email: string, pw: string) => Promise<Result>;
+  logout: () => Promise<void>;
+  /** (Owner) đăng nhập thay nhân viên khác; `user.impersonatedBy` cho biết đang ở chế độ này (API.md §7.1). */
+  impersonate: (staffId: string) => Promise<Result>;
+  stopImpersonating: () => Promise<Result>;
+  updateProfile: (f: { name: string; phone: string }) => Promise<Result>;
   can: (page: AdminPage) => boolean;
   theme: "light" | "dark";
   toggleTheme: () => void;
-  audit: (action: string, target: string, detail: string) => void;
+
+  /** Đang tải dữ liệu từ server / lỗi tải gần nhất (Shell hiển thị). */
+  syncing: boolean;
+  syncError: string | null;
+  reload: () => Promise<void>;
+
   auditLog: AuditEntry[];
+  refreshAuditLog: () => Promise<Result>;
+  myActivity: AuditEntry[];
+  refreshMyActivity: () => Promise<Result>;
+
+  dashboard: Dashboard | null;
+  refreshDashboard: (date?: string) => Promise<Result>;
+  notifications: Notice[];
+  customers: CustomerRow[];
+  getCustomer: (key: string) => Promise<{ error: Result; customer?: CustomerRow & { recentOrders: Order[] } }>;
+
   orders: Order[];
-  setOrders: Setter<Order[]>;
-  updateOrder: (code: string, patch: Partial<Order>, msg?: string) => void;
+  /** Mở cửa sổ in hóa đơn do server tạo. Gọi trực tiếp trong onClick (cửa sổ phải mở trước khi chờ mạng để không bị chặn popup). */
+  printInvoice: (code: string) => Promise<Result>;
+  setOrderStatus: (code: string, ship: ShipStatus, extra?: { carrier?: string; track?: string }) => Promise<Result>;
+  setOrderPayment: (code: string, paid: PayStatus) => Promise<Result>;
+  cancelOrder: (code: string, reason?: string) => Promise<Result>;
+  addOrderNote: (code: string, note: string) => Promise<Result>;
+  exportOrders: (f: { ship?: ShipStatus; paid?: PayStatus; q?: string }) => Promise<Result>;
+
   products: Product[];
-  setProducts: Setter<Product[]>;
+  saveProduct: (input: remote.ProductInput, origSku: string | null) => Promise<Result>;
+  setProductStatus: (skus: string[], status: ProductStatus) => Promise<Result>;
+  deleteProducts: (skus: string[]) => Promise<{ error: Result; discontinued: string[] }>;
+
   categories: Category[];
-  setCategories: Setter<Category[]>;
-  reviews: Review[];
-  setReviews: Setter<Review[]>;
-  promos: Promo[];
-  setPromos: Setter<Promo[]>;
-  posts: Post[];
-  setPosts: Setter<Post[]>;
-  stores: Store[];
-  setStores: Setter<Store[]>;
-  staff: Staff[];
-  setStaff: Setter<Staff[]>;
+  saveCategory: (input: remote.CategoryInput, id: string | null) => Promise<Result>;
+  toggleCategory: (c: Category, key: "visible" | "showInMenu") => Promise<Result>;
+  deleteCategory: (id: string) => Promise<Result>;
+
   suppliers: Supplier[];
-  setSuppliers: Setter<Supplier[]>;
+  saveSupplier: (s: remote.SupplierInput, id: string | null) => Promise<Result>;
+  deleteSupplier: (id: string) => Promise<{ error: Result; result?: "deleted" | "deactivated" }>;
+
   moves: StockMove[];
-  setMoves: Setter<StockMove[]>;
-  reset: () => void;
+  importStock: (body: { supplierId: string; lines: { sku: string; qty: number; unitCost: number }[] }) => Promise<{ error: Result; slip?: string }>;
+  stocktake: (body: { sku: string; actual: number; note?: string }) => Promise<{ error: Result; slip?: string | null }>;
+
+  reviews: Review[];
+  updateReview: (id: string, patch: { status?: Review["status"]; reply?: string }) => Promise<Result>;
+  deleteReview: (id: string) => Promise<Result>;
+
+  posts: Post[];
+  savePost: (input: remote.PostInput, origSlug: string | null) => Promise<Result>;
+  deletePost: (slug: string) => Promise<Result>;
+
+  stores: Store[];
+  saveStore: (s: remote.StoreInput, id: string | null) => Promise<Result>;
+  deleteStore: (id: string) => Promise<Result>;
+
+  promos: Promo[];
+  savePromo: (p: remote.PromoInput, isNew: boolean) => Promise<Result>;
+  deletePromo: (code: string) => Promise<{ error: Result; result?: "deleted" | "paused" }>;
+
+  staff: Staff[];
+  saveStaff: (s: Omit<Staff, "id"> & { password?: string }, id: string | null) => Promise<Result>;
+  resetStaffPassword: (id: string, password: string) => Promise<Result>;
 };
 
 const Ctx = createContext<Admin | null>(null);
-const OUT_STATES = ["Đang giao", "Đã giao hàng"];
-export const DEMO_PASSWORD = "admin123";
+const SESSION_LOST = ["UNAUTHENTICATED", "TOKEN_EXPIRED", "ACCOUNT_DISABLED"];
+/** Khóa localStorage của bản demo cũ, nay dữ liệu lấy từ server. */
+const STALE_KEYS = [
+  "lbx-adm-user", "lbx-adm-orders", "lbx-adm-products", "lbx-adm-cats", "lbx-adm-sup", "lbx-adm-moves",
+  "lbx-adm-audit", "lbx-adm-reviews", "lbx-adm-promos", "lbx-adm-posts", "lbx-adm-stores", "lbx-adm-staff",
+];
+
+type Remote =
+  | "orders" | "products" | "categories" | "suppliers" | "moves" | "reviews" | "posts" | "stores" | "promos" | "staff"
+  | "customers" | "dashboard" | "notifications";
+/** Collection nào cần tải, theo quyền của vai trò (server trả 403 nếu tải sai quyền). */
+const NEEDS: Record<Remote, AdminPage[]> = {
+  orders: ["orders"],
+  products: ["products", "inventory"],
+  categories: ["categories", "products"],
+  suppliers: ["suppliers", "inventory"],
+  moves: ["inventory"],
+  reviews: ["reviews"],
+  posts: ["news"],
+  stores: ["stores"],
+  promos: ["promos"],
+  staff: ["staff"],
+  customers: ["customers"],
+  dashboard: ["dashboard"],
+  notifications: ["profile"], // mọi vai trò; server tự lọc theo quyền
+};
+/** Số liệu tổng hợp thay đổi theo hầu hết thao tác ghi → tải lại sau mỗi lần ghi thành công. */
+const DERIVED: Remote[] = ["dashboard", "notifications", "customers"];
+const ALL = Object.keys(NEEDS) as Remote[];
 
 export function AdminProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = usePersisted<Staff | null>("lbx-adm-user", null);
-  const [theme, setTheme] = usePersisted<"light" | "dark">("lbx-adm-theme", "light");
-  const [auditLog, setAudit] = usePersisted<AuditEntry[]>("lbx-adm-audit", []);
-  const [orders, setOrders] = usePersisted("lbx-adm-orders", ORDERS);
-  const [products, setProducts] = usePersisted("lbx-adm-products", PRODUCTS);
-  const [categories, setCategories] = usePersisted("lbx-adm-cats", CATEGORIES);
-  const [reviews, setReviews] = usePersisted("lbx-adm-reviews", REVIEWS);
-  const [promos, setPromos] = usePersisted("lbx-adm-promos", PROMOS);
-  const [posts, setPosts] = usePersisted("lbx-adm-posts", POSTS);
-  const [stores, setStores] = usePersisted("lbx-adm-stores", STORES);
-  const [staff, setStaff] = usePersisted("lbx-adm-staff", STAFF);
-  const [suppliers, setSuppliers] = usePersisted("lbx-adm-sup", SUPPLIERS);
-  const [moves, setMoves] = usePersisted("lbx-adm-moves", STOCK_MOVES);
   const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
+  const [user, setUser] = useState<Staff | null>(null);
+  const [theme, setTheme] = usePersisted<"light" | "dark">("lbx-adm-theme", "light");
+
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [moves, setMoves] = useState<StockMove[]>([]);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [stores, setStores] = useState<Store[]>([]);
+  const [promos, setPromos] = useState<Promo[]>([]);
+  const [staff, setStaff] = useState<Staff[]>([]);
+  const [customers, setCustomers] = useState<CustomerRow[]>([]);
+  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [notifications, setNotifications] = useState<Notice[]>([]);
+  const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
+  const [myActivity, setMyActivity] = useState<AuditEntry[]>([]);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  const userRef = useRef(user);
-  userRef.current = user;
-  const audit = useCallback(
-    (action: string, target: string, detail: string) =>
-      setAudit((l) => [{ id: Date.now() + Math.random(), t: nowVN(), by: userRef.current?.name ?? "Hệ thống", action, target, detail }, ...l].slice(0, 500)),
-    [setAudit],
+  const can = useCallback((page: AdminPage) => !!user && ROLES[user.role].pages.includes(page), [user]);
+  const canRef = useRef(can);
+  canRef.current = can;
+
+  /** Lỗi → thông báo. Mất phiên → đăng xuất để Shell đưa về /login. */
+  const fail = useCallback((e: unknown): string => {
+    if (e instanceof ApiError) {
+      if (SESSION_LOST.includes(e.code)) {
+        setAccessToken(null);
+        setUser(null);
+      }
+      return e.message;
+    }
+    return "Không kết nối được máy chủ. Kiểm tra server (cổng 4000) đang chạy.";
+  }, []);
+
+  const run = useCallback(
+    async (fn: () => Promise<unknown>): Promise<Result> => {
+      try {
+        await fn();
+        return null;
+      } catch (e) {
+        return fail(e);
+      }
+    },
+    [fail],
   );
 
-  /** Đổi trạng thái đơn + trừ/cộng kho theo nghiệp vụ trong HANDOFF_NEXTJS.md */
-  const updateOrder = useCallback(
-    (code: string, patch: Partial<Order>, msg?: string) => {
-      setOrders((list) => {
-        const o = list.find((x) => x.code === code);
-        if (!o) return list;
-        let next: Order = { ...o, ...patch };
-        if (patch.ship && patch.ship !== o.ship) {
-          const goOut = OUT_STATES.includes(patch.ship) && !o.stockOut;
-          const back = patch.ship === "Đã hủy" && o.stockOut;
-          if (goOut || back) {
-            const sign = goOut ? -1 : 1;
-            setProducts((ps) =>
-              ps.map((p) => {
-                const q = o.items.filter((x) => x.sku === p.sku).reduce((s, x) => s + x.qty, 0);
-                return q ? { ...p, stock: Math.max(0, p.stock + sign * q), sold: p.sold - sign * q } : p;
-              }),
-            );
-            setMoves((ms) => [
-              ...o.items.map((x) => ({
-                id: `${Date.now()}-${x.sku}`,
-                slip: (goOut ? "XK" : "TH") + code.slice(-4),
-                t: nowVN(),
-                dir: (goOut ? "OUT" : "IN") as StockMove["dir"],
-                type: goOut ? "Xuất bán" : "Khách trả hàng",
-                sku: x.sku,
-                qty: sign * x.qty,
-                unitCost: Math.round((x.price * 0.7) / 1000) * 1000,
-                note: "Đơn " + code,
-                by: "Hệ thống",
-              })),
-              ...ms,
-            ]);
-            next = { ...next, stockOut: goOut };
-          }
-        }
-        if (msg) next = { ...next, log: [...o.log, { t: nowVN(), msg, by: userRef.current?.name ?? "Hệ thống" }] };
-        return list.map((x) => (x.code === code ? next : x));
-      });
-      if (msg) audit(patch.ship === "Đã hủy" ? "Hủy đơn" : patch.ship ? "Cập nhật vận chuyển" : patch.paid ? "Cập nhật thanh toán" : "Ghi chú đơn", "Đơn hàng", `${code} · ${msg}`);
-    },
-    [setOrders, setProducts, setMoves, audit],
+  /* ───── Tải dữ liệu ───── */
+
+  const loaders: Record<Remote, () => Promise<void>> = useMemo(
+    () => ({
+      orders: async () => setOrders(await remote.loadOrders()),
+      products: async () => setProducts(await remote.loadProducts()),
+      categories: async () => setCategories(await remote.loadCategories()),
+      suppliers: async () => setSuppliers(await remote.loadSuppliers()),
+      moves: async () => setMoves(await remote.loadMoves()),
+      reviews: async () => setReviews(await remote.loadReviews()),
+      posts: async () => setPosts(await remote.loadPosts()),
+      stores: async () => setStores(await remote.loadStores()),
+      promos: async () => setPromos(await remote.loadPromos()),
+      staff: async () => setStaff(await remote.loadStaff()),
+      customers: async () => setCustomers(await remote.loadCustomers()),
+      dashboard: async () => setDashboard(await remote.loadDashboard()),
+      notifications: async () => setNotifications(await remote.loadNotifications()),
+    }),
+    [],
   );
+
+  /** Tải lại các collection được chỉ định mà vai trò hiện tại có quyền. */
+  const reloadSome = useCallback(
+    async (keys: Remote[]) => {
+      const allowed = keys.filter((k) => NEEDS[k].some((p) => canRef.current(p)));
+      await Promise.all(allowed.map((k) => loaders[k]()));
+    },
+    [loaders],
+  );
+
+  const reload = useCallback(async () => {
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      await reloadSome(ALL);
+    } catch (e) {
+      setSyncError(fail(e));
+    } finally {
+      setSyncing(false);
+    }
+  }, [reloadSome, fail]);
+
+  // Khởi động: khôi phục phiên từ cookie refresh (API.md §3 bước 4), dọn khóa demo cũ.
+  useEffect(() => {
+    STALE_KEYS.forEach((k) => localStorage.removeItem(k));
+    refreshSession<remote.ApiStaff>().then((r) => {
+      if (r) setUser(remote.toStaff(r.user));
+      setReady(true);
+    });
+  }, []);
+
+  // Đổi người dùng → tải dữ liệu theo quyền; đăng xuất → xóa sạch.
+  useEffect(() => {
+    if (user) {
+      reload();
+    } else {
+      for (const set of [setOrders, setProducts, setCategories, setSuppliers, setMoves, setReviews, setPosts, setStores, setPromos, setStaff, setCustomers, setNotifications] as ((v: never[]) => void)[]) set([]);
+      setDashboard(null);
+      setAuditLog([]);
+      setMyActivity([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  // Chuông thông báo: tải lại mỗi 60 giây khi đang đăng nhập (đơn mới từ website, đánh giá mới)
+  useEffect(() => {
+    if (!user) return;
+    const t = setInterval(() => reloadSome(["notifications"]).catch(() => {}), 60_000);
+    return () => clearInterval(t);
+  }, [user, reloadSome]);
+
+  /** Sau khi ghi: làm mới số liệu tổng hợp, lỗi thì bỏ qua (không làm hỏng thao tác chính). */
+  const refreshDerived = useCallback(() => {
+    reloadSome(DERIVED).catch(() => {});
+  }, [reloadSome]);
+
+  // useCallback: trang Tổng quan gọi trong useEffect khi mở trang
+  const refreshDashboard = useCallback((date?: string) => run(async () => setDashboard(await remote.loadDashboard(date))), [run]);
+
+  /* ───── Nhật ký ───── */
+
+  const toEntry = (a: remote.RemoteAudit): AuditEntry => ({ ...a, id: String(a.id) });
+  // useCallback để tham chiếu ổn định: các trang gọi trong useEffect khi mở trang.
+  const refreshAuditLog = useCallback(() => run(async () => setAuditLog((await remote.loadAudit()).map(toEntry))), [run]);
+  const refreshMyActivity = useCallback(() => run(async () => setMyActivity((await remote.loadMyActivity()).map(toEntry))), [run]);
+
+  /* ───── Đơn hàng ───── */
+
+  const putOrder = useCallback((o: Order) => setOrders((l) => l.map((x) => (x.code === o.code ? o : x))), []);
+  /** Đổi trạng thái / hủy có thể trừ hoặc hoàn kho → tải lại sản phẩm + thẻ kho. */
+  const orderAction = useCallback(
+    (fn: () => Promise<Order>, touchesStock: boolean) =>
+      run(async () => {
+        putOrder(await fn());
+        if (touchesStock) await reloadSome(["products", "moves"]);
+        refreshDerived();
+      }),
+    [run, putOrder, reloadSome, refreshDerived],
+  );
+
+  /** Gọi API rồi tải lại các collection bị ảnh hưởng. */
+  const mutate = useCallback((fn: () => Promise<unknown>, keys: Remote[]) => run(async () => {
+    await fn();
+    await reloadSome(keys);
+    refreshDerived();
+  }), [run, reloadSome, refreshDerived]);
+
+  /** Phiên mới từ server (đăng nhập thay / thoát): đổi token + user → effect [user.id] tải lại toàn bộ dữ liệu theo quyền mới. */
+  const switchSession = useCallback(
+    (fn: () => Promise<{ accessToken: string; user: remote.ApiStaff }>) =>
+      run(async () => {
+        const r = await fn();
+        setAccessToken(r.accessToken);
+        setUser(remote.toStaff(r.user));
+      }),
+    [run],
+  );
+
+  /* ───── Context value ───── */
 
   const value = useMemo<Admin>(
     () => ({
       ready,
       user,
-      login: (email, pw) => {
-        const s = staff.find((x) => x.email.toLowerCase() === email.trim().toLowerCase());
-        if (!s || pw !== DEMO_PASSWORD) return "Email hoặc mật khẩu không đúng.";
-        if (!s.active) return "Tài khoản đã bị khóa.";
-        setUser(s);
-        setTimeout(() => audit("Đăng nhập", "Tài khoản", s.email));
-        return null;
+      can,
+      login: async (email, pw) => {
+        try {
+          const r = await remote.login(email.trim(), pw);
+          setAccessToken(r.accessToken);
+          setUser(remote.toStaff(r.user));
+          return null;
+        } catch (e) {
+          return fail(e);
+        }
       },
-      loginAs: (s) => setUser(s),
-      logout: () => {
-        audit("Đăng xuất", "Tài khoản", user?.email ?? "");
+      logout: async () => {
+        await remote.logout().catch(() => {});
+        setAccessToken(null);
         setUser(null);
       },
-      can: (page) => !!user && ROLES[user.role].pages.includes(page),
+      updateProfile: (f) => run(async () => setUser(await remote.updateMe(f))),
+      impersonate: (staffId) => switchSession(() => remote.impersonate(staffId)),
+      stopImpersonating: () => switchSession(remote.unimpersonate),
       theme,
       toggleTheme: () => setTheme((t) => (t === "dark" ? "light" : "dark")),
-      audit,
+
+      syncing,
+      syncError,
+      reload,
+
       auditLog,
-      orders, setOrders, updateOrder,
-      products, setProducts,
-      categories, setCategories,
-      reviews, setReviews,
-      promos, setPromos,
-      posts, setPosts,
-      stores, setStores,
-      staff, setStaff,
-      suppliers, setSuppliers,
-      moves, setMoves,
-      reset: () => {
-        Object.keys(localStorage).filter((k) => k.startsWith("lbx-adm-") && k !== "lbx-adm-user" && k !== "lbx-adm-theme").forEach((k) => localStorage.removeItem(k));
-        location.reload();
+      refreshAuditLog,
+      myActivity,
+      refreshMyActivity,
+
+      dashboard,
+      refreshDashboard,
+      notifications,
+      customers,
+      getCustomer: async (key) => {
+        try {
+          return { error: null, customer: await remote.loadCustomer(key) };
+        } catch (e) {
+          return { error: fail(e) };
+        }
       },
+
+      orders,
+      printInvoice: async (code) => {
+        const w = window.open("", "_blank", "width=820,height=920");
+        if (!w) return "Trình duyệt đã chặn cửa sổ in. Hãy cho phép popup cho trang này.";
+        w.document.write("<p style=\"font:14px system-ui;padding:24px\">Đang tải hóa đơn…</p>");
+        try {
+          const html = await remote.invoiceHtml(code);
+          w.document.open();
+          w.document.write(html);
+          w.document.close();
+          w.focus();
+          w.print();
+          return null;
+        } catch (e) {
+          w.close();
+          return fail(e);
+        }
+      },
+      setOrderStatus: (code, ship, extra = {}) => orderAction(() => remote.setOrderStatus(code, ship, extra), true),
+      setOrderPayment: (code, paid) => orderAction(() => remote.setOrderPayment(code, paid), false),
+      cancelOrder: (code, reason) => orderAction(() => remote.cancelOrder(code, reason), true),
+      addOrderNote: (code, note) => orderAction(() => remote.addOrderNote(code, note), false),
+      exportOrders: (f) => run(() => remote.exportOrders(f)),
+
+      products,
+      // Tạo mới có thể ghi phiếu tồn đầu kỳ → tải lại thẻ kho
+      saveProduct: (input, origSku) => mutate(() => remote.saveProduct(input, origSku), origSku ? ["products"] : ["products", "moves"]),
+      setProductStatus: (skus, status) => mutate(() => remote.setProductStatus(skus, status), ["products"]),
+      deleteProducts: async (skus) => {
+        let discontinued: string[] = [];
+        const error = await mutate(async () => {
+          discontinued = (await remote.deleteProducts(skus)).discontinued;
+        }, ["products"]);
+        return { error, discontinued };
+      },
+
+      categories,
+      // Đổi slug → server đổi product.category
+      saveCategory: (input, id) => mutate(() => (id ? remote.updateCategory(id, input) : remote.createCategory(input)), ["categories", "products"]),
+      toggleCategory: (c, key) =>
+        run(async () => {
+          const next = await remote.updateCategory(c.id, { [key]: !c[key] });
+          setCategories((l) => l.map((x) => (x.id === next.id ? next : x)));
+        }),
+      deleteCategory: (id) =>
+        run(async () => {
+          await remote.deleteCategory(id);
+          setCategories((l) => l.filter((x) => x.id !== id));
+        }),
+
+      suppliers,
+      saveSupplier: (s, id) => mutate(() => remote.saveSupplier(s, id), ["suppliers"]),
+      deleteSupplier: async (id) => {
+        let result: "deleted" | "deactivated" | undefined;
+        const error = await mutate(async () => {
+          result = (await remote.deleteSupplier(id)).result;
+        }, ["suppliers"]);
+        return { error, result };
+      },
+
+      moves,
+      importStock: async (body) => {
+        let slip: string | undefined;
+        const error = await mutate(async () => {
+          slip = (await remote.importStock(body)).slip;
+        }, ["products", "moves", "suppliers"]);
+        return { error, slip };
+      },
+      stocktake: async (body) => {
+        let slip: string | null | undefined;
+        const error = await mutate(async () => {
+          slip = (await remote.stocktake(body)).slip;
+        }, ["products", "moves"]);
+        return { error, slip };
+      },
+
+      reviews,
+      updateReview: (id, patch) =>
+        run(async () => {
+          const r = await remote.patchReview(id, patch);
+          setReviews((l) => l.map((x) => (x.id === id ? r : x)));
+          refreshDerived();
+        }),
+      deleteReview: (id) =>
+        run(async () => {
+          await remote.deleteReview(id);
+          setReviews((l) => l.filter((x) => x.id !== id));
+          refreshDerived();
+        }),
+
+      posts,
+      savePost: (input, origSlug) => mutate(() => remote.savePost(input, origSlug), ["posts"]),
+      deletePost: (slug) =>
+        run(async () => {
+          await remote.deletePost(slug);
+          setPosts((l) => l.filter((x) => x.slug !== slug));
+        }),
+
+      stores,
+      saveStore: (s, id) => mutate(() => remote.saveStore(s, id), ["stores"]),
+      deleteStore: (id) =>
+        run(async () => {
+          await remote.deleteStore(id);
+          setStores((l) => l.filter((x) => x.id !== id));
+        }),
+
+      promos,
+      savePromo: (p, isNew) => mutate(() => remote.savePromo(p, isNew), ["promos"]),
+      deletePromo: async (code) => {
+        let result: "deleted" | "paused" | undefined;
+        const error = await mutate(async () => {
+          result = (await remote.deletePromo(code)).result;
+        }, ["promos"]);
+        return { error, result };
+      },
+
+      staff,
+      saveStaff: (s, id) =>
+        mutate(async () => {
+          const saved = await remote.saveStaff(s, id);
+          if (saved.id === user?.id) setUser(saved); // sửa chính mình → cập nhật tên trên thanh bên
+        }, ["staff"]),
+      resetStaffPassword: (id, pw) => run(() => remote.resetStaffPassword(id, pw)),
     }),
-    [ready, user, staff, theme, audit, auditLog, orders, updateOrder, products, categories, reviews, promos, posts, stores, suppliers, moves,
-      setUser, setTheme, setOrders, setProducts, setCategories, setReviews, setPromos, setPosts, setStores, setStaff, setSuppliers, setMoves],
+    [ready, user, can, fail, run, mutate, switchSession, refreshDerived, refreshDashboard, dashboard, notifications, customers, theme, setTheme, syncing, syncError, reload, auditLog, refreshAuditLog, myActivity, refreshMyActivity,
+      orders, orderAction, products, categories, suppliers, moves, reviews, posts, stores, promos, staff],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -23,3 +23,13 @@ export function nowVN(d = new Date()) {
 }
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+
+/** "dd/mm/yyyy" hoặc "dd/mm/yyyy hh:mm" (giờ VN) → ISO; null nếu sai định dạng. */
+export function vnToIso(s: string): string | null {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?$/.exec(s.trim());
+  if (!m) return null;
+  const [, d, mo, y, h = "08", mi = "00"] = m;
+  const pad = (x: string) => x.padStart(2, "0");
+  const dt = new Date(`${y}-${pad(mo)}-${pad(d)}T${pad(h)}:${mi}:00+07:00`);
+  return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
+}

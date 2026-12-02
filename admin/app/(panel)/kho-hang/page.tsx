@@ -1,20 +1,23 @@
 "use client";
 import { useState } from "react";
 import { ClipboardCheck, Download, PackagePlus } from "lucide-react";
-import type { StockMove } from "@/lib/data";
-import { nowVN, vnd, cx } from "@/lib/format";
+import { vnd, cx } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, Field, Modal, PageHead, Search, Stat, Table, Tabs, Thumb, downloadCSV, inputCls } from "@/components/ui";
 
 type Tab = "stock" | "moves";
 
 export default function InventoryPage() {
-  const { products, setProducts, orders, moves, setMoves, suppliers, user, audit } = useAdmin();
+  const { products, orders, moves, suppliers, importStock, stocktake } = useAdmin();
   const [tab, setTab] = useState<Tab>("stock");
   const [q, setQ] = useState("");
   const [imp, setImp] = useState<{ supplierId: string; lines: { sku: string; qty: string; unitCost: string }[] } | null>(null);
   const [adj, setAdj] = useState<{ sku: string; actual: string; note: string } | null>(null);
+  const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
   const activeSup = suppliers.filter((s) => s.status === "Đang hợp tác");
+  const first = products[0];
 
   // Có thể bán = tồn thực tế − đang giữ (đơn Chờ xác nhận / Đang xử lý)
   const held = (sku: string) =>
@@ -22,30 +25,28 @@ export default function InventoryPage() {
   const value = products.reduce((s, p) => s + p.stock * p.cost, 0);
   const rows = products.filter((p) => !q || (p.name + p.sku).toLowerCase().includes(q.toLowerCase()));
   const nameOf = (sku: string) => products.find((p) => p.sku === sku)?.name ?? sku;
-  const slipNo = (prefix: string) => prefix + String(moves.filter((m) => m.slip.startsWith(prefix)).length + 14).padStart(4, "0");
 
-  const doImport = () => {
+  // Số phiếu (PN…, KK…) do server cấp; tồn kho và giá vốn cập nhật ở server rồi tải lại.
+  const doImport = async () => {
     if (!imp) return;
-    const slip = slipNo("PN");
-    const sup = suppliers.find((s) => s.id === imp.supplierId)!;
-    const lines = imp.lines.filter((l) => l.sku && +l.qty > 0);
-    const add: StockMove[] = lines.map((l, i) => ({ id: `${Date.now()}-${i}`, slip, t: nowVN(), dir: "IN", type: "Nhập mua", sku: l.sku, qty: +l.qty, unitCost: +l.unitCost || 0, note: sup.code, by: user?.name ?? "" }));
-    setMoves((m) => [...add, ...m]);
-    setProducts((ps) => ps.map((p) => { const l = lines.filter((x) => x.sku === p.sku).reduce((s, x) => s + +x.qty, 0); return l ? { ...p, stock: p.stock + l, cost: +(lines.find((x) => x.sku === p.sku)?.unitCost || p.cost) } : p; }));
-    audit("Nhập kho", "Kho hàng", `${slip} · ${sup.name} · ${lines.length} dòng`);
+    const lines = imp.lines.filter((l) => l.sku && +l.qty > 0).map((l) => ({ sku: l.sku, qty: +l.qty, unitCost: +l.unitCost || 0 }));
+    setBusy(true);
+    const r = await importStock({ supplierId: imp.supplierId, lines });
+    setBusy(false);
+    setErr(r.error ?? "");
+    if (r.error) return;
+    setNote(`Đã tạo phiếu nhập ${r.slip}.`);
     setImp(null);
     setTab("moves");
   };
-  const doAdjust = () => {
+  const doAdjust = async () => {
     if (!adj) return;
-    const p = products.find((x) => x.sku === adj.sku)!;
-    const diff = +adj.actual - p.stock;
-    if (diff !== 0) {
-      const slip = slipNo("KK");
-      setMoves((m) => [{ id: String(Date.now()), slip, t: nowVN(), dir: "ADJ", type: "Kiểm kho", sku: p.sku, qty: diff, unitCost: p.cost, note: adj.note || "Kiểm kê", by: user?.name ?? "" }, ...m]);
-      setProducts((ps) => ps.map((x) => (x.sku === p.sku ? { ...x, stock: +adj.actual } : x)));
-      audit("Kiểm kho", "Kho hàng", `${slip} · ${p.sku}: ${p.stock} → ${adj.actual}`);
-    }
+    setBusy(true);
+    const r = await stocktake({ sku: adj.sku, actual: +adj.actual, note: adj.note.trim() || undefined });
+    setBusy(false);
+    setErr(r.error ?? "");
+    if (r.error) return;
+    setNote(r.slip ? `Đã tạo phiếu kiểm kho ${r.slip}.` : "Tồn thực tế khớp hệ thống, không tạo phiếu.");
     setAdj(null);
   };
 
@@ -56,8 +57,8 @@ export default function InventoryPage() {
         sub="Tồn kho, phiếu nhập / xuất / kiểm kho"
         right={
           <>
-            <Btn icon={ClipboardCheck} onClick={() => setAdj({ sku: products[0].sku, actual: String(products[0].stock), note: "" })}>Kiểm kho</Btn>
-            <Btn kind="primary" icon={PackagePlus} disabled={!activeSup.length} onClick={() => setImp({ supplierId: activeSup[0]?.id ?? "", lines: [{ sku: products[0].sku, qty: "1", unitCost: String(products[0].cost) }] })}>
+            <Btn icon={ClipboardCheck} disabled={!first} onClick={() => { setErr(""); setAdj({ sku: first.sku, actual: String(first.stock), note: "" }); }}>Kiểm kho</Btn>
+            <Btn kind="primary" icon={PackagePlus} disabled={!activeSup.length || !first} onClick={() => { setErr(""); setImp({ supplierId: activeSup[0]?.id ?? "", lines: [{ sku: first.sku, qty: "1", unitCost: String(first.cost) }] }); }}>
               Nhập hàng
             </Btn>
           </>
@@ -69,6 +70,7 @@ export default function InventoryPage() {
         <Stat label="Hết hàng" value={products.filter((p) => p.stock === 0).length} sub="Cần nhập thêm" />
       </div>
       <Card>
+        {note && <span className="text-sm text-t-ok">{note}</span>}
         <Tabs<Tab> items={[["stock", "Tồn kho", products.length], ["moves", "Thẻ kho", moves.length]]} value={tab} onChange={setTab} />
         <div className="flex flex-wrap gap-2">
           <Search value={q} onChange={setQ} placeholder="Tên hoặc mã sản phẩm" />
@@ -108,7 +110,7 @@ export default function InventoryPage() {
         )}
       </Card>
 
-      <Modal open={!!imp} title="Phiếu nhập mua" onClose={() => setImp(null)} width={720} footer={<><Btn onClick={() => setImp(null)}>Hủy</Btn><Btn kind="primary" onClick={doImport} disabled={!imp?.lines.some((l) => +l.qty > 0)}>Tạo phiếu nhập</Btn></>}>
+      <Modal open={!!imp} title="Phiếu nhập mua" onClose={() => setImp(null)} width={720} footer={<><Btn onClick={() => setImp(null)}>Hủy</Btn><Btn kind="primary" onClick={doImport} disabled={busy || !imp?.lines.some((l) => +l.qty > 0)}>Tạo phiếu nhập</Btn></>}>
         {imp && (
           <>
             <Field label="Nhà cung cấp (đang hợp tác)">
@@ -125,13 +127,14 @@ export default function InventoryPage() {
                 <input type="number" min={0} value={l.unitCost} onChange={(e) => { const lines = [...imp.lines]; lines[i] = { ...l, unitCost: e.target.value }; setImp({ ...imp, lines }); }} className={inputCls} placeholder="Đơn giá" />
               </div>
             ))}
-            <Btn onClick={() => setImp({ ...imp, lines: [...imp.lines, { sku: products[0].sku, qty: "1", unitCost: String(products[0].cost) }] })}>+ Thêm dòng</Btn>
+            <Btn onClick={() => setImp({ ...imp, lines: [...imp.lines, { sku: first.sku, qty: "1", unitCost: String(first.cost) }] })}>+ Thêm dòng</Btn>
             <span className="text-right text-sm">Tổng tiền hàng: <b>{vnd(imp.lines.reduce((s, l) => s + +l.qty * +l.unitCost, 0))}</b></span>
+            {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
           </>
         )}
       </Modal>
 
-      <Modal open={!!adj} title="Kiểm kho" onClose={() => setAdj(null)} footer={<><Btn onClick={() => setAdj(null)}>Hủy</Btn><Btn kind="primary" onClick={doAdjust}>Lưu phiếu kiểm</Btn></>}>
+      <Modal open={!!adj} title="Kiểm kho" onClose={() => setAdj(null)} footer={<><Btn onClick={() => setAdj(null)}>Hủy</Btn><Btn kind="primary" disabled={busy} onClick={doAdjust}>Lưu phiếu kiểm</Btn></>}>
         {adj && (
           <>
             <Field label="Sản phẩm">
@@ -144,6 +147,7 @@ export default function InventoryPage() {
               <Field label="Tồn thực tế"><input type="number" min={0} value={adj.actual} onChange={(e) => setAdj({ ...adj, actual: e.target.value })} className={inputCls} /></Field>
             </div>
             <Field label="Ghi chú"><input value={adj.note} onChange={(e) => setAdj({ ...adj, note: e.target.value })} className={inputCls} placeholder="Lý do chênh lệch" /></Field>
+            {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
           </>
         )}
       </Modal>

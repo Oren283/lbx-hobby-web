@@ -1,16 +1,20 @@
 "use client";
-import { useState } from "react";
-import { RotateCcw, Save } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Save } from "lucide-react";
 import { ROLES } from "@/lib/data";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, Field, PageHead, Table, inputCls } from "@/components/ui";
 
 export default function ProfilePage() {
-  const { user, setStaff, loginAs, auditLog, audit, theme, toggleTheme, reset } = useAdmin();
+  const { user, updateProfile, myActivity, refreshMyActivity, theme, toggleTheme } = useAdmin();
   const [f, setF] = useState({ name: user?.name ?? "", phone: user?.phone ?? "" });
   const [saved, setSaved] = useState(false);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    refreshMyActivity();
+  }, [refreshMyActivity]);
   if (!user) return null;
-  const mine = auditLog.filter((a) => a.by === user.name).slice(0, 20);
   return (
     <>
       <PageHead title="Hồ sơ của tôi" sub={`${user.email} · ${ROLES[user.role].label}`} />
@@ -24,18 +28,20 @@ export default function ProfilePage() {
               <Btn
                 kind="primary"
                 icon={Save}
-                disabled={!f.name.trim()}
-                onClick={() => {
-                  const next = { ...user, name: f.name.trim(), phone: f.phone.trim() };
-                  setStaff((l) => l.map((s) => (s.id === user.id ? next : s)));
-                  loginAs(next);
-                  audit("Cập nhật hồ sơ", "Tài khoản", user.email);
-                  setSaved(true);
+                disabled={!f.name.trim() || busy}
+                onClick={async () => {
+                  setBusy(true);
+                  const e = await updateProfile({ name: f.name.trim(), phone: f.phone.trim() });
+                  setBusy(false);
+                  setErr(e ?? "");
+                  setSaved(!e);
+                  if (!e) refreshMyActivity();
                 }}
               >
                 Lưu thay đổi
               </Btn>
               {saved && <span className="text-sm text-t-ok">Đã lưu.</span>}
+              {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
             </div>
           </Card>
           <Card title="Giao diện">
@@ -44,17 +50,11 @@ export default function ProfilePage() {
               <Btn onClick={toggleTheme}>Chuyển sang {theme === "dark" ? "sáng" : "tối"}</Btn>
             </div>
           </Card>
-          {user.role === "owner" && (
-            <Card title="Dữ liệu demo">
-              <span className="text-sm text-a-muted">Khôi phục dữ liệu mẫu ban đầu (đơn hàng, sản phẩm, kho…) lưu trong trình duyệt.</span>
-              <Btn kind="danger" icon={RotateCcw} onClick={reset} className="self-start">Khôi phục dữ liệu mẫu</Btn>
-            </Card>
-          )}
         </div>
         <Card title="Hoạt động gần đây của tôi">
           <Table
             minWidth={560}
-            rows={mine}
+            rows={myActivity}
             empty="Chưa có hoạt động."
             cols={[
               { h: "Thời gian", w: "130px", r: (a) => <span className="text-[13px] text-a-muted">{a.t}</span> },

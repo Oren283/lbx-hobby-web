@@ -4,9 +4,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   Bell, ExternalLink, FolderTree, LayoutDashboard, LogOut, Menu, Moon, Newspaper, Package, Receipt, ScrollText,
-  Search, ShieldCheck, Star, Store, Sun, TicketPercent, Truck, Users, Warehouse, type LucideIcon,
+  RefreshCw, Search, ShieldCheck, Star, Store, Sun, TicketPercent, Truck, Users, Warehouse, type LucideIcon,
 } from "lucide-react";
-import { ROLES, type AdminPage, type Role } from "@/lib/data";
+import { ROLES, type AdminPage } from "@/lib/data";
 import { Logo } from "@/components/Logo";
 import { cx } from "@/lib/format";
 import { PAGE_PATH, pageOf, useAdmin } from "@/lib/store";
@@ -32,13 +32,10 @@ const NAV: [AdminPage, string, LucideIcon][] = [
 const STORE_URL = process.env.NEXT_PUBLIC_STORE_URL ?? "http://localhost:3000";
 
 function NotifBell() {
-  const { orders, products, reviews, can } = useAdmin();
+  // Server đã lọc theo quyền của vai trò (GET /admin/notifications), tải lại mỗi 60 giây và sau mỗi thao tác
+  const { notifications } = useAdmin();
   const [open, setOpen] = useState(false);
-  const items = [
-    ...(can("orders") ? orders.filter((o) => o.ship === "Chờ xác nhận").map((o) => ({ k: o.code, msg: `Đơn mới ${o.code} · ${o.customer.name}`, href: `/don-hang/${o.code}` })) : []),
-    ...(can("reviews") ? reviews.filter((r) => r.status === "Chờ duyệt").map((r) => ({ k: "r" + r.id, msg: `Đánh giá ${r.star}★ chờ duyệt của ${r.user}`, href: "/danh-gia" })) : []),
-    ...(can("products") ? products.filter((p) => p.status === "Đang bán" && p.stock <= p.minStock).map((p) => ({ k: p.sku, msg: `${p.stock ? `Sắp hết (${p.stock})` : "Hết hàng"}: ${p.name}`, href: "/kho-hang" })) : []),
-  ];
+  const items = notifications.map((n) => ({ k: `${n.kind}-${n.key}`, msg: n.msg, href: n.href }));
   return (
     <div className="relative">
       <Btn kind="quiet" icon={Bell} onClick={() => setOpen(!open)} title="Thông báo" />
@@ -62,7 +59,16 @@ function NotifBell() {
 }
 
 export function Shell({ children }: { children: React.ReactNode }) {
-  const { ready, user, can, logout, theme, toggleTheme, orders, staff, loginAs } = useAdmin();
+  const { ready, user, can, logout, theme, toggleTheme, orders, staff, impersonate, stopImpersonating, syncing, syncError, reload } = useAdmin();
+  const [impErr, setImpErr] = useState("");
+  const [impBusy, setImpBusy] = useState(false);
+  const switchTo = async (fn: () => Promise<string | null>) => {
+    setImpBusy(true);
+    const e = await fn();
+    setImpBusy(false);
+    setImpErr(e ?? "");
+    if (!e) router.push("/");
+  };
   const router = useRouter();
   const path = usePathname();
   const [side, setSide] = useState(false);
@@ -76,6 +82,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const cur = pageOf(path);
   const allowed = can(cur);
   const pending = orders.filter((o) => o.ship === "Chờ xác nhận").length;
+  const imp = user.impersonatedBy;
+  // Owner (không đang đăng nhập thay) chọn được nhân viên đang hoạt động khác để xem với quyền của họ
+  const canImpersonate = role === "owner" && !imp;
+  const others = staff.filter((s) => s.active && s.id !== user.id);
 
   return (
     <div className="flex min-h-screen">
@@ -107,7 +117,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <span className="truncate text-sm font-medium">{user.name}</span>
             <span className="text-xs text-a-muted">{ROLES[role].label}</span>
           </Link>
-          <Btn kind="quiet" icon={LogOut} title="Đăng xuất" onClick={() => { logout(); router.replace("/login"); }} />
+          <Btn kind="quiet" icon={LogOut} title="Đăng xuất" onClick={async () => { await logout(); router.replace("/login"); }} />
         </div>
       </aside>
 
@@ -128,20 +138,40 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <input name="q" placeholder="Tìm mã đơn (vd. WEB13531)" className={cx(inputCls, "pl-9")} />
           </form>
           <div className="ml-auto flex items-center gap-1.5">
-            <select
-              value={role}
-              onChange={(e) => { const s = staff.find((x) => x.role === (e.target.value as Role)); if (s) loginAs(s); }}
-              title="Xem với vai trò (demo)"
-              className={cx(inputCls, "hidden h-[34px] w-auto md:block")}
-            >
-              {(Object.keys(ROLES) as Role[]).map((k) => <option key={k} value={k}>Xem: {ROLES[k].label}</option>)}
-            </select>
+            {canImpersonate && others.length > 0 && (
+              <select
+                value=""
+                disabled={impBusy}
+                onChange={(e) => e.target.value && switchTo(() => impersonate(e.target.value))}
+                title="Đăng nhập thay một nhân viên để xem đúng những gì họ thấy (có ghi nhật ký)"
+                className={cx(inputCls, "hidden h-[34px] w-auto md:block")}
+              >
+                <option value="">Xem: {ROLES[role].label}</option>
+                {others.map((s) => <option key={s.id} value={s.id}>Xem với tư cách {s.name} · {ROLES[s.role].label}</option>)}
+              </select>
+            )}
+            <Btn kind="quiet" icon={RefreshCw} title={syncing ? "Đang tải…" : "Tải lại dữ liệu"} onClick={reload} disabled={syncing} />
             <NotifBell />
             <Btn kind="quiet" icon={theme === "dark" ? Sun : Moon} onClick={toggleTheme} title="Đổi giao diện sáng/tối" />
             <Btn kind="quiet" icon={ExternalLink} title="Mở website" onClick={() => window.open(STORE_URL, "_blank")} />
           </div>
         </header>
         <main className="mx-auto flex w-full max-w-[1360px] flex-col gap-5 px-3 pb-12 pt-4 md:px-7 md:pt-6">
+          {imp && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-t-warn/40 bg-t-warn/10 px-4 py-2.5 text-sm text-t-warn">
+              <span className="flex-1">
+                Bạn đang đăng nhập thay <b>{user.name}</b> ({ROLES[role].label}). Mọi thao tác được ghi nhật ký là “{user.name} (qua {imp.name})”.
+              </span>
+              <Btn disabled={impBusy} onClick={() => switchTo(stopImpersonating)}>Quay lại tài khoản {imp.name}</Btn>
+            </div>
+          )}
+          {impErr && <div role="alert" className="rounded-md border border-t-bad/40 bg-t-bad/10 px-4 py-2.5 text-sm text-t-bad">{impErr}</div>}
+          {syncError && (
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-t-bad/40 bg-t-bad/10 px-4 py-2.5 text-sm text-t-bad">
+              <span className="flex-1">Không tải được dữ liệu: {syncError}</span>
+              <Btn icon={RefreshCw} onClick={reload} disabled={syncing}>Thử lại</Btn>
+            </div>
+          )}
           {allowed ? children : (
             <div className="flex flex-col items-center gap-3 py-24 text-center">
               <ShieldCheck size={40} className="text-a-muted" />

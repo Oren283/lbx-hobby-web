@@ -8,14 +8,20 @@ import { Badge, Btn, Card, Field, Modal, PageHead, Tabs, inputCls } from "@/comp
 type T = "all" | Review["status"];
 
 export default function ReviewsPage() {
-  const { reviews, setReviews, products, audit } = useAdmin();
+  const { reviews, updateReview, deleteReview } = useAdmin();
   const [tab, setTab] = useState<T>("Chờ duyệt");
-  const [reply, setReply] = useState<{ id: number; text: string } | null>(null);
+  const [reply, setReply] = useState<{ id: string; text: string } | null>(null);
+  const [del, setDel] = useState<Review | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
   const rows = reviews.filter((r) => tab === "all" || r.status === tab);
-  const patch = (id: number, p: Partial<Review>, action: string) => {
-    setReviews((l) => l.map((r) => (r.id === id ? { ...r, ...p } : r)));
-    const r = reviews.find((x) => x.id === id);
-    audit(action, "Đánh giá", `${r?.user} · ${r?.star}★ · ${r?.sku}`);
+  // Server ghi nhật ký và tính lại điểm trung bình của sản phẩm
+  const act = async (fn: () => Promise<string | null>) => {
+    setBusy(true);
+    const e = await fn();
+    setBusy(false);
+    setErr(e ?? "");
+    return !e;
   };
   const count = (s: Review["status"]) => reviews.filter((r) => r.status === s).length;
   return (
@@ -27,6 +33,7 @@ export default function ReviewsPage() {
           value={tab}
           onChange={setTab}
         />
+        {err && !reply && !del && <span role="alert" className="text-sm text-t-bad">{err}</span>}
         {rows.length === 0 && <p className="py-8 text-center text-sm text-a-muted">Không có đánh giá.</p>}
         {rows.map((r) => (
           <div key={r.id} className="flex flex-col gap-2 border-b border-a-line pb-4">
@@ -37,13 +44,13 @@ export default function ReviewsPage() {
               <Badge>{r.status}</Badge>
               <span className="text-xs text-a-muted">{r.t}</span>
               <div className="ml-auto flex gap-1">
-                {r.status !== "Đã duyệt" && <Btn icon={Check} onClick={() => patch(r.id, { status: "Đã duyệt" }, "Duyệt đánh giá")}>Duyệt</Btn>}
-                {r.status !== "Ẩn" && <Btn icon={EyeOff} onClick={() => patch(r.id, { status: "Ẩn" }, "Ẩn đánh giá")}>Ẩn</Btn>}
-                <Btn icon={MessageSquareReply} onClick={() => setReply({ id: r.id, text: r.reply })}>Phản hồi</Btn>
-                <Btn kind="quiet" icon={Trash2} title="Xóa" className="text-t-bad" onClick={() => { setReviews((l) => l.filter((x) => x.id !== r.id)); audit("Xóa đánh giá", "Đánh giá", `${r.user} · ${r.sku}`); }} />
+                {r.status !== "Đã duyệt" && <Btn icon={Check} disabled={busy} onClick={() => act(() => updateReview(r.id, { status: "Đã duyệt" }))}>Duyệt</Btn>}
+                {r.status !== "Ẩn" && <Btn icon={EyeOff} disabled={busy} onClick={() => act(() => updateReview(r.id, { status: "Ẩn" }))}>Ẩn</Btn>}
+                <Btn icon={MessageSquareReply} onClick={() => { setErr(""); setReply({ id: r.id, text: r.reply }); }}>Phản hồi</Btn>
+                <Btn kind="quiet" icon={Trash2} title="Xóa" className="text-t-bad" onClick={() => { setErr(""); setDel(r); }} />
               </div>
             </div>
-            <span className="text-[13px] text-a-muted">Sản phẩm: {products.find((p) => p.sku === r.sku)?.name ?? r.sku}</span>
+            <span className="text-[13px] text-a-muted">Sản phẩm: {r.productName ?? r.sku}{r.email && ` · ${r.email}`}</span>
             <p className="text-sm">{r.text}</p>
             {r.reply && <div className="ml-4 rounded-md bg-a-hover px-3 py-2 text-[13px]"><b className="text-brand">LBX HOBBY phản hồi:</b> {r.reply}</div>}
           </div>
@@ -53,9 +60,20 @@ export default function ReviewsPage() {
         open={!!reply}
         title="Phản hồi đánh giá"
         onClose={() => setReply(null)}
-        footer={<><Btn onClick={() => setReply(null)}>Hủy</Btn><Btn kind="primary" onClick={() => { if (reply) patch(reply.id, { reply: reply.text.trim() }, "Phản hồi đánh giá"); setReply(null); }}>Lưu</Btn></>}
+        footer={<><Btn onClick={() => setReply(null)}>Hủy</Btn><Btn kind="primary" disabled={busy} onClick={async () => { if (reply && (await act(() => updateReview(reply.id, { reply: reply.text.trim() })))) setReply(null); }}>Lưu</Btn></>}
       >
         {reply && <Field label="Nội dung"><textarea rows={4} value={reply.text} onChange={(e) => setReply({ ...reply, text: e.target.value })} className={`${inputCls} h-auto py-2`} /></Field>}
+        {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
+      </Modal>
+      <Modal
+        open={!!del}
+        title="Xóa đánh giá?"
+        onClose={() => setDel(null)}
+        width={440}
+        footer={<><Btn onClick={() => setDel(null)}>Không</Btn><Btn kind="danger" disabled={busy} onClick={async () => { if (del && (await act(() => deleteReview(del.id)))) setDel(null); }}>Xóa</Btn></>}
+      >
+        <span className="text-sm text-a-muted">Đánh giá của {del?.user} ({del?.star}★) sẽ bị xóa vĩnh viễn. Nếu chỉ muốn ẩn khỏi website, dùng nút “Ẩn”.</span>
+        {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
       </Modal>
     </>
   );

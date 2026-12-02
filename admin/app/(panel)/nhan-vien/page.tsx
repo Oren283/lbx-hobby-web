@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Check, Pencil, Plus } from "lucide-react";
+import { Check, KeyRound, Pencil, Plus } from "lucide-react";
 import { ROLES, type AdminPage, type Role, type Staff } from "@/lib/data";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, Field, Modal, PageHead, Table, inputCls } from "@/components/ui";
@@ -11,24 +11,44 @@ const PAGE_LABEL: Record<AdminPage, string> = {
 };
 
 export default function StaffPage() {
-  const { staff, setStaff, audit, user } = useAdmin();
-  const [edit, setEdit] = useState<(Staff & { isNew?: boolean }) | null>(null);
+  const { staff, saveStaff, resetStaffPassword, user } = useAdmin();
+  const [edit, setEdit] = useState<(Staff & { isNew?: boolean; password?: string }) | null>(null);
+  const [reset, setReset] = useState<{ s: Staff; password: string } | null>(null);
+  const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
   const roles = Object.keys(ROLES) as Role[];
-  const save = () => {
+  // Server ghi nhật ký và kiểm tra: không tự khóa / tự đổi vai trò, luôn còn ít nhất một Chủ shop
+  const save = async () => {
     if (!edit) return;
-    const { isNew, ...s } = edit;
-    setStaff((l) => (isNew ? [...l, s] : l.map((x) => (x.id === s.id ? s : x))));
-    audit(isNew ? "Thêm nhân viên" : "Cập nhật nhân viên", "Nhân viên", `${s.name} · ${ROLES[s.role].label}${s.active ? "" : " · tạm khóa"}`);
-    setEdit(null);
+    const { isNew, id, password, ...s } = edit;
+    if (isNew && (password ?? "").length < 8) return setErr("Mật khẩu tối thiểu 8 ký tự.");
+    setBusy(true);
+    const e = await saveStaff(isNew ? { ...s, password } : s, isNew ? null : id);
+    setBusy(false);
+    setErr(e ?? "");
+    if (!e) setEdit(null);
+  };
+  const doReset = async () => {
+    if (!reset) return;
+    if (reset.password.length < 8) return setErr("Mật khẩu tối thiểu 8 ký tự.");
+    setBusy(true);
+    const e = await resetStaffPassword(reset.s.id, reset.password);
+    setBusy(false);
+    setErr(e ?? "");
+    if (e) return;
+    setNote(`Đã đặt lại mật khẩu cho ${reset.s.name}. Các phiên đăng nhập cũ của họ đã bị đăng xuất.`);
+    setReset(null);
   };
   return (
     <>
       <PageHead
         title="Nhân viên & phân quyền"
         sub="Quyền được kiểm tra ở server cho mọi API, không chỉ ẩn menu"
-        right={<Btn kind="primary" icon={Plus} onClick={() => setEdit({ id: "u" + Date.now(), name: "", email: "", phone: "", role: "sales", active: true, isNew: true })}>Thêm nhân viên</Btn>}
+        right={<Btn kind="primary" icon={Plus} onClick={() => { setErr(""); setEdit({ id: "", name: "", email: "", phone: "", role: "sales", active: true, isNew: true, password: "" }); }}>Thêm nhân viên</Btn>}
       />
       <Card>
+        {note && <span className="text-sm text-t-ok">{note}</span>}
         <Table
           minWidth={760}
           rows={staff}
@@ -37,7 +57,15 @@ export default function StaffPage() {
             { h: "SĐT", w: "130px", r: (s) => s.phone },
             { h: "Vai trò", w: "170px", r: (s) => <Badge tone={s.role === "owner" ? "bad" : "info"}>{ROLES[s.role].label}</Badge> },
             { h: "Trạng thái", w: "120px", r: (s) => <Badge>{s.active ? "Hoạt động" : "Tạm khóa"}</Badge> },
-            { h: "", w: "50px", align: "right", r: (s) => <Btn kind="quiet" icon={Pencil} title="Sửa" onClick={() => setEdit(s)} /> },
+            {
+              h: "", w: "90px", align: "right",
+              r: (s) => (
+                <div className="flex justify-end gap-0.5">
+                  <Btn kind="quiet" icon={KeyRound} title="Đặt lại mật khẩu" onClick={() => { setErr(""); setNote(""); setReset({ s, password: "" }); }} />
+                  <Btn kind="quiet" icon={Pencil} title="Sửa" onClick={() => { setErr(""); setEdit(s); }} />
+                </div>
+              ),
+            },
           ]}
         />
       </Card>
@@ -61,11 +89,11 @@ export default function StaffPage() {
           </table>
         </div>
       </Card>
-      <Modal open={!!edit} title={edit?.isNew ? "Thêm nhân viên" : "Sửa nhân viên"} onClose={() => setEdit(null)} footer={<><Btn onClick={() => setEdit(null)}>Hủy</Btn><Btn kind="primary" disabled={!edit?.name.trim() || !edit?.email.trim()} onClick={save}>Lưu</Btn></>}>
+      <Modal open={!!edit} title={edit?.isNew ? "Thêm nhân viên" : "Sửa nhân viên"} onClose={() => setEdit(null)} footer={<><Btn onClick={() => setEdit(null)}>Hủy</Btn><Btn kind="primary" disabled={busy || !edit?.name.trim() || !edit?.email.trim()} onClick={save}>Lưu</Btn></>}>
         {edit && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Họ tên"><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} className={inputCls} /></Field>
-            <Field label="Email đăng nhập"><input value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} className={inputCls} /></Field>
+            <Field label="Email đăng nhập"><input type="email" value={edit.email} disabled={!edit.isNew} onChange={(e) => setEdit({ ...edit, email: e.target.value })} className={inputCls} /></Field>
             <Field label="Số điện thoại"><input value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} className={inputCls} /></Field>
             <Field label="Vai trò">
               <select value={edit.role} disabled={edit.id === user?.id} onChange={(e) => setEdit({ ...edit, role: e.target.value as Role })} className={inputCls}>
@@ -77,8 +105,29 @@ export default function StaffPage() {
                 <option value="1">Hoạt động</option><option value="0">Tạm khóa</option>
               </select>
             </Field>
+            {edit.isNew && (
+              <Field label="Mật khẩu đăng nhập (tối thiểu 8 ký tự)">
+                <input type="password" autoComplete="new-password" value={edit.password ?? ""} onChange={(e) => { setEdit({ ...edit, password: e.target.value }); setErr(""); }} className={inputCls} />
+              </Field>
+            )}
+            {err && <span role="alert" className="text-sm text-t-bad sm:col-span-2">{err}</span>}
           </div>
         )}
+      </Modal>
+      <Modal
+        open={!!reset}
+        title={`Đặt lại mật khẩu cho ${reset?.s.name ?? ""}`}
+        onClose={() => setReset(null)}
+        width={440}
+        footer={<><Btn onClick={() => setReset(null)}>Hủy</Btn><Btn kind="primary" disabled={busy} onClick={doReset}>Đặt lại</Btn></>}
+      >
+        {reset && (
+          <Field label="Mật khẩu mới (tối thiểu 8 ký tự)">
+            <input type="password" autoComplete="new-password" value={reset.password} onChange={(e) => { setReset({ ...reset, password: e.target.value }); setErr(""); }} className={inputCls} />
+          </Field>
+        )}
+        <span className="text-sm text-a-muted">Nhân viên sẽ bị đăng xuất khỏi mọi thiết bị và phải đăng nhập lại bằng mật khẩu mới.</span>
+        {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
       </Modal>
     </>
   );

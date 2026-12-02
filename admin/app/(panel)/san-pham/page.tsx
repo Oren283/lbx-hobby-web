@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Ban, Eye, EyeOff, Pencil, Plus, Trash2, X } from "lucide-react";
 import { categoryTree, stockLabel, type Product, type ProductStatus } from "@/lib/data";
-import { slugify, vnd, discountPct } from "@/lib/format";
+import { vnd, discountPct } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, CheckBox, Field, Modal, PageHead, Search, Table, Thumb, inputCls } from "@/components/ui";
 
@@ -11,7 +11,7 @@ type Draft = Omit<Product, "price" | "oldPrice" | "stock" | "cost"> & { price: s
 const STORE_URL = process.env.NEXT_PUBLIC_STORE_URL ?? "http://localhost:3000";
 
 export default function ProductsPage() {
-  const { products, setProducts, categories, orders, audit, can } = useAdmin();
+  const { products, categories, saveProduct, setProductStatus, deleteProducts, can } = useAdmin();
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
   const [st, setSt] = useState("");
@@ -19,46 +19,68 @@ export default function ProductsPage() {
   const [edit, setEdit] = useState<Draft | null>(null);
   const [view, setView] = useState<string | null>(null);
   const [del, setDel] = useState<string[] | null>(null);
+  const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
   const writable = can("products");
   const catName = (slug: string) => categories.find((c) => c.slug === slug)?.name ?? slug;
 
   const rows = products.filter(
     (p) => (!st || stockLabel(p) === st) && (!cat || categoryTree(cat, categories).includes(p.category)) && (!q || (p.name + p.sku).toLowerCase().includes(q.toLowerCase())),
   );
-  const setStatus = (skus: string[], status: ProductStatus) => {
-    setProducts((l) => l.map((x) => (skus.includes(x.sku) ? { ...x, status } : x)));
-    audit("Đổi trạng thái", "Sản phẩm", `${skus.join(", ")} → ${status}`);
+  const setStatus = async (skus: string[], status: ProductStatus) => {
+    setBusy(true);
+    const e = await setProductStatus(skus, status);
+    setBusy(false);
+    setErr(e ?? "");
+    setNote("");
   };
-  const remove = (skus: string[]) => {
-    // Sản phẩm đã có đơn: chỉ ẩn (Ngừng bán), không xóa
-    const used = new Set(orders.flatMap((o) => o.items.map((x) => x.sku)));
-    const hide = skus.filter((s) => used.has(s));
-    setProducts((l) => l.filter((x) => !skus.includes(x.sku) || hide.includes(x.sku)).map((x) => (hide.includes(x.sku) ? { ...x, status: "Ngừng bán" } : x)));
-    audit("Xóa sản phẩm", "Sản phẩm", skus.join(", ") + (hide.length ? ` (đã có đơn → ngừng bán: ${hide.join(", ")})` : ""));
+  const remove = async (skus: string[]) => {
+    // Server: sản phẩm đã có đơn → chuyển "Ngừng bán" thay vì xóa (API.md §8.7)
+    setBusy(true);
+    const r = await deleteProducts(skus);
+    setBusy(false);
+    setErr(r.error ?? "");
+    if (r.error) return;
+    setNote(r.discontinued.length ? `Đã có đơn hàng nên chuyển sang “Ngừng bán”: ${r.discontinued.join(", ")}` : "");
     setSel((v) => v.filter((k) => !skus.includes(k)));
     setDel(null);
     setView(null);
   };
-  const save = () => {
+  const open = (d: Draft) => {
+    setErr("");
+    setEdit(d);
+  };
+  const save = async () => {
     if (!edit) return;
     const { orig, ...d } = edit;
-    const v: Product = {
-      ...d,
-      slug: d.slug || slugify(d.name).slice(0, 80) + "-" + d.sku.toLowerCase(),
-      price: +d.price || 0,
-      oldPrice: +d.oldPrice || undefined,
-      stock: +d.stock || 0,
-      cost: +d.cost || 0,
-    };
-    setProducts((list) => (orig ? list.map((p) => (p.sku === orig ? v : p)) : [v, ...list]));
-    audit(orig ? "Cập nhật sản phẩm" : "Thêm sản phẩm", "Sản phẩm", `${v.name.slice(0, 60)} (${v.sku})`);
-    setEdit(null);
+    setBusy(true);
+    const e = await saveProduct(
+      {
+        sku: d.sku.trim().toUpperCase(),
+        name: d.name.trim(),
+        brand: d.brand.trim(),
+        category: d.category,
+        price: +d.price || 0,
+        oldPrice: +d.oldPrice || null,
+        cost: +d.cost || 0,
+        minStock: d.minStock,
+        status: d.status,
+        isNew: d.isNew,
+        featured: d.featured,
+        stock: orig ? undefined : +d.stock || 0, // sửa: tồn chỉ đổi qua Kho hàng
+      },
+      orig,
+    );
+    setBusy(false);
+    setErr(e ?? "");
+    if (!e) setEdit(null);
   };
   const toDraft = (p: Product): Draft => ({ ...p, price: String(p.price), oldPrice: String(p.oldPrice ?? ""), stock: String(p.stock), cost: String(p.cost), orig: p.sku });
   const f = (k: "name" | "sku" | "price" | "oldPrice" | "stock" | "cost" | "brand", l: string, type = "text") =>
     edit && <Field label={l}><input type={type} value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} className={inputCls} /></Field>;
   const statusSel = (p: Product) => (
-    <select value={p.status} onClick={(e) => e.stopPropagation()} onChange={(e) => setStatus([p.sku], e.target.value as ProductStatus)} className={`${inputCls} h-8 px-2`} disabled={!writable}>
+    <select value={p.status} onClick={(e) => e.stopPropagation()} onChange={(e) => setStatus([p.sku], e.target.value as ProductStatus)} className={`${inputCls} h-8 px-2`} disabled={!writable || busy}>
       {PSTATUS.map((x) => <option key={x}>{x}</option>)}
     </select>
   );
@@ -70,7 +92,7 @@ export default function ProductsPage() {
         title="Sản phẩm"
         sub={`${products.length} sản phẩm`}
         right={writable && (
-          <Btn kind="primary" icon={Plus} onClick={() => setEdit({ orig: null, sku: "", slug: "", name: "", brand: "Bandai", category: categories[0]?.slug ?? "", price: "", oldPrice: "", stock: "0", cost: "", minStock: 3, status: "Đang bán", sold: 0 })}>
+          <Btn kind="primary" icon={Plus} onClick={() => open({ orig: null, sku: "", slug: "", name: "", brand: "Bandai", category: categories[0]?.slug ?? "", price: "", oldPrice: "", stock: "0", cost: "", minStock: 3, status: "Đang bán", sold: 0 })}>
             Thêm sản phẩm
           </Btn>
         )}
@@ -87,6 +109,8 @@ export default function ProductsPage() {
             {["Đang bán", "Sắp hết", "Hết hàng", "Ẩn", "Ngừng bán"].map((x) => <option key={x}>{x}</option>)}
           </select>
         </div>
+        {err && !edit && !del && <span role="alert" className="text-sm text-t-bad">{err}</span>}
+        {note && <span className="text-sm text-t-warn">{note}</span>}
         {sel.length > 0 && writable && (
           <div className="flex flex-wrap items-center gap-2 rounded-md bg-a-hover px-3 py-2">
             <span className="text-sm font-medium">Đã chọn {sel.length}</span>
@@ -121,7 +145,7 @@ export default function ProductsPage() {
               r: (p) => (
                 <div onClick={(e) => e.stopPropagation()} className="flex justify-end gap-0.5">
                   <Btn kind="quiet" icon={Eye} onClick={() => setView(p.sku)} title="Xem" />
-                  {writable && <Btn kind="quiet" icon={Pencil} onClick={() => setEdit(toDraft(p))} title="Sửa" />}
+                  {writable && <Btn kind="quiet" icon={Pencil} onClick={() => open(toDraft(p))} title="Sửa" />}
                   {writable && <Btn kind="quiet" icon={Trash2} onClick={() => setDel([p.sku])} title="Xóa" className="text-t-bad" />}
                 </div>
               ),
@@ -135,7 +159,7 @@ export default function ProductsPage() {
         title={edit?.orig ? "Sửa sản phẩm" : "Thêm sản phẩm"}
         onClose={() => setEdit(null)}
         width={640}
-        footer={<><Btn onClick={() => setEdit(null)}>Hủy</Btn><Btn kind="primary" disabled={!edit?.name || !edit?.sku || (!edit.orig && products.some((p) => p.sku === edit.sku))} onClick={save}>Lưu</Btn></>}
+        footer={<><Btn onClick={() => setEdit(null)}>Hủy</Btn><Btn kind="primary" disabled={busy || !edit?.name || !edit?.sku || (!edit.orig && products.some((p) => p.sku === edit.sku.trim().toUpperCase()))} onClick={save}>Lưu</Btn></>}
       >
         {edit && (
           <>
@@ -145,7 +169,7 @@ export default function ProductsPage() {
             </div>
             {f("name", "Tên sản phẩm")}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {f("sku", "Mã sản phẩm")}
+              {edit.orig ? <Field label="Mã sản phẩm"><input value={edit.sku} disabled className={inputCls} /></Field> : f("sku", "Mã sản phẩm")}
               {f("brand", "Thương hiệu")}
               <Field label="Danh mục">
                 <select value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })} className={inputCls}>
@@ -160,8 +184,11 @@ export default function ProductsPage() {
               {f("price", "Giá bán (₫)", "number")}
               {f("oldPrice", "Giá gốc (₫)", "number")}
               {f("cost", "Giá vốn (₫)", "number")}
-              {f("stock", "Tồn kho", "number")}
+              {edit.orig
+                ? <Field label="Tồn kho (đổi qua Kho hàng)"><input value={edit.stock} disabled className={inputCls} /></Field>
+                : f("stock", "Tồn đầu kỳ", "number")}
             </div>
+            {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
           </>
         )}
       </Modal>
@@ -176,7 +203,7 @@ export default function ProductsPage() {
             <>
               {writable && <Btn kind="danger" icon={Trash2} onClick={() => setDel([v.sku])} className="mr-auto">Xóa</Btn>}
               <Btn icon={Eye} onClick={() => window.open(`${STORE_URL}/san-pham/${v.slug}`, "_blank")}>Xem trên website</Btn>
-              {writable && <Btn kind="primary" icon={Pencil} onClick={() => { setView(null); setEdit(toDraft(v)); }}>Sửa</Btn>}
+              {writable && <Btn kind="primary" icon={Pencil} onClick={() => { setView(null); open(toDraft(v)); }}>Sửa</Btn>}
             </>
           }
         >
@@ -202,9 +229,10 @@ export default function ProductsPage() {
         title={`Xóa ${del?.length ?? 0} sản phẩm?`}
         onClose={() => setDel(null)}
         width={440}
-        footer={<><Btn onClick={() => setDel(null)}>Không</Btn><Btn kind="primary" onClick={() => del && remove(del)}>Xóa</Btn></>}
+        footer={<><Btn onClick={() => setDel(null)}>Không</Btn><Btn kind="danger" disabled={busy} onClick={() => del && remove(del)}>Xóa</Btn></>}
       >
         <span className="text-sm text-a-muted">Sản phẩm đã phát sinh đơn hàng sẽ được chuyển sang “Ngừng bán” thay vì xóa hẳn.</span>
+        {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
       </Modal>
     </>
   );

@@ -1,13 +1,17 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, PageHead, Search, Table, downloadCSV, inputCls } from "@/components/ui";
 
 export default function AuditPage() {
-  const { auditLog, staff } = useAdmin();
+  const { auditLog, refreshAuditLog } = useAdmin();
   const [q, setQ] = useState("");
   const [by, setBy] = useState("");
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    refreshAuditLog().then((e) => setErr(e ?? ""));
+  }, [refreshAuditLog]);
   const rows = auditLog.filter((a) => (!by || a.by === by) && (!q || (a.action + a.target + a.detail).toLowerCase().includes(q.toLowerCase())));
   return (
     <>
@@ -21,9 +25,10 @@ export default function AuditPage() {
           <Search value={q} onChange={setQ} placeholder="Hành động, đối tượng, chi tiết" />
           <select value={by} onChange={(e) => setBy(e.target.value)} className={`${inputCls} w-auto`}>
             <option value="">Tất cả nhân viên</option>
-            {staff.map((s) => <option key={s.id}>{s.name}</option>)}
+            {[...new Set(auditLog.map((a) => a.by))].sort().map((n) => <option key={n}>{n}</option>)}
           </select>
         </div>
+        {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
         <Table
           minWidth={860}
           rows={rows}

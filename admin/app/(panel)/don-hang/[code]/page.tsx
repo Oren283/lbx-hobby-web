@@ -1,33 +1,34 @@
 "use client";
 import { use, useState } from "react";
 import { Banknote, Check, PackageCheck, Printer, Truck, Undo2, X, type LucideIcon } from "lucide-react";
-import { METHOD_LABEL, PAYMENT_LABEL, SHIP_FLOW, type Order, type ShipStatus } from "@/lib/data";
+import { METHOD_LABEL, PAYMENT_LABEL, SHIP_FLOW, type ShipStatus } from "@/lib/data";
 import { vnd, cx } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, Field, Modal, PageHead, Table, Thumb, inputCls } from "@/components/ui";
 
 const CARRIERS = ["GHN", "GHTK", "Viettel Post", "J&T"];
 
-function printInvoice(o: Order) {
-  const w = window.open("", "_blank", "width=800,height=900");
-  if (!w) return;
-  const rows = o.items.map((x) => `<tr><td>${x.name}<br><small>${x.sku}</small></td><td align=right>${vnd(x.price)}</td><td align=center>${x.qty}</td><td align=right>${vnd(x.price * x.qty)}</td></tr>`).join("");
-  w.document.write(`<!doctype html><meta charset=utf-8><title>Hóa đơn ${o.code}</title><style>body{font:14px system-ui;padding:32px;color:#1a1a1a}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #e5e7eb;padding:8px;text-align:left}h1{color:#e30613}</style>
-  <h1>LBX HOBBY</h1><p>Hóa đơn <b>${o.code}</b> · ${o.date}</p><p>${o.customer.name} · ${o.customer.phone}<br>${o.address || METHOD_LABEL[o.method]}</p>
-  <table><tr><th>Sản phẩm</th><th align=right>Đơn giá</th><th>SL</th><th align=right>Thành tiền</th></tr>${rows}</table>
-  <p align=right>Khuyến mãi: −${vnd(o.discount)}<br>Phí vận chuyển: ${vnd(o.fee)}<br><b>Tổng: ${vnd(o.total)}</b></p><script>print()</script>`);
-  w.document.close();
-}
-
 export default function OrderDetail({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
-  const { orders, updateOrder, user } = useAdmin();
+  const { orders, syncing, setOrderStatus, setOrderPayment, cancelOrder, addOrderNote, printInvoice, user } = useAdmin();
   const o = orders.find((x) => x.code === code);
-  const [track, setTrack] = useState(o?.track ?? "");
-  const [carrier, setCarrier] = useState(o?.carrier ?? "GHN");
+  const [track, setTrack] = useState("");
+  const [carrier, setCarrier] = useState("GHN");
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
-  if (!o || !user) return <PageHead back={["Danh sách đơn hàng", "/don-hang"]} title={`Không tìm thấy đơn ${code}`} />;
+  const [reason, setReason] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!o || !user) return <PageHead back={["Danh sách đơn hàng", "/don-hang"]} title={syncing ? "Đang tải đơn hàng…" : `Không tìm thấy đơn ${code}`} />;
+
+  /** Chạy action của store, khóa nút trong lúc chờ và hiện lỗi server (tiếng Việt) nếu có. */
+  const act = async (fn: () => Promise<string | null>) => {
+    setBusy(true);
+    const e = await fn();
+    setBusy(false);
+    setErr(e ?? "");
+    return !e;
+  };
 
   const role = user.role;
   const canCancel = ["owner", "manager", "sales"].includes(role);
@@ -59,14 +60,14 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
         sub={`Tạo lúc ${o.date} · Website`}
         right={
           <>
-            <Btn icon={Printer} onClick={() => printInvoice(o)}>In hóa đơn</Btn>
-            {canCancel && o.ship !== "Đã hủy" && o.ship !== "Đã giao hàng" && <Btn kind="danger" icon={X} onClick={() => setConfirm(true)}>Hủy đơn</Btn>}
+            <Btn icon={Printer} onClick={async () => setErr((await printInvoice(o.code)) ?? "")}>In hóa đơn</Btn>
+            {canCancel && o.ship !== "Đã hủy" && o.ship !== "Đã giao hàng" && <Btn kind="danger" icon={X} disabled={busy} onClick={() => { setReason(""); setConfirm(true); }}>Hủy đơn</Btn>}
             {next && (
               <Btn
                 kind="primary"
                 icon={next[2]}
-                disabled={needTrack}
-                onClick={() => updateOrder(o.code, { ship: next[1], track, carrier }, `${next[0]}${next[1] === "Đang giao" ? ` · ${carrier} ${track}` : ""}`)}
+                disabled={needTrack || busy}
+                onClick={() => act(() => setOrderStatus(o.code, next[1], next[1] === "Đang giao" ? { carrier, track: track.trim() } : {}))}
               >
                 {next[0]}
               </Btn>
@@ -74,6 +75,7 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
           </>
         }
       />
+      {err && <span role="alert" className="rounded-md border border-t-bad/40 bg-t-bad/10 px-4 py-2.5 text-sm text-t-bad">{err}</span>}
       {o.ship !== "Đã hủy" && (
         <Card pad="p-4">
           <div className="flex items-center">
@@ -115,9 +117,9 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
             </div>
           </Card>
           <Card title="Lịch sử đơn hàng">
-            <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (note.trim()) { updateOrder(o.code, {}, "Ghi chú: " + note.trim()); setNote(""); } }}>
+            <form className="flex gap-2" onSubmit={async (e) => { e.preventDefault(); if (note.trim() && (await act(() => addOrderNote(o.code, note.trim())))) setNote(""); }}>
               <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Thêm ghi chú nội bộ…" className={inputCls} />
-              <Btn type="submit" disabled={!note.trim()}>Lưu</Btn>
+              <Btn type="submit" disabled={!note.trim() || busy}>Lưu</Btn>
             </form>
             <div className="flex flex-col">
               {[...o.log].reverse().map((l, i) => (
@@ -146,12 +148,13 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
             {!pickup && (
               <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-2">
                 <Field label="Đơn vị">
-                  <select value={carrier} onChange={(e) => setCarrier(e.target.value)} className={inputCls} disabled={o.ship !== "Đang xử lý"}>
+                  <select value={o.ship === "Đang xử lý" ? carrier : (o.carrier ?? "")} onChange={(e) => setCarrier(e.target.value)} className={inputCls} disabled={o.ship !== "Đang xử lý"}>
+                    {o.ship !== "Đang xử lý" && !o.carrier && <option value="">—</option>}
                     {CARRIERS.map((c) => <option key={c}>{c}</option>)}
                   </select>
                 </Field>
                 <Field label="Mã vận đơn">
-                  <input value={track} onChange={(e) => setTrack(e.target.value)} placeholder="Nhập khi giao cho vận chuyển" className={inputCls} disabled={o.ship !== "Đang xử lý"} />
+                  <input value={o.ship === "Đang xử lý" ? track : o.track} onChange={(e) => setTrack(e.target.value)} placeholder="Nhập khi giao cho vận chuyển" className={inputCls} disabled={o.ship !== "Đang xử lý"} />
                 </Field>
               </div>
             )}
@@ -160,10 +163,10 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
           <Card title="Thanh toán">
             <div className="flex flex-col gap-1.5 text-sm"><span>{PAYMENT_LABEL[o.payment]}</span><span><Badge>{o.paid}</Badge></span></div>
             {canPay && o.paid === "Chờ thanh toán" && o.ship !== "Đã hủy" && (
-              <Btn icon={Banknote} onClick={() => updateOrder(o.code, { paid: "Đã thanh toán" }, `Xác nhận đã thu ${vnd(o.total)}`)}>Xác nhận đã thanh toán</Btn>
+              <Btn icon={Banknote} disabled={busy} onClick={() => act(() => setOrderPayment(o.code, "Đã thanh toán"))}>Xác nhận đã thanh toán</Btn>
             )}
             {canPay && o.paid === "Đã thanh toán" && o.ship === "Đã hủy" && (
-              <Btn kind="danger" icon={Undo2} onClick={() => updateOrder(o.code, { paid: "Hoàn tiền" }, `Hoàn tiền ${vnd(o.total)}`)}>Hoàn tiền cho khách</Btn>
+              <Btn kind="danger" icon={Undo2} disabled={busy} onClick={() => act(() => setOrderPayment(o.code, "Hoàn tiền"))}>Hoàn tiền cho khách</Btn>
             )}
           </Card>
         </div>
@@ -173,12 +176,16 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
         title={`Hủy đơn ${o.code}?`}
         onClose={() => setConfirm(false)}
         width={440}
-        footer={<><Btn onClick={() => setConfirm(false)}>Không</Btn><Btn kind="primary" onClick={() => { updateOrder(o.code, { ship: "Đã hủy" }, "Đơn hàng đã bị hủy"); setConfirm(false); }}>Hủy đơn</Btn></>}
+        footer={<><Btn onClick={() => setConfirm(false)}>Không</Btn><Btn kind="danger" disabled={busy} onClick={async () => { if (await act(() => cancelOrder(o.code, reason.trim() || undefined))) setConfirm(false); }}>Hủy đơn</Btn></>}
       >
         <span className="text-sm text-a-muted">
-          Khách sẽ nhận thông báo qua email. {o.stockOut ? "Hàng đã xuất kho sẽ được nhập lại (phiếu Khách trả hàng). " : ""}
+          {o.stockOut ? "Hàng đã xuất kho sẽ được nhập lại (phiếu Khách trả hàng). " : ""}
           {o.paid === "Đã thanh toán" ? "Đơn đã thanh toán, bạn có thể hoàn tiền sau khi hủy." : ""}
         </span>
+        <Field label="Lý do hủy (không bắt buộc)">
+          <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="vd. Khách đổi ý" className={inputCls} />
+        </Field>
+        {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
       </Modal>
     </>
   );
