@@ -163,7 +163,7 @@ Each model shows its MongoDB collection and the JSON shape the API returns. Fiel
 ### 2.2 Category: `categories`
 
 ```ts
-{ id: string; slug: string; name: string; parent?: string /* category id */; visible: boolean; showInMenu: boolean; sortOrder: number; productCount?: number /* admin list */ }
+{ id: string; slug: string; name: string; parent?: string /* category id */; image?: string /* absolute URL, from POST /admin/uploads */; visible: boolean; showInMenu: boolean; sortOrder: number; productCount?: number /* admin list */ }
 ```
 There are two levels: a root category plus its children. The storefront only receives `visible: true` categories.
 
@@ -411,7 +411,7 @@ Validation: `name` 1–100 chars, valid `email` (lowercased), `phone` optional (
 #### `GET /categories`. Auth: —
 Returns all `visible` categories sorted by `sortOrder`, as a flat list. The UI builds the tree from `parent`.
 ```json
-{ "data": [ { "id": "c1", "slug": "bandai-hobby", "name": "BANDAI HOBBY", "showInMenu": true }, { "id": "c2", "slug": "hg", "name": "HG ( High Grade ) Bandai", "parent": "c1", "showInMenu": true } ] }
+{ "data": [ { "id": "c1", "slug": "bandai-hobby", "name": "BANDAI HOBBY", "image": "https://res.cloudinary.com/…", "showInMenu": true }, { "id": "c2", "slug": "hg", "name": "HG ( High Grade ) Bandai", "parent": "c1", "showInMenu": true } ] }
 ```
 
 #### `GET /products`. Auth: —
@@ -582,7 +582,7 @@ Login and logout are audited ("Đăng nhập" / "Đăng xuất", target "Tài kh
   "today": { "revenue": 949000, "orders": 2 },
   "date": "2026-11-23",
   "pending": 2, "shipping": 1, "lowStock": 3,
-  "lowStockItems": [ { "sku", "name", "stock", "minStock" } ],   // up to 10, lowest stock first
+  "lowStockItems": [ { "sku", "name", "stock", "minStock", "image"? } ],   // up to 10, lowest stock first; image = first product image
   "revenue14d": [ { "date": "2026-11-10", "revenue": 4200000, "orders": 3 } ],   // 14 days ending at `date`, VN days
   "recentOrders": [ /* 6 latest Order, summary fields */ ],
   "topProducts": [ { "sku", "name", "sold", "revenue" } ]
@@ -639,7 +639,7 @@ Payment rules: `UNPAID → PAID` only while `ship ≠ CANCELLED`. `PAID → REFU
 | `POST` | `/admin/products/bulk-status` | products | `{ "skus": ["…"], "status": "HIDDEN" }` → `{ data: { updated: n } }` |
 | `POST` | `/admin/products/bulk-delete` | products | `{ "skus": [...] }` → `{ data: { deleted: [skus], discontinued: [skus] } }`. See §8.7 |
 | `DELETE` | `/admin/products/:sku` | products | same rule → `{ data: { result: "deleted" \| "discontinued" } }` |
-| `POST` | `/admin/uploads` | products / news | `multipart/form-data` `file` (jpg/png/webp ≤ 5 MB) → `{ data: { url } }` (S3 or Cloudinary) |
+| `POST` | `/admin/uploads` | products / categories / news | `multipart/form-data` `file` (jpg/png/webp ≤ 5 MB) → `201 { data: { url, width?, height? } }`. The type is checked by **file content** (magic bytes), not by the extension or the declared mimetype (`400` otherwise). Too large → `413 PAYLOAD_TOO_LARGE`. Stored on Cloudinary. In dev/test without Cloudinary it is stored on the server disk and served from `{PUBLIC_URL}/uploads/…` with `Cross-Origin-Resource-Policy: cross-origin`. Production requires Cloudinary. Uploading does not attach the image: save its `url` in `product.images` (the first image is the cover) |
 
 `ProductInput`:
 ```ts
@@ -655,7 +655,7 @@ Validation: `price > 0`, `oldPrice` null or greater than `price`, `cost ≥ 0`, 
 | Method | Path | Perm | Notes |
 |---|---|---|---|
 | `GET` | `/admin/categories` | categories | all categories, including hidden, each with `productCount` |
-| `POST` | `/admin/categories` | categories | `{ name, slug?, parent?, visible, showInMenu, sortOrder? }` |
+| `POST` | `/admin/categories` | categories | `{ name, slug?, parent?, image?, visible, showInMenu, sortOrder? }`. `image` is an absolute URL from `POST /admin/uploads`, or `""` to remove it |
 | `PATCH` | `/admin/categories/:id` | categories | partial. This is also how `visible` / `showInMenu` are toggled |
 | `DELETE` | `/admin/categories/:id` | categories | `409 IN_USE` if the category has products or child categories |
 
@@ -844,6 +844,12 @@ Every successful admin mutation writes one `audit_logs` entry in the same reques
 ### 8.9 Concurrency
 
 Use MongoDB transactions (this needs a replica set; for local dev use `mongod --replSet rs0` or Atlas) for order creation, status, payment and cancel changes, imports and stocktakes. On a standalone `mongod` (dev only) the server runs the same steps without a transaction and logs a warning at startup. Orders use optimistic concurrency (`__v`), so two staff changing the same order at once get `409 VERSION_CONFLICT` instead of a silent overwrite. Optionally, admin `PATCH` endpoints accept `version` (the document's `updatedAt` or `__v`) and return `409 VERSION_CONFLICT` when it is stale.
+
+---
+
+### 8.10 Storefront cache invalidation
+
+The storefront caches catalog reads for 60s (ISR), tagged `products`, `categories`, `stores` and `posts`. After every audited admin mutation, the server sends a fire-and-forget `POST {STOREFRONT_REVALIDATE_URL}` with header `x-revalidate-secret: {REVALIDATE_SECRET}` and body `{ "tags": [...] }`. The tags come from the audit target: Sản phẩm, Kho hàng, Đơn hàng and Đánh giá → `products`; Danh mục → `categories` + `products`; Tin tức → `posts`; Cửa hàng → `stores`. The storefront route (`client/app/api/revalidate`) answers `401` on a wrong secret, and `{ "revalidated": [...] }` otherwise. It ignores unknown tags. Failures never affect the admin request.
 
 ---
 

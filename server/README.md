@@ -75,6 +75,16 @@ View của MVC chính là JSON trả về (`toApi()`, `toPublic()`, `toAdmin()`,
 
 Đơn hàng và kho chạy trong `withTransaction()` (`src/utils/transaction.js`). Transaction chỉ có trên **replica set** (Atlas, hoặc `mongod --replSet rs0` rồi `rs.initiate()`). Với `mongod` standalone, server vẫn chạy nhưng các bước diễn ra tuần tự và in cảnh báo; đơn hàng có khóa lạc quan (`__v`) nên sửa trùng lúc sẽ trả `409 VERSION_CONFLICT`. Khi deploy, luôn dùng replica set.
 
+## Storefront cập nhật ngay
+
+Mỗi lần `audit()` ghi nhật ký cho một thao tác admin, `utils/storefront.js` gửi nền `POST {STOREFRONT_REVALIDATE_URL} { tags }` (header `x-revalidate-secret`) để client xóa cache đúng loại dữ liệu (`Sản phẩm` → products, `Danh mục` → categories + products, `Tin tức` → posts, `Cửa hàng` → stores…). `REVALIDATE_SECRET` trống thì tính năng tắt, client vẫn tự làm mới sau tối đa 60 giây. Gọi thất bại chỉ ghi cảnh báo, không làm hỏng thao tác của admin.
+
+## Ảnh tải lên
+
+`POST /admin/uploads` kiểm tra file theo **nội dung** (magic bytes JPG/PNG/WEBP), không tin đuôi hay mimetype.
+- Có `CLOUDINARY_*` trong `.env`: ảnh lên Cloudinary (bắt buộc ở production).
+- Chưa có (dev): ảnh lưu vào `UPLOAD_DIR` (mặc định `server/uploads/`, đã gitignore) và phục vụ tại `{PUBLIC_URL}/uploads/…` (mặc định `http://localhost:4000`). Xóa ảnh khỏi sản phẩm **không** xóa file trên đĩa hay trên Cloudinary.
+
 ## Thử webhook VietQR
 
 Đặt `VIETQR_WEBHOOK_SECRET` trong `.env`, rồi ký raw body bằng HMAC-SHA256 (hex) ở header `X-Signature`:

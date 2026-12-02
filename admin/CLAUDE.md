@@ -129,7 +129,8 @@ Path alias: `@/*` resolves to `admin/*`.
   | `Search` | search box |
   | `Badge` | status badge. The tone comes from `TONE[label]` automatically, or pass `tone` |
   | `Stat` | dashboard KPI |
-  | `Thumb` | image placeholder |
+  | `Thumb` | square image (`src`, `alt`), or the placeholder when there is none |
+  | `ImagePicker` (`components/ImagePicker.tsx`) | single image upload/replace/remove (category image); multi-image product editing is `ImageEditor` in `san-pham/page.tsx` |
   | `CheckBox` | row selection |
   | `downloadCSV` | CSV export with a BOM, so Excel opens it correctly |
 
