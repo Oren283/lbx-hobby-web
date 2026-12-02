@@ -25,9 +25,9 @@ npm run typecheck    # tsc --noEmit
 
 From the repo root, `npm run dev:admin` does the same as `npm run dev`, and `npm run dev` starts both apps. There is no test runner or linter. Verify a change with `npm run typecheck`, `npm run build`, and by checking the page in the browser under several roles.
 
-Environment: copy `.env.example` to `.env.local`. `NEXT_PUBLIC_API_URL` is the backend base, unused until integration. `NEXT_PUBLIC_STORE_URL` defaults to `http://localhost:3000`.
+Environment: copy `.env.example` to `.env.local`. `NEXT_PUBLIC_API_URL` is the backend base (default `http://localhost:4000/api/v1`). `NEXT_PUBLIC_STORE_URL` defaults to `http://localhost:3000`.
 
-Demo login: `owner@`, `quanly@`, `banhang@`, `kho@` or `bientap@lbxhobby.vn`, all with password `admin123`. The "Xem: …" selector in the top bar switches roles without logging out.
+**The admin needs the backend running** (`../server`, MongoDB, `npm run seed` once). From the repo root, `npm run dev` starts all three. Login uses the seeded staff: `owner@`, `quanly@`, `banhang@`, `kho@` or `bientap@lbxhobby.vn`, password `admin123`. To test another role, the owner can pick "Xem với tư cách …" in the top bar. This is real impersonation through `POST /admin/auth/impersonate`: the session takes that staff member's permissions, a banner offers "Quay lại tài khoản …", and every action is audited as "Tên NV (qua Tên owner)". You can also log out and log in as that account.
 
 ## Stack
 
@@ -59,7 +59,7 @@ admin/
 │     ├─ nhat-ky/           audit log
 │     └─ ho-so/             my profile, theme toggle, (owner) reset demo data
 ├─ components/
-│  ├─ Shell.tsx             sidebar NAV, top bar (search, notifications bell, role switcher, theme, logout), auth + page guard
+│  ├─ Shell.tsx             sidebar NAV, top bar (search, impersonation select for owner, reload, notifications bell, theme), impersonation banner, auth + page guard
 │  ├─ ui.tsx                admin UI kit (see below)
 │  └─ Logo.tsx
 └─ lib/
@@ -73,13 +73,18 @@ Path alias: `@/*` resolves to `admin/*`.
 
 ## Architecture
 
-### State: mock data and localStorage
+### State: all data from the backend
 
-- All panel pages are **Client Components** (`"use client"`) that read and write through `useAdmin()`. There is no server data fetching yet.
-- `lib/store.tsx` holds one `usePersisted` collection per entity, with keys prefixed `lbx-adm-`. Each has a `setX(fn)` setter, plus `user`, `theme` and `auditLog`. `ready` turns true after localStorage has loaded. `Shell` waits for it before redirecting to `/login`.
-- **Business logic belongs in the store, not in pages.** `updateOrder(code, patch, msg)` is the reference: it applies the patch, appends a timeline log entry, deducts stock on the first move to "Đang giao"/"Đã giao hàng" (tracked by `stockOut`), restores stock on cancelling a shipped order, records stock moves, and writes the audit entry. Some pages still hold logic inline: imports and stocktakes in `kho-hang`, deletion fallbacks in `san-pham` and `nha-cung-cap`. When you touch them, move that logic into named store actions.
-- **Every mutation must call `audit(action, target, detail)`** with Vietnamese strings that match the existing ones ("Cập nhật sản phẩm", "Sản phẩm", …), so `/nhat-ky` stays consistent. After integration the server writes the audit log, and these calls get removed (`API.md` §8.8).
-- Customers, dashboard stats and notifications are **computed from orders and products in the browser** today. The backend will provide them through `/admin/customers`, `/admin/dashboard` and `/admin/notifications`.
+- All panel pages are **Client Components** (`"use client"`) that read and write through `useAdmin()`. Pages never call `fetch`.
+- **Everything comes from the backend** (`lib/remote.ts` → `lib/api.ts` → `/admin/*`): session (`login`, `logout`, restore on load via the `lbx_adm_rt` refresh cookie), profile (`updateProfile`, `myActivity`), orders, products, categories, inventory (`moves`, `importStock`, `stocktake`), suppliers, reviews, posts, stores, promos, staff and the audit log. Only the light/dark theme is kept in localStorage. `lib/data.ts` has types and constants only.
+  - After login the store loads every collection the role may read (`NEEDS` in `lib/store.tsx`; reading others gives 403). Example: `sales` has no `products`, so its dashboard low-stock card is empty.
+  - Mutations are named async actions (`setOrderStatus`, `saveProduct`, `deleteCategory`, …) returning `null` on success or the server's Vietnamese error message, which the page shows inline. After a mutation the store refetches what changed (an order status change also reloads products and stock moves).
+  - `lib/remote.ts` is the only place that converts server shapes (English enum codes, ISO dates) to UI shapes (Vietnamese labels, `dd/mm/yyyy hh:mm`). Keep pages on the UI types in `lib/data.ts`.
+  - The server owns business rules and writes the audit log; these pages do **not** call `audit()`.
+  - A load failure shows a banner with "Thử lại" in `Shell`; a lost session (`UNAUTHENTICATED`, `ACCOUNT_DISABLED`) logs out.
+- **Adding a mutation**: add the endpoint (API.md first), a call in `lib/remote.ts` that converts to the UI type, a named action in `lib/store.tsx` returning `Result`, then call it from the page. The server writes the audit entry; use the Vietnamese action/target strings already used for that page so `/nhat-ky` filters keep working.
+- **Derived data comes from the server too.** The dashboard (`/admin/dashboard`, refetched when the page opens) has real 14-day revenue, low stock and top products. The bell (`/admin/notifications`, filtered by role) polls every 60s. Customers come from `/admin/customers`, with the detail fetched on open. All three are refetched after every successful mutation (`DERIVED` in `lib/store.tsx`). Invoices are server HTML (`printInvoice` opens the print window before awaiting, so popup blockers allow it).
+- Callbacks that pages call from `useEffect` (`refreshDashboard`, `refreshAuditLog`, `refreshMyActivity`) must be `useCallback`s defined outside the context `useMemo`. Otherwise they change identity on every state update and the effect loops.
 
 ### Roles and permissions
 
@@ -89,8 +94,8 @@ Path alias: `@/*` resolves to `admin/*`.
   - warehouse can't confirm a new order
   - only owner, manager and sales can cancel orders and confirm or refund payments
   - sales can only view promos
-  - only the owner can reset demo data
-- **These checks are UI-only today.** When integrating, the server is authoritative. The UI should still hide or disable what the role can't do.
+  - only the owner can impersonate; impersonating can't change the target's password
+- **The server is authoritative** (every endpoint checks `requirePage` / `requireRole`). The UI still hides or disables what the role can't do.
 - **To add a page:** add the key to the `AdminPage` union and to the relevant roles in `ROLES` (`lib/data.ts`). Add its route to `PAGE_PATH` (`lib/store.tsx`) and a `[key, label, Icon]` entry to `NAV` (`components/Shell.tsx`). Create `app/(panel)/<slug>/page.tsx`. Add the permission row to `API.md` §4.
 
 ### Order and stock rules (must stay consistent with `API.md` §8)
@@ -101,16 +106,11 @@ Path alias: `@/*` resolves to `admin/*`.
 - Inventory: `held` = quantities in "Chờ xác nhận" and "Đang xử lý" orders, and `available = stock − held`. An import ("Nhập mua", slip `PN…`) adds stock and updates `cost`. A stocktake ("Kiểm kho", slip `KK…`) sets stock to the counted value and records the difference.
 - Deleting things that are referenced: a product with orders becomes "Ngừng bán", and a supplier with imports becomes "Ngừng hợp tác". A category with products or children can't be deleted.
 
-### Integrating the backend (future work)
+### Talking to the backend
 
-Follow `API.md` §9.2:
-1. **Keep the `Admin` context interface stable.** Prefer adding named async actions (`saveProduct`, `importStock`, `setOrderStatus`, …) that call `request()` from `lib/api.ts` and then update local state. Pages must not call `fetch` directly.
-2. Don't send whole collections to the server. Replace `setX(list => …)` writes with per-entity endpoints.
-3. Map enum codes to the Vietnamese labels at the API boundary (the `*_FROM_API` tables and `invert()` in `lib/api.ts`) and convert ISO dates with `fromIso()`. This keeps `TONE`, `Badge` and the filters working unchanged.
-4. Show `ApiError.message` (already Vietnamese). For `403 FORBIDDEN`, show the same "no permission" state `Shell` uses.
-5. Replace `downloadCSV` for orders with `download("/admin/orders/export", …)`.
-6. Remove the demo-only features: `loginAs` / role switcher (or switch to the owner-only impersonate endpoint), `reset()`, the shared `DEMO_PASSWORD`, and the mock seeds in `lib/data.ts` that are no longer used.
-7. Auth guard: keep the client-side `Shell` redirect. Optionally add `proxy.ts` (Next 16 middleware) to redirect to `/login` when there is no refresh cookie.
+- Pages never call `fetch`. Pages → named actions in `lib/store.tsx` → `lib/remote.ts` (API shape ↔ UI shape) → `lib/api.ts` (`request`, `requestText`, `download`, with one shared token refresh).
+- Map enum codes to Vietnamese labels only in `lib/remote.ts` (the `*_FROM_API` tables and `invert()` in `lib/api.ts`), and convert ISO dates with `fromIso()`. This keeps `TONE`, `Badge` and the filters working unchanged.
+- Show `ApiError.message` inline (it is already Vietnamese). Never send whole collections to the server. Use the per-entity endpoints.
 
 ## Coding conventions
 

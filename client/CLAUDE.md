@@ -25,7 +25,7 @@ npm run typecheck    # tsc --noEmit
 
 From the repo root, `npm run dev:client` does the same as `npm run dev`, and `npm run dev` starts both apps. There is no test runner or linter. Verify a change with `npm run typecheck`, `npm run build`, and by checking the affected page in the browser.
 
-Environment: copy `.env.example` to `.env.local`. `NEXT_PUBLIC_API_URL` is the backend base, `http://localhost:4000/api/v1`. It is unused until integration.
+Environment: copy `.env.example` to `.env.local`. `NEXT_PUBLIC_API_URL` is the backend base (default `http://localhost:4000/api/v1`). It is inlined at build time and is used by both the browser and Server Components.
 
 ## Stack
 
@@ -53,10 +53,12 @@ client/
 │  └─ thanh-toan/page.tsx   checkout – OUTSIDE (shop) on purpose: no header/footer, Sapo-style "co-*" theme
 ├─ components/              shared UI for this app (Header, NavBar, Footer, CartDrawer, ProductCard, NewsCard, AuthForm, Floating, Logo, ui.tsx)
 └─ lib/
-   ├─ data.ts               types + constants + MOCK data (see header comment)
-   ├─ catalog.ts            read-only catalog queries over mock data (visibleProducts, productsIn, related, …)
-   ├─ store.tsx             <ShopProvider>/useShop(): cart, auth, orders, wishlist, reviews (localStorage)
-   ├─ api.ts                HTTP client for the backend (not wired yet)
+   ├─ data.ts               types + constants (no mock data)
+   ├─ catalog.ts            SERVER-ONLY fetches with ISR (getCategories, productsIn, getProduct, related, getStores, getPosts, getPost, …)
+   ├─ remote.ts             browser calls to the API (auth, cart prices, quote, orders, wishlist, reviews)
+   ├─ mappers.ts            API shape → UI type (enum labels, dates); shared by catalog.ts and remote.ts
+   ├─ store.tsx             <ShopProvider>/useShop(): session, cart, orders, wishlist
+   ├─ api.ts                HTTP client: request(), refreshSession(), ApiError, enum maps, fromIso()
    └─ format.ts             vnd(), discountPct(), slugify(), nowVN(), cx()
 ```
 
@@ -64,24 +66,21 @@ Path alias: `@/*` resolves to `client/*`. Always import via `@/…`.
 
 ## Architecture
 
-### Data flow today: mock data and localStorage
+### Data flow: backend, with a little localStorage
 
-- `lib/data.ts` holds the seed data. `lib/catalog.ts` derives catalog views from it. Server Components such as the home, category, product and news pages import these directly, so they render statically. `san-pham/[slug]` and `tin-tuc/[slug]` use `generateStaticParams`.
-- `lib/store.tsx` is the **only** place that holds mutable customer state. It persists through `usePersisted(key, initial)` with keys `lbx-cart`, `lbx-user`, `lbx-accounts`, `lbx-orders`, `lbx-wish` and `lbx-reviews`.
-- `usePersisted` reads localStorage **after mount**. Guard any auth redirect with `ready` (`if (ready && !user) router.replace("/dang-nhap")`), otherwise users get bounced during hydration.
-- `stockOf(sku)` is the sellable quantity: mock stock minus quantities in the customer's non-cancelled orders. The cart and BuyBox clamp quantities to it. Keep that behaviour when you change cart code.
-- Order codes, shipping fee (`feeFor`: 29.000₫ for Hà Nội and TP Hồ Chí Minh, otherwise 39.000₫), promo checks (`checkPromo`) and totals are computed in `app/thanh-toan/page.tsx`. The backend will recompute all of these. The client values are only for display.
+**The storefront needs the backend running** (`../server` + MongoDB, `npm run seed` once). From the repo root, `npm run dev` starts all three. Demo customer after seeding: `khach@lbxhobby.vn` / `12345678`.
 
-### Integrating the backend (future work)
-
-Follow `API.md` §9.1. The rules:
-1. **Keep the `Shop` context interface unchanged.** Replace the action bodies in `lib/store.tsx` with calls through `request()` from `lib/api.ts`, so pages and components don't change. Actions that become async can return Promises. Update the few callers that need to `await`, such as login, register, place order and cancel.
-2. The cart stays in localStorage. The server validates it at `POST /checkout/quote` and `POST /orders`.
-3. Server-rendered catalog pages should fetch with `fetch(API_URL + …, { next: { revalidate: 60 } })` instead of importing `catalog.ts`. Replace `generateStaticParams` with ISR, or keep it and fetch the slugs.
-4. Map API enum codes to the Vietnamese labels the UI uses (`SHIP_FROM_API`, `PAY_FROM_API`, … in `lib/api.ts`), and ISO dates to `dd/mm/yyyy hh:mm` with `fromIso()`. Do it at the API boundary so components keep working with labels.
-5. Show `ApiError.message` directly. It is already in Vietnamese. Show field errors from `error.details.fields` inline.
-6. Remove mock-only code (demo account, `ORDERS`/`REVIEWS` merging) once the matching endpoint is live, and delete unused mock exports from `lib/data.ts`.
-7. Replace the VietQR `BANK` constant in `thanh-toan/page.tsx` with the `payment.vietqr` data returned by `POST /orders`.
+- **Server Components read the catalog through `lib/catalog.ts`**: categories, products, product detail, related and similar-price products, and stores. It uses `fetch(API_URL + …, { next: { revalidate: 60 } })`. List helpers return `[]` on network errors, so `npm run build` passes with the backend down and pages refill within 60s. `getProduct` returns `null` (→ `notFound()`) only on 404. `(shop)/layout.tsx` fetches categories and stores and passes them to `NavBar` and `Footer` as props. Never import `lib/catalog.ts` from a Client Component.
+- **The browser talks to the API through `lib/remote.ts` → `lib/api.ts`**, called from `lib/store.tsx` and a few islands (checkout, ChatBot). `lib/mappers.ts` is the only place that turns API shapes (English enum codes, ISO dates, `oldPrice: null`) into the UI types in `lib/data.ts` (Vietnamese labels, `dd/mm/yyyy hh:mm`). Both catalog and remote use it.
+- `lib/store.tsx` (`useShop()`) holds customer state:
+  - From the server: session (`login`, `register`, `logout`, restored on load from the `lbx_rt` refresh cookie), `orders` (`/me/orders`), `getOrder(code)` (owner token or the guest's saved access key), `placeOrder`, `cancelOrder`, and the wishlist when logged in.
+  - In localStorage: `lbx-cart` (lines `{sku, qty}`), `lbx-wish` (the guest wishlist, merged into the account on login) and `lbx-order-keys` (guest order access keys).
+  - Actions return `null` or a Vietnamese error message to show inline.
+- **Products have no `stock`.** They have `available` = stock − held (API.md §8.3). `stockOf(sku, fallback)` returns the latest known `available`. The store refetches price and availability for cart lines (`GET /products?skus=`), and `BuyBox` calls `refreshStock` because the product page is cached for 60s. Cart and BuyBox clamp quantities to it.
+- **Checkout** shows totals from `POST /checkout/quote`, re-quoted (debounced) when the cart, delivery method, province or applied promo changes. `feeFor` is only a placeholder while the quote loads. `POST /orders` returns the order, the access key and the VietQR data. The QR shows in the checkout modal and again on `/dat-hang-thanh-cong/[code]` while the order is unpaid. The server requires email, so the checkout email field is required.
+- `usePersisted` reads localStorage **after mount**, and the session restores asynchronously. Guard auth redirects with `ready` (`if (ready && !user) router.replace("/dang-nhap")`).
+- **News** pages, the home "Hobby News" block and the product sidebar read `getPosts` / `getPost` (ISR 60s). Scheduled posts appear once their time passes (on the next revalidation).
+- **Reviews** live in the `Reviews` island in `san-pham/[slug]/Gallery.tsx`, which calls `productReviews` / `addReview` from `lib/remote.ts` directly. The server returns approved reviews plus the logged-in customer's own pending ones, and never returns reviewer emails. New reviews are `Chờ duyệt` until staff approve them in the admin.
 
 ## Coding conventions
 
@@ -138,7 +137,7 @@ The design follows the LBX Hobby design system. **Keep the existing look exactly
 
 ## Development rules
 
-- Don't break existing flows. After any change, manually check: home → category filters and sort → product page (gallery, reviews, wishlist, add to cart) → cart drawer → checkout (promo `BLACKFRIDAY`, ship vs pickup, VietQR and COD) → success page → account orders (timeline, cancelling a "Chờ xác nhận" order) → wishlist → login and register (demo `khach@lbxhobby.vn` / `12345678`).
+- Don't break existing flows. After any change, manually check: home → category filters and sort → product page (gallery, reviews, wishlist, add to cart) → cart drawer → checkout (promo `FREESHIP` or `NEWMEMBER50`; `BLACKFRIDAY` must show "Mã giảm giá đã hết hạn."; ship vs pickup, VietQR and COD) → success page → account orders (timeline, cancelling a "Chờ xác nhận" order) → wishlist → login and register (demo `khach@lbxhobby.vn` / `12345678`).
 - `npm run build` must pass before you finish. It type-checks and prerenders every static route.
 - When adding a page, put it under `app/(shop)/` unless it must be full-screen like checkout. Give it `metadata` or `generateMetadata`, add a link from NavBar, Footer or the account menu if users need to reach it, and use the existing tokens and components.
 - When adding persisted state, add it to `lib/store.tsx` with a `lbx-` prefixed key, expose it through the `Shop` interface, and note which `API.md` endpoint will replace it.
