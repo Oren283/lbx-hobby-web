@@ -1,9 +1,10 @@
-// Chạy song song client (:3000) và admin (:3001). Ctrl+C dừng cả hai.
+// Chạy song song client (:3000), admin (:3001) và server (:4000). Ctrl+C dừng tất cả.
 import { spawn } from "node:child_process";
 
 const apps = [
   ["client", "\x1b[31m"],
   ["admin", "\x1b[34m"],
+  ["server", "\x1b[32m"],
 ];
 const procs = apps.map(([name, color]) => {
   const p = spawn("npm", ["run", "dev", "--prefix", name], { shell: true, stdio: ["ignore", "pipe", "pipe"] });
