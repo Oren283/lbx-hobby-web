@@ -105,6 +105,44 @@ describe("kho + nhà cung cấp (cần MongoDB)", { skip: !dbOk && "không kết
     assert.equal((await request(app).get("/api/v1/categories")).body.data.find((c) => c.slug === "hg").image, undefined);
   });
 
+  test("danh mục nhiều cấp: lọc gồm mọi cấp con, breadcrumb đủ cấp, chặn vòng lặp và quá 5 cấp", async () => {
+    const hg = (await as("kho").get("/categories")).body.data.find((c) => c.slug === "hg");
+    const mk = async (name, parent) => (await as("kho").post("/categories", { name, parent })).body.data;
+    const top = await mk("Mô hình", null);
+    assert.equal((await as("kho").patch(`/categories/${hg.id}`, { parent: top.id })).status, 200); // gốc cũ → cấp 2
+    const l3 = await mk("HG Ver Ka", hg.id);
+    const l4 = await mk("HG Ver Ka đặc biệt", l3.id);
+    await Product.create({ sku: "DEEP1", slug: "deep-1", name: "Deep", brand: "B", category: l4.slug, price: 1000, cost: 1, status: "ACTIVE" });
+
+    // Lọc theo gốc lấy cả sản phẩm ở cấp 4; breadcrumb đủ 4 cấp
+    assert.ok((await request(app).get(`/api/v1/products?category=${top.slug}`)).body.data.some((p) => p.sku === "DEEP1"));
+    const detail = (await request(app).get("/api/v1/products/deep-1")).body.data;
+    assert.deepEqual(detail.categoryPath.map((c) => c.slug), [top.slug, "hg", l3.slug, l4.slug]);
+
+    // Ẩn cấp 2 → sản phẩm cấp 4 cũng ẩn khỏi storefront
+    await as("kho").patch(`/categories/${hg.id}`, { visible: false });
+    assert.ok(!(await request(app).get("/api/v1/products?category=tat-ca")).body.data.some((p) => p.sku === "DEEP1"));
+    await as("kho").patch(`/categories/${hg.id}`, { visible: true });
+
+    // Vòng lặp: gắn gốc vào con cháu của nó
+    const loop = await as("kho").patch(`/categories/${top.id}`, { parent: l4.id });
+    assert.equal(loop.body.error.details.fields.parent, "Không thể chọn danh mục con cháu của chính nó làm danh mục cha.");
+    // Cấp 5 được, cấp 6 thì không
+    const l5 = await mk("Cấp 5", l4.id);
+    assert.ok(l5.id);
+    assert.equal((await as("kho").post("/categories", { name: "Cấp 6", parent: l5.id })).body.error.details.fields.parent, "Danh mục tối đa 5 cấp.");
+    // Chuyển cả nhánh (hg có 4 cấp bên dưới tính cả nó) vào dưới 1 danh mục cấp 2 → 6 cấp → chặn
+    const other = await mk("Khác", top.id);
+    assert.equal((await as("kho").patch(`/categories/${hg.id}`, { parent: other.id })).status, 400);
+
+    // Dọn: trả hg về gốc như ban đầu
+    await Product.deleteOne({ sku: "DEEP1" });
+    for (const c of [l5, l4, l3]) await as("kho").del(`/categories/${c.id}`);
+    await as("kho").patch(`/categories/${hg.id}`, { parent: null });
+    for (const c of [other, top]) await as("kho").del(`/categories/${c.id}`);
+    assert.equal((await as("kho").get("/categories")).body.data.length, 1);
+  });
+
   test("tạo sản phẩm có tồn đầu kỳ → ghi phiếu KK", async () => {
     // Kho có quyền products
     const r = await as("kho").post("/products", { sku: "KIT2", name: "Kit 2", brand: "Bandai", category: "hg", price: 100000, cost: 60000, status: "ACTIVE", stock: 4 });

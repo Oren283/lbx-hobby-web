@@ -3,6 +3,7 @@ import { Order } from "../orders/order.model.js";
 import { Product } from "../products/product.model.js";
 import { Review } from "../reviews/review.model.js";
 import { canAccess } from "../../constants/roles.js";
+import { Customer } from "../customers/customer.model.js";
 
 const TZ = "+07:00";
 const DAY = 24 * 3600 * 1000;
@@ -63,18 +64,26 @@ export async function dashboard(date = todayVN()) {
   };
 }
 
+/** Khách đăng ký trong số ngày này hiện ở chuông thông báo. */
+const NEW_SIGNUP_DAYS = 7;
+
 /** GET /admin/notifications: chỉ những việc vai trò này xử lý được (API.md §7.3). */
 export async function notifications(role) {
-  const [orders, reviews, stock] = await Promise.all([
+  const [orders, reviews, stock, signups] = await Promise.all([
     canAccess(role, "orders") ? Order.find({ ship: "PENDING" }).sort({ createdAt: -1 }).limit(20).select("code customer.name").lean() : [],
     canAccess(role, "reviews") ? Review.find({ status: "PENDING" }).sort({ createdAt: -1 }).limit(20).select("user star").lean() : [],
     canAccess(role, "products") || canAccess(role, "inventory")
       ? Product.find({ status: "ACTIVE", $expr: { $lte: ["$stock", "$minStock"] } }).sort({ stock: 1 }).limit(20).select("sku name stock").lean()
       : [],
+    // Khách đăng ký tài khoản trong NEW_SIGNUP_DAYS ngày gần nhất
+    canAccess(role, "customers")
+      ? Customer.find({ createdAt: { $gte: new Date(Date.now() - NEW_SIGNUP_DAYS * 86_400_000) } }).sort({ createdAt: -1 }).limit(20).select("name").lean()
+      : [],
   ]);
   return [
     ...orders.map((o) => ({ kind: "order", key: o.code, msg: `Đơn mới ${o.code} · ${o.customer.name}`, href: `/don-hang/${o.code}` })),
     ...reviews.map((r) => ({ kind: "review", key: `r${r._id}`, msg: `Đánh giá ${r.star}★ chờ duyệt của ${r.user}`, href: "/danh-gia" })),
+    ...signups.map((c) => ({ kind: "customer", key: `c${c._id}`, msg: `Khách mới đăng ký: ${c.name}`, href: "/khach-hang?tab=new" })),
     ...stock.map((p) => ({ kind: "stock", key: p.sku, msg: `${p.stock > 0 ? `Sắp hết (${p.stock})` : "Hết hàng"}: ${p.name}`, href: "/kho-hang" })),
   ];
 }

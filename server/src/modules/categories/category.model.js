@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { toJSONPlugin } from "../../utils/mongoose.js";
 
-// API.md §2.2: 2 cấp (danh mục gốc + danh mục con).
+// API.md §2.2: cây nhiều cấp (tối đa MAX_DEPTH trong category.service.js), parent = null là danh mục gốc.
 const categorySchema = new mongoose.Schema(
   {
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true },

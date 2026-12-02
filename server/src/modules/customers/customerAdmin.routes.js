@@ -10,7 +10,8 @@ const listQuery = z.object({
   ...paginationSchema,
   q: z.string().trim().max(100).optional(),
   tier: z.string().optional(), // VIP,Thân thiết,Mới
-  sort: z.string().regex(/^-?(spent|orders|lastOrderAt|name)$/).optional(),
+  sort: z.string().regex(/^-?(spent|orders|lastOrderAt|name|registeredAt)$/).optional(),
+  registered: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
 });
 const keyParams = z.object({ key: z.string().trim().min(1).max(200) });
 
@@ -28,7 +29,8 @@ adminRouter.use(requireStaff, requirePage("customers"));
  *     parameters:
  *       - { in: query, name: q, schema: { type: string } }
  *       - { in: query, name: tier, schema: { type: string }, description: "VIP,Thân thiết,Mới" }
- *       - { in: query, name: sort, schema: { type: string, default: "-spent" } }
+ *       - { in: query, name: sort, schema: { type: string, default: "-spent" }, description: "spent | orders | lastOrderAt | name | registeredAt, tiền tố - = giảm dần" }
+ *       - { in: query, name: registered, schema: { type: boolean }, description: "true = chỉ khách có tài khoản, false = chỉ khách vãng lai" }
  *     responses:
  *       200: { description: "Paged<Customer>" }
  * /admin/customers/{key}:

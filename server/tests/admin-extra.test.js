@@ -123,6 +123,16 @@ describe("khách hàng / dashboard / thông báo / hóa đơn / đăng nhập th
     const d = await get("sales", "/customers/0900000001");
     assert.deepEqual(d.body.data.recentOrders.map((o) => o.code), ["WEB2", "WEB3", "WEB1"]);
     assert.equal((await get("sales", "/customers/khong-co")).status, 404);
+
+    // Khách mới đăng ký: có ngày đăng ký, lọc theo có/không tài khoản, sắp mới nhất trước (vãng lai xếp cuối)
+    await Customer.collection.updateOne({ email: "b@t.vn" }, { $set: { createdAt: new Date(Date.now() + 60_000) } });
+    const reg = await get("sales", "/customers?registered=true&sort=-registeredAt");
+    assert.deepEqual(reg.body.data.map((x) => x.key), ["b@t.vn", "0900000001"]);
+    assert.ok(reg.body.data.every((x) => x.registeredAt));
+    const guests = (await get("sales", "/customers?registered=false")).body.data;
+    assert.deepEqual(guests.map((x) => [x.key, x.registeredAt]), [["0900000002", null]]);
+    assert.equal((await get("sales", "/customers?sort=-registeredAt")).body.data.at(-1).key, "0900000002");
+    assert.equal((await get("sales", "/customers?registered=co")).status, 400);
   });
 
   test("dashboard: doanh thu hôm nay / 14 ngày bỏ đơn hủy, hàng sắp hết bỏ sản phẩm ẩn", async () => {
@@ -141,13 +151,17 @@ describe("khách hàng / dashboard / thông báo / hóa đơn / đăng nhập th
 
   test("thông báo: theo quyền của vai trò", async () => {
     const kinds = async (who) => [...new Set((await get(who, "/notifications")).body.data.map((n) => n.kind))].sort();
-    assert.deepEqual(await kinds("owner"), ["order", "review", "stock"]);
-    assert.deepEqual(await kinds("sales"), ["order", "review"]);
+    assert.deepEqual(await kinds("owner"), ["customer", "order", "review", "stock"]);
+    assert.deepEqual(await kinds("sales"), ["customer", "order", "review"]);
     assert.deepEqual(await kinds("warehouse"), ["order", "stock"]);
     assert.deepEqual(await kinds("editor"), []);
     const n = (await get("owner", "/notifications")).body.data;
     assert.ok(n.some((x) => x.msg === "Đơn mới WEB2 · Khách 0900000001" && x.href === "/don-hang/WEB2"));
     assert.ok(n.some((x) => x.msg === "Sắp hết (1): Kit 1"));
+    assert.ok(n.some((x) => x.kind === "customer" && x.msg === "Khách mới đăng ký: Tài khoản A" && x.href === "/khach-hang?tab=new"));
+    // Tài khoản cũ hơn 7 ngày không còn trong chuông
+    await Customer.collection.updateMany({}, { $set: { createdAt: new Date(Date.now() - 8 * 86_400_000) } });
+    assert.ok(!(await get("owner", "/notifications")).body.data.some((x) => x.kind === "customer"));
   });
 
   test("hóa đơn: HTML, escape dữ liệu khách nhập", async () => {

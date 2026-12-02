@@ -267,8 +267,12 @@ export const loadNotifications = () => request<Notice[]>("/admin/notifications")
 
 /* ───────────── Khách hàng (§7.9) ───────────── */
 
-type ApiCustomer = Omit<CustomerRow, "lastOrderAt"> & { lastOrderAt: string | null };
-const toCustomer = (c: ApiCustomer): CustomerRow => ({ ...c, lastOrderAt: c.lastOrderAt ? fromIso(c.lastOrderAt) : "—" });
+type ApiCustomer = Omit<CustomerRow, "lastOrderAt" | "registeredAt"> & { lastOrderAt: string | null; registeredAt: string | null };
+const toCustomer = (c: ApiCustomer): CustomerRow => ({
+  ...c,
+  lastOrderAt: c.lastOrderAt ? fromIso(c.lastOrderAt) : "—",
+  registeredAt: c.registeredAt ? fromIso(c.registeredAt) : "—",
+});
 export const loadCustomers = async () => (await fetchAll<ApiCustomer>("/admin/customers", { sort: "-spent" })).map(toCustomer);
 export async function loadCustomer(key: string) {
   const c = await request<ApiCustomer & { recentOrders: ApiOrder[] }>(`/admin/customers/${encodeURIComponent(key)}`);

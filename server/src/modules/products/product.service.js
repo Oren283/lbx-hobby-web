@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { Product, toDbInput } from "./product.model.js";
 import { Category } from "../categories/category.model.js";
-import { slugWithChildren, pathOf } from "../categories/category.service.js";
+import { slugWithChildren, pathOf, visibleSlugs } from "../categories/category.service.js";
 import { heldBySku, recordOpeningStock } from "../inventory/inventory.service.js";
 import { withTransaction, opts } from "../../utils/transaction.js";
 import { Store } from "../stores/store.model.js";
@@ -17,12 +17,8 @@ const SORTS = {
   name: { name: 1 },
 };
 
-/** Slug của các danh mục storefront thấy được (bản thân visible và cha cũng visible). */
-async function visibleCategorySlugs() {
-  const cats = await Category.find().select("slug parent visible").lean();
-  const byId = new Map(cats.map((c) => [String(c._id), c]));
-  return cats.filter((c) => c.visible && (!c.parent || byId.get(String(c.parent))?.visible)).map((c) => c.slug);
-}
+/** Slug của các danh mục storefront thấy được (bản thân và mọi danh mục tổ tiên đều visible). */
+const visibleCategorySlugs = visibleSlugs;
 
 const searchFilter = (q) => ({ searchText: { $regex: escapeRegex(foldText(q)) } });
 
@@ -112,11 +108,10 @@ export async function getPublic(slug) {
   return { ...pub, description: p.description, categoryPath: await pathOf(p.category) };
 }
 
-/** GET /products/:slug/related: cùng danh mục cha. */
+/** GET /products/:slug/related: cùng danh mục gốc (cấp 1). */
 export async function related(slug, limit) {
   const p = await findActiveBySlug(slug);
-  const cat = await Category.findOne({ slug: p.category });
-  const rootSlug = cat?.parent ? (await Category.findById(cat.parent))?.slug : cat?.slug;
+  const rootSlug = (await pathOf(p.category))[0]?.slug;
   const slugs = (rootSlug && (await slugWithChildren(rootSlug, { visibleOnly: true }))) || [p.category];
   const items = await Product.find({ status: "ACTIVE", category: { $in: slugs }, _id: { $ne: p._id } }).sort({ sold: -1 }).limit(limit);
   return toPublicList(items);

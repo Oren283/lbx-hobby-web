@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Ban, Eye, EyeOff, Loader2, Pencil, Plus, Star, Trash2, X } from "lucide-react";
-import { categoryTree, stockLabel, type Product, type ProductStatus } from "@/lib/data";
+import { categoryTree, flattenCategories, stockLabel, type Product, type ProductStatus } from "@/lib/data";
 import { vnd, discountPct } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, CheckBox, Field, Modal, PageHead, Search, Table, Thumb, inputCls } from "@/components/ui";
@@ -171,7 +171,7 @@ export default function ProductsPage() {
           <Search value={q} onChange={setQ} placeholder="Tên hoặc mã sản phẩm" />
           <select value={cat} onChange={(e) => setCat(e.target.value)} className={`${inputCls} w-auto`}>
             <option value="">Tất cả danh mục</option>
-            {categories.map((c) => <option key={c.id} value={c.slug}>{c.parent ? "  — " : ""}{c.name}</option>)}
+            {flattenCategories(categories).map(({ c, depth }) => <option key={c.id} value={c.slug}>{"  ".repeat(depth) + (depth ? "└ " : "")}{c.name}</option>)}
           </select>
           <select value={st} onChange={(e) => setSt(e.target.value)} className={`${inputCls} w-auto`}>
             <option value="">Mọi trạng thái</option>
@@ -239,7 +239,7 @@ export default function ProductsPage() {
               {f("brand", "Thương hiệu")}
               <Field label="Danh mục">
                 <select value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })} className={inputCls}>
-                  {categories.map((c) => <option key={c.id} value={c.slug}>{c.parent ? "  — " : ""}{c.name}</option>)}
+                  {flattenCategories(categories).map(({ c, depth }) => <option key={c.id} value={c.slug}>{"  ".repeat(depth) + (depth ? "└ " : "")}{c.name}</option>)}
                 </select>
               </Field>
               <Field label="Hiển thị">

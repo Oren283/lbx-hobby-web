@@ -19,10 +19,18 @@ export default async function CategoryPage({ params, searchParams }: Props) {
   const kids = cat ? categories.filter((c) => c.parent === cat.id) : [];
   const tiles = kids.length ? kids : categories.filter((c) => ["bandai-hobby", "model-kit", "metal-build", "dung-cu"].includes(c.slug));
   const name = categoryName(slug, categories);
+  // Breadcrumb: các danh mục tổ tiên (cây nhiều cấp), gốc trước
+  const ancestors: { label: string; href: string }[] = [];
+  for (let p = cat?.parent; p && ancestors.length < 5; ) {
+    const c = categories.find((x) => x.id === p);
+    if (!c) break;
+    ancestors.unshift({ label: c.name, href: `/danh-muc/${c.slug}` });
+    p = c.parent;
+  }
   const title = q ? `Kết quả tìm kiếm “${q}”` : name;
   return (
     <div className="flex flex-col gap-5 px-4 pb-28 pt-5">
-      <Breadcrumb items={[{ label: "Trang chủ", href: "/" }, { label: name }]} />
+      <Breadcrumb items={[{ label: "Trang chủ", href: "/" }, ...ancestors, { label: name }]} />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-5">
         {tiles.map((t) => (
           <Link key={t.id} href={`/danh-muc/${t.slug}`} className="flex h-[150px] flex-col items-center justify-center gap-3.5 rounded-tile bg-white shadow-hairline hover:shadow-ring-brand md:h-[180px]">

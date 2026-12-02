@@ -47,11 +47,11 @@ admin/
 │     ├─ page.tsx           /              dashboard
 │     ├─ don-hang/          /don-hang, /don-hang/[code]   orders + detail (status flow, payment, notes, invoice)
 │     ├─ san-pham/          products (CRUD, bulk status/delete)
-│     ├─ danh-muc/          categories (2-level tree, visible/menu toggles)
+│     ├─ danh-muc/          categories (tree up to 5 levels, add-child button, visible/menu toggles)
 │     ├─ kho-hang/          inventory (available = stock − held, purchase import, stocktake, stock card)
 │     ├─ nha-cung-cap/      suppliers
 │     ├─ tin-tuc/           news posts
-│     ├─ khach-hang/        customers (aggregated from orders)
+│     ├─ khach-hang/        customers (orders + registered accounts; tabs all / registered newest first / guests, refetched on open)
 │     ├─ danh-gia/          review moderation + replies
 │     ├─ cua-hang/          branches
 │     ├─ khuyen-mai/        promo codes

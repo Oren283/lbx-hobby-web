@@ -72,11 +72,10 @@ export default async function ProductPage({ params }: Props) {
   const p = await getProduct(slug);
   if (!p) notFound();
   const [rel, same, stores, [news]] = await Promise.all([related(slug), samePriceRange(slug), getStores(), getPosts(1)]);
-  const leaf = p.categoryPath.at(-1);
   return (
     <div>
       <div className="p-4">
-        <Breadcrumb items={[{ label: "Trang chủ", href: "/" }, { label: leaf?.name ?? p.category, href: `/danh-muc/${p.category}` }, { label: p.name }]} />
+        <Breadcrumb items={[{ label: "Trang chủ", href: "/" }, ...(p.categoryPath.length ? p.categoryPath.map((c) => ({ label: c.name, href: `/danh-muc/${c.slug}` })) : [{ label: p.category, href: `/danh-muc/${p.category}` }]), { label: p.name }]} />
       </div>
       <div className="flex flex-col items-stretch px-4 tab:flex-row">
         <Gallery p={p} />

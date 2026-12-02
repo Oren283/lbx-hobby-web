@@ -19,11 +19,17 @@ const LINKS: [string, string][] = [
 /** Thanh menu đỏ 60px dưới header (Shared.jsx → NavBar). */
 export function NavBar({ categories }: { categories: Category[] }) {
   const [open, setOpen] = useState(false);
-  const [expanded, setExpanded] = useState<string | null>(null); // danh mục gốc đang mở con (chạm trên điện thoại)
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set()); // danh mục đang mở con (chạm trên điện thoại)
+  const toggle = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const path = usePathname();
   useEffect(() => {
     setOpen(false);
-    setExpanded(null);
+    setExpanded(new Set());
   }, [path]);
   const roots = categories.filter((c) => !c.parent && c.showInMenu);
   return (
@@ -49,45 +55,55 @@ export function NavBar({ categories }: { categories: Category[] }) {
           <div className="fixed inset-0 z-0" onClick={() => setOpen(false)} />
           <div className="absolute left-0 right-0 top-full z-10 mx-auto max-w-page px-3.5">
             <div className="w-full max-w-[410px] rounded-b-card bg-white py-2 shadow-card ring-1 ring-line">
-              {roots.map((c) => {
-                const kids = categories.filter((k) => k.parent === c.id && k.showInMenu);
-                const isOpen = expanded === c.id;
-                return (
-                  <div key={c.id} className="group relative">
-                    <div className="flex items-center hover:bg-page">
-                      <Link href={`/danh-muc/${c.slug}`} className="flex-1 py-3 pl-5 pr-2 text-[15px] text-gray-700 hover:text-brand">
-                        {c.name}
-                      </Link>
-                      {kids.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setExpanded(isOpen ? null : c.id)}
-                          aria-expanded={isOpen}
-                          aria-label={`${isOpen ? "Thu gọn" : "Xem"} danh mục con của ${c.name}`}
-                          className="flex size-11 shrink-0 items-center justify-center text-gray-500 hover:text-brand"
-                        >
-                          <ChevronRight size={16} className={cx("transition-transform", isOpen && "rotate-90")} />
-                        </button>
-                      )}
-                    </div>
-                    {kids.length > 0 && (
-                      <div className={cx("pb-1 pl-8 group-hover:block", isOpen ? "block" : "hidden")}>
-                        {kids.map((k) => (
-                          <Link key={k.id} href={`/danh-muc/${k.slug}`} className="block py-1.5 text-sm text-gray-500 hover:text-brand">
-                            {k.name}
-                          </Link>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+              {roots.map((c) => (
+                <MenuNode key={c.id} c={c} depth={0} categories={categories} expanded={expanded} toggle={toggle} />
+              ))}
               <Link href="/danh-muc/tat-ca" className="flex items-center gap-1 border-t border-line px-5 py-3 text-sm text-accent">
                 Xem tất cả sản phẩm <ChevronDown size={14} className="-rotate-90" />
               </Link>
             </div>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Một dòng trong menu danh mục, đệ quy theo cây nhiều cấp.
+ * Danh mục gốc: rê chuột (máy tính) hiện cấp con kế tiếp. Mọi cấp: nút mũi tên mở/thu bằng chạm.
+ */
+function MenuNode({ c, depth, categories, expanded, toggle }: { c: Category; depth: number; categories: Category[]; expanded: Set<string>; toggle: (id: string) => void }) {
+  const kids = categories.filter((k) => k.parent === c.id && k.showInMenu);
+  const isOpen = expanded.has(c.id);
+  const root = depth === 0;
+  return (
+    <div className={cx(root && "group relative")}>
+      <div className={cx("flex items-center", root && "hover:bg-page")}>
+        <Link
+          href={`/danh-muc/${c.slug}`}
+          className={cx("flex-1 pr-2 hover:text-brand", root ? "py-3 pl-5 text-[15px] text-gray-700" : "py-1.5 text-sm text-gray-500")}
+        >
+          {c.name}
+        </Link>
+        {kids.length > 0 && (
+          <button
+            type="button"
+            onClick={() => toggle(c.id)}
+            aria-expanded={isOpen}
+            aria-label={`${isOpen ? "Thu gọn" : "Xem"} danh mục con của ${c.name}`}
+            className={cx("flex shrink-0 items-center justify-center text-gray-500 hover:text-brand", root ? "size-11" : "size-9")}
+          >
+            <ChevronRight size={root ? 16 : 14} className={cx("transition-transform", isOpen && "rotate-90")} />
+          </button>
+        )}
+      </div>
+      {kids.length > 0 && (
+        <div className={cx(root ? "pb-1 pl-8 group-hover:block" : "pl-4", isOpen ? "block" : "hidden")}>
+          {kids.map((k) => (
+            <MenuNode key={k.id} c={k} depth={depth + 1} categories={categories} expanded={expanded} toggle={toggle} />
+          ))}
+        </div>
       )}
     </div>
   );

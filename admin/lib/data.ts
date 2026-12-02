@@ -83,11 +83,35 @@ export type Post = { slug: string; title: string; excerpt: string; date: string;
 export type Supplier = { id: string; code: string; name: string; contact: string; phone: string; email: string; address: string; status: "Đang hợp tác" | "Ngừng hợp tác"; importCount?: number };
 export type StockMove = { id: string; slip: string; t: string; dir: "IN" | "OUT" | "ADJ"; type: string; sku: string; qty: number; unitCost: number; note: string; by: string };
 
-/** Danh mục và tất cả danh mục con */
+/** Số cấp danh mục tối đa (server kiểm tra lại, API.md §7.6). */
+export const MAX_CATEGORY_DEPTH = 5;
+
+/** Danh mục và mọi danh mục con cháu (slug). */
 export function categoryTree(slug: string, cats: Category[]) {
   const c = cats.find((x) => x.slug === slug);
   if (!c) return [slug];
-  return [c.slug, ...cats.filter((x) => x.parent === c.id).map((x) => x.slug)];
+  const out: string[] = [];
+  const walk = (id: string, slug: string, depth: number) => {
+    out.push(slug);
+    if (depth < MAX_CATEGORY_DEPTH) for (const k of cats) if (k.parent === id) walk(k.id, k.slug, depth + 1);
+  };
+  walk(c.id, c.slug, 1);
+  return out;
+}
+
+/** Cây danh mục trải phẳng theo thứ tự hiển thị (cha rồi tới con), kèm cấp (0 = gốc). */
+export function flattenCategories(cats: Category[]): { c: Category; depth: number }[] {
+  const out: { c: Category; depth: number }[] = [];
+  const ids = new Set(cats.map((c) => c.id));
+  const walk = (parent: string | undefined, depth: number) => {
+    if (depth >= MAX_CATEGORY_DEPTH) return;
+    for (const c of cats) if ((parent ? c.parent === parent : !c.parent || !ids.has(c.parent))) {
+      out.push({ c, depth });
+      walk(c.id, depth + 1);
+    }
+  };
+  walk(undefined, 0);
+  return out;
 }
 
 export const PAYMENT_LABEL = { VIETQR: "Thanh toán qua Techcombank VietQR Pro", COD: "Thanh toán khi nhận hàng (COD)" } as const;
@@ -112,7 +136,7 @@ export type Staff = { id: string; name: string; email: string; phone: string; ro
 
 /** GET /admin/customers (API.md §7.9). lastOrderAt đã đổi sang "dd/mm/yyyy hh:mm". */
 export type Tier = "VIP" | "Thân thiết" | "Mới";
-export type CustomerRow = { key: string; name: string; phone: string; email: string; registered: boolean; orders: number; spent: number; lastOrderAt: string; tier: Tier };
+export type CustomerRow = { key: string; name: string; phone: string; email: string; registered: boolean; registeredAt: string /* "dd/mm/yyyy hh:mm", "—" nếu là khách vãng lai */; orders: number; spent: number; lastOrderAt: string; tier: Tier };
 
 /** GET /admin/dashboard (API.md §7.2). */
 export type Dashboard = {
@@ -128,7 +152,7 @@ export type Dashboard = {
 };
 
 /** GET /admin/notifications (API.md §7.3). */
-export type Notice = { kind: "order" | "review" | "stock"; key: string; msg: string; href: string };
+export type Notice = { kind: "order" | "review" | "stock" | "customer"; key: string; msg: string; href: string };
 /** Màu badge theo nhãn trạng thái (admin) */
 export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
   "Chờ xác nhận": "warn", "Đang xử lý": "info", "Đang giao": "info", "Đã giao hàng": "ok", "Đã hủy": "bad",

@@ -44,6 +44,7 @@ async function allCustomers() {
       phone: g._id,
       email: g.email || acc?.email || "",
       registered: Boolean(acc),
+      registeredAt: acc?.createdAt ?? null,
       orders: g.orders,
       spent: g.spent,
       lastOrderAt: g.lastOrderAt,
@@ -52,7 +53,7 @@ async function allCustomers() {
   });
   for (const a of accounts) {
     if (used.has(String(a._id))) continue;
-    rows.push({ key: a.phone || a.email, name: a.name, phone: a.phone ?? "", email: a.email, registered: true, orders: 0, spent: 0, lastOrderAt: null, tier: "Mới" });
+    rows.push({ key: a.phone || a.email, name: a.name, phone: a.phone ?? "", email: a.email, registered: true, registeredAt: a.createdAt ?? null, orders: 0, spent: 0, lastOrderAt: null, tier: "Mới" });
   }
   return rows;
 }
@@ -62,6 +63,8 @@ const SORTS = {
   orders: (a, b) => a.orders - b.orders,
   lastOrderAt: (a, b) => (a.lastOrderAt?.getTime() ?? 0) - (b.lastOrderAt?.getTime() ?? 0),
   name: (a, b) => a.name.localeCompare(b.name, "vi"),
+  // Khách vãng lai (chưa có tài khoản) luôn xếp sau khi sắp theo ngày đăng ký giảm dần
+  registeredAt: (a, b) => (a.registeredAt?.getTime() ?? 0) - (b.registeredAt?.getTime() ?? 0),
 };
 
 /** GET /admin/customers?q&tier&sort=-spent&page&limit */
@@ -71,6 +74,7 @@ export async function list(query) {
     const k = foldText(query.q);
     rows = rows.filter((c) => foldText(`${c.name} ${c.phone} ${c.email}`).includes(k));
   }
+  if (query.registered !== undefined) rows = rows.filter((c) => c.registered === query.registered);
   const tiers = csv(query.tier);
   if (tiers.length) rows = rows.filter((c) => tiers.includes(c.tier));
 

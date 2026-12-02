@@ -53,6 +53,8 @@ type Admin = {
 
   auditLog: AuditEntry[];
   refreshAuditLog: () => Promise<Result>;
+  /** Tải lại danh sách khách (trang Khách hàng gọi khi mở để thấy khách vừa đăng ký trên website). */
+  refreshCustomers: () => Promise<Result>;
   myActivity: AuditEntry[];
   refreshMyActivity: () => Promise<Result>;
 
@@ -279,6 +281,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
 
   // useCallback: trang Tổng quan gọi trong useEffect khi mở trang
   const refreshDashboard = useCallback((date?: string) => run(async () => setDashboard(await remote.loadDashboard(date))), [run]);
+  const refreshCustomers = useCallback(() => run(async () => setCustomers(await remote.loadCustomers())), [run]);
 
   /* ───── Nhật ký ───── */
 
@@ -353,6 +356,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
 
       auditLog,
       refreshAuditLog,
+      refreshCustomers,
       myActivity,
       refreshMyActivity,
 
@@ -499,7 +503,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         }, ["staff"]),
       resetStaffPassword: (id, pw) => run(() => remote.resetStaffPassword(id, pw)),
     }),
-    [ready, user, can, fail, run, mutate, switchSession, refreshDerived, refreshDashboard, dashboard, notifications, customers, theme, setTheme, syncing, syncError, reload, auditLog, refreshAuditLog, myActivity, refreshMyActivity,
+    [ready, user, can, fail, run, mutate, switchSession, refreshDerived, refreshDashboard, refreshCustomers, dashboard, notifications, customers, theme, setTheme, syncing, syncError, reload, auditLog, refreshAuditLog, myActivity, refreshMyActivity,
       orders, orderAction, products, categories, suppliers, moves, reviews, posts, stores, promos, staff],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

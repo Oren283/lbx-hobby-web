@@ -165,7 +165,7 @@ Each model shows its MongoDB collection and the JSON shape the API returns. Fiel
 ```ts
 { id: string; slug: string; name: string; parent?: string /* category id */; image?: string /* absolute URL, from POST /admin/uploads */; visible: boolean; showInMenu: boolean; sortOrder: number; productCount?: number /* admin list */ }
 ```
-There are two levels: a root category plus its children. The storefront only receives `visible: true` categories.
+Categories form a tree of up to 5 levels (`parent` absent = root). The storefront only receives `visible: true` categories, and a category is effectively hidden when any ancestor is hidden (its products leave the storefront too).
 
 ### 2.3 Order: `orders`
 
@@ -593,7 +593,7 @@ Revenue counts orders with `ship ≠ CANCELLED`, grouped by the VN calendar day 
 ### 7.3 Notifications
 
 #### `GET /admin/notifications`. Perm: profile
-This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), pending reviews (`reviews`), and `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`). Up to 20 of each:
+This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), pending reviews (`reviews`), `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`), and customer accounts created in the last 7 days (`customers`, kind `customer`, href `/khach-hang?tab=new`). Up to 20 of each:
 ```json
 { "data": [ { "kind": "order", "key": "WEB13531", "msg": "Đơn mới WEB13531 · Hoàng Long", "href": "/don-hang/WEB13531" },
             { "kind": "review", "key": "r3", "msg": "Đánh giá 5★ chờ duyệt của Đỗ Nam", "href": "/danh-gia" },
@@ -659,7 +659,7 @@ Validation: `price > 0`, `oldPrice` null or greater than `price`, `cost ≥ 0`, 
 | `PATCH` | `/admin/categories/:id` | categories | partial. This is also how `visible` / `showInMenu` are toggled |
 | `DELETE` | `/admin/categories/:id` | categories | `409 IN_USE` if the category has products or child categories |
 
-A `parent` must be a root category (2 levels max). Changing a slug updates `product.category` in the same transaction.
+A `parent` must exist and must not be the category itself or one of its descendants (`VALIDATION_ERROR`, `fields.parent`). Moving a category moves its whole subtree, and the result may not exceed 5 levels. Filtering products by a category (`GET /products?category=`) includes every descendant, and `categoryPath` lists the full chain from the root. Changing a slug updates `product.category` in the same transaction.
 
 ### 7.7 Inventory
 
@@ -702,10 +702,10 @@ Concurrency: an import uses `$inc`, so parallel imports add up correctly. A stoc
 
 | Method | Path | Perm | Notes |
 |---|---|---|---|
-| `GET` | `/admin/customers` | customers | Aggregated from `orders`, grouped by `customer.phone` and merged with registered `customers`. `?q` (name, phone, email) `&tier&sort=-spent&page&limit` |
-| `GET` | `/admin/customers/:key` | customers | `key` = phone (or the email for an account with no phone and no orders). 20 most recent orders. → `{ name, phone, email, registered: boolean, orders, spent, lastOrderAt, tier, recentOrders: Order[] }` |
+| `GET` | `/admin/customers` | customers | Aggregated from `orders`, grouped by `customer.phone` and merged with registered `customers`. `?q` (name, phone, email) `&tier&registered=true|false&sort=-spent&page&limit`. `sort` is `spent`, `orders`, `lastOrderAt`, `name` or `registeredAt` (`-` = descending; guests have no `registeredAt` and sort last) |
+| `GET` | `/admin/customers/:key` | customers | `key` = phone (or the email for an account with no phone and no orders). 20 most recent orders. → `{ name, phone, email, registered: boolean, registeredAt: string | null, orders, spent, lastOrderAt, tier, recentOrders: Order[] }` |
 
-Tier: `spent ≥ 5.000.000` → `VIP`, `≥ 1.000.000` → `Thân thiết`, otherwise `Mới`. `spent` sums only non-cancelled orders, while `orders` counts all of them. A group is `registered` when an account matches by `customerId`, email or phone. Registered accounts with no orders are listed too, with `orders: 0`. List rows: `{ key, name, phone, email, registered, orders, spent, lastOrderAt, tier }`, plus `meta.counts` per tier. Implement it with a MongoDB aggregation pipeline, or a materialized `customer_stats` collection updated on order changes.
+Tier: `spent ≥ 5.000.000` → `VIP`, `≥ 1.000.000` → `Thân thiết`, otherwise `Mới`. `spent` sums only non-cancelled orders, while `orders` counts all of them. A group is `registered` when an account matches by `customerId`, email or phone. Registered accounts with no orders are listed too, with `orders: 0`. List rows: `{ key, name, phone, email, registered, registeredAt, orders, spent, lastOrderAt, tier }` (`registeredAt` = the account's `createdAt`, `null` for guests), plus `meta.counts` per tier. Implement it with a MongoDB aggregation pipeline, or a materialized `customer_stats` collection updated on order changes.
 
 ### 7.10 Reviews
 

@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
-import { FolderTree, Pencil, Plus, Trash2 } from "lucide-react";
-import { categoryTree, type Category } from "@/lib/data";
+import { FolderPlus, FolderTree, Pencil, Plus, Trash2 } from "lucide-react";
+import { MAX_CATEGORY_DEPTH, categoryTree, flattenCategories, type Category } from "@/lib/data";
 import { slugify } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, Field, Modal, PageHead, Table, Thumb, inputCls } from "@/components/ui";
@@ -14,8 +14,15 @@ export default function CategoriesPage() {
   const [listErr, setListErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [del, setDel] = useState<Category | null>(null);
-  // Hiển thị dạng cây: cha rồi tới con
-  const ordered = categories.filter((c) => !c.parent).flatMap((c) => [c, ...categories.filter((k) => k.parent === c.id)]);
+  // Hiển thị dạng cây nhiều cấp: cha rồi tới con cháu
+  const tree = flattenCategories(categories);
+  const ordered = tree.map((t) => t.c);
+  const depthOf = new Map(tree.map((t) => [t.c.id, t.depth]));
+  /** Ô chọn cha: bỏ chính nó + con cháu của nó, và các danh mục đã ở cấp cuối (server kiểm tra lại độ sâu của cả nhánh). */
+  const parentOptions = (self: Category) => {
+    const below = self.id ? new Set(categoryTree(self.slug, categories)) : new Set<string>();
+    return tree.filter(({ c, depth }) => !below.has(c.slug) && depth < MAX_CATEGORY_DEPTH - 1);
+  };
   const count = (c: Category) => products.filter((p) => categoryTree(c.slug, categories).includes(p.category)).length;
 
   const save = async () => {
@@ -55,12 +62,12 @@ export default function CategoriesPage() {
           minWidth={760}
           rows={ordered}
           cols={[
-            { h: "Tên danh mục", r: (c) => <span className={`flex items-center gap-2 ${c.parent ? "pl-6 text-a-muted" : "font-medium"}`}>{c.parent ? "└" : <FolderTree size={16} />}{c.image && <Thumb s={32} src={c.image} alt="" />} {c.name}</span> },
+            { h: "Tên danh mục", r: (c) => <span className={`flex items-center gap-2 ${c.parent ? "text-a-muted" : "font-medium"}`} style={{ paddingLeft: (depthOf.get(c.id) ?? 0) * 24 }}>{c.parent ? "└" : <FolderTree size={16} />}{c.image && <Thumb s={32} src={c.image} alt="" />} {c.name}</span> },
             { h: "Đường dẫn", w: "160px", r: (c) => <span className="text-[13px] text-a-muted">/danh-muc/{c.slug}</span> },
             { h: "Sản phẩm", w: "90px", align: "center", r: (c) => <Badge tone="info">{count(c)}</Badge> },
             { h: "Hiển thị", w: "80px", align: "center", r: (c) => sw(c.visible, () => toggle(c, "visible")) },
             { h: "Menu", w: "70px", align: "center", r: (c) => sw(c.showInMenu, () => toggle(c, "showInMenu")) },
-            { h: "", w: "90px", align: "right", r: (c) => <div className="flex gap-0.5"><Btn kind="quiet" icon={Pencil} title="Sửa" onClick={() => { setErr(""); setEdit(c); }} /><Btn kind="quiet" icon={Trash2} title="Xóa" className="text-t-bad" onClick={() => setDel(c)} /></div> },
+            { h: "", w: "120px", align: "right", r: (c) => <div className="flex justify-end gap-0.5">{(depthOf.get(c.id) ?? 0) < MAX_CATEGORY_DEPTH - 1 && <Btn kind="quiet" icon={FolderPlus} title="Thêm danh mục con" onClick={() => { setErr(""); setEdit({ id: "", slug: "", name: "", parent: c.id, visible: true, showInMenu: true, isNew: true }); }} />}<Btn kind="quiet" icon={Pencil} title="Sửa" onClick={() => { setErr(""); setEdit(c); }} /><Btn kind="quiet" icon={Trash2} title="Xóa" className="text-t-bad" onClick={() => setDel(c)} /></div> },
           ]}
         />
       </Card>
@@ -75,7 +82,7 @@ export default function CategoriesPage() {
             <Field label="Danh mục cha">
               <select value={edit.parent ?? ""} onChange={(e) => setEdit({ ...edit, parent: e.target.value || undefined })} className={inputCls}>
                 <option value="">— Không có (danh mục gốc) —</option>
-                {categories.filter((c) => !c.parent && c.id !== edit.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {parentOptions(edit).map(({ c, depth }) => <option key={c.id} value={c.id}>{"  ".repeat(depth) + (depth ? "└ " : "")}{c.name}</option>)}
               </select>
             </Field>
             {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}

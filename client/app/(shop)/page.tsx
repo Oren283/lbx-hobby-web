@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowRight, ImageIcon, Play, Tag, ThumbsUp, Truck } from "lucide-react";
-import { BRAND_TILES } from "@/lib/data";
+import { BRAND_TILES, flattenCategories } from "@/lib/data";
 import { Logo } from "@/components/Logo";
 import { ProductCard } from "@/components/ProductCard";
 import { NewsCard } from "@/components/NewsCard";
@@ -81,7 +81,7 @@ function Services() {
 async function Brands() {
   const cats = (await getCategories()).filter((c) => c.showInMenu);
   const tiles: { label: string; href: string; image?: string }[] = cats.length
-    ? [...cats.filter((c) => !c.parent), ...cats.filter((c) => c.parent)].map((c) => ({ label: c.name, href: `/danh-muc/${c.slug}`, image: c.image }))
+    ? flattenCategories(cats).sort((a, b) => a.depth - b.depth).map((t) => t.c).map((c) => ({ label: c.name, href: `/danh-muc/${c.slug}`, image: c.image }))
     : BRAND_TILES.map(([label, href]) => ({ label, href }));
   const half = Math.ceil(tiles.length / 2);
   const rows = [tiles.slice(0, half), tiles.slice(half)].filter((r) => r.length);

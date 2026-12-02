@@ -88,11 +88,35 @@ export type Review = {
 export type Store = { id: string; name: string; province: string; address: string; phone: string; mapQuery: string; status: "Mở cửa" | "Đóng cửa" };
 export type Post = { slug: string; title: string; excerpt: string; date: string; body: string[]; status: "Đã đăng" | "Nháp" | "Lên lịch"; author: string };
 
-/** Danh mục và tất cả danh mục con */
+/** Số cấp danh mục tối đa (server kiểm tra lại, API.md §7.6). */
+export const MAX_CATEGORY_DEPTH = 5;
+
+/** Danh mục và mọi danh mục con cháu (slug). */
 export function categoryTree(slug: string, cats: Category[]) {
   const c = cats.find((x) => x.slug === slug);
   if (!c) return [slug];
-  return [c.slug, ...cats.filter((x) => x.parent === c.id).map((x) => x.slug)];
+  const out: string[] = [];
+  const walk = (id: string, slug: string, depth: number) => {
+    out.push(slug);
+    if (depth < MAX_CATEGORY_DEPTH) for (const k of cats) if (k.parent === id) walk(k.id, k.slug, depth + 1);
+  };
+  walk(c.id, c.slug, 1);
+  return out;
+}
+
+/** Cây danh mục trải phẳng theo thứ tự hiển thị (cha rồi tới con), kèm cấp (0 = gốc). */
+export function flattenCategories(cats: Category[]): { c: Category; depth: number }[] {
+  const out: { c: Category; depth: number }[] = [];
+  const ids = new Set(cats.map((c) => c.id));
+  const walk = (parent: string | undefined, depth: number) => {
+    if (depth >= MAX_CATEGORY_DEPTH) return;
+    for (const c of cats) if ((parent ? c.parent === parent : !c.parent || !ids.has(c.parent))) {
+      out.push({ c, depth });
+      walk(c.id, depth + 1);
+    }
+  };
+  walk(undefined, 0);
+  return out;
 }
 
 /** Ô thương hiệu trang chủ (2 hàng) */
