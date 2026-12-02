@@ -13,6 +13,7 @@ export const createBody = z.object({
   visible: z.boolean().default(true),
   showInMenu: z.boolean().default(true),
   sortOrder: z.number().int().optional(),
+  image: z.union([z.literal(""), z.url({ error: "Ảnh danh mục không hợp lệ." })]).optional(), // "" = bỏ ảnh
 });
 
 export const updateBody = createBody.partial().extend({

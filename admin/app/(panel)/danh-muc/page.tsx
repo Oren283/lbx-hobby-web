@@ -4,7 +4,8 @@ import { FolderTree, Pencil, Plus, Trash2 } from "lucide-react";
 import { categoryTree, type Category } from "@/lib/data";
 import { slugify } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
-import { Badge, Btn, Card, Field, Modal, PageHead, Table, inputCls } from "@/components/ui";
+import { Badge, Btn, Card, Field, Modal, PageHead, Table, Thumb, inputCls } from "@/components/ui";
+import { ImagePicker } from "@/components/ImagePicker";
 
 export default function CategoriesPage() {
   const { categories, products, saveCategory, toggleCategory, deleteCategory } = useAdmin();
@@ -21,7 +22,7 @@ export default function CategoriesPage() {
     if (!edit) return;
     setBusy(true);
     const e = await saveCategory(
-      { name: edit.name.trim(), slug: edit.slug || undefined, parent: edit.parent ?? null, visible: edit.visible, showInMenu: edit.showInMenu },
+      { name: edit.name.trim(), slug: edit.slug || undefined, parent: edit.parent ?? null, image: edit.image ?? "", visible: edit.visible, showInMenu: edit.showInMenu },
       edit.isNew ? null : edit.id,
     );
     setBusy(false);
@@ -54,7 +55,7 @@ export default function CategoriesPage() {
           minWidth={760}
           rows={ordered}
           cols={[
-            { h: "Tên danh mục", r: (c) => <span className={`flex items-center gap-2 ${c.parent ? "pl-6 text-a-muted" : "font-medium"}`}>{c.parent ? "└" : <FolderTree size={16} />} {c.name}</span> },
+            { h: "Tên danh mục", r: (c) => <span className={`flex items-center gap-2 ${c.parent ? "pl-6 text-a-muted" : "font-medium"}`}>{c.parent ? "└" : <FolderTree size={16} />}{c.image && <Thumb s={32} src={c.image} alt="" />} {c.name}</span> },
             { h: "Đường dẫn", w: "160px", r: (c) => <span className="text-[13px] text-a-muted">/danh-muc/{c.slug}</span> },
             { h: "Sản phẩm", w: "90px", align: "center", r: (c) => <Badge tone="info">{count(c)}</Badge> },
             { h: "Hiển thị", w: "80px", align: "center", r: (c) => sw(c.visible, () => toggle(c, "visible")) },
@@ -68,6 +69,9 @@ export default function CategoriesPage() {
           <>
             <Field label="Tên danh mục"><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} className={inputCls} /></Field>
             <Field label="Đường dẫn (để trống sẽ tự tạo)"><input value={edit.slug} onChange={(e) => { setEdit({ ...edit, slug: slugify(e.target.value) }); setErr(""); }} placeholder={slugify(edit.name)} className={inputCls} /></Field>
+            <Field label="Ảnh danh mục (hiện ở ô danh mục và ô thương hiệu trên website)">
+              <ImagePicker value={edit.image ?? ""} onChange={(image) => setEdit((e) => (e ? { ...e, image } : e))} label="ảnh danh mục" />
+            </Field>
             <Field label="Danh mục cha">
               <select value={edit.parent ?? ""} onChange={(e) => setEdit({ ...edit, parent: e.target.value || undefined })} className={inputCls}>
                 <option value="">— Không có (danh mục gốc) —</option>

@@ -94,6 +94,17 @@ describe("kho + nhà cung cấp (cần MongoDB)", { skip: !dbOk && "không kết
     await col.deleteOne({ sku: "OLDX" });
   });
 
+  test("ảnh danh mục: lưu, hiện ở API công khai, xóa bằng chuỗi rỗng, chặn URL sai", async () => {
+    const cat = (await as("kho").get("/categories")).body.data.find((c) => c.slug === "hg");
+    const url = "https://res.cloudinary.com/demo/image/upload/hg.webp";
+    assert.equal((await as("kho").patch(`/categories/${cat.id}`, { image: url })).body.data.image, url);
+    const pub = (await request(app).get("/api/v1/categories")).body.data.find((c) => c.slug === "hg");
+    assert.equal(pub.image, url);
+    assert.equal((await as("kho").patch(`/categories/${cat.id}`, { image: "khong-phai-url" })).status, 400);
+    assert.equal((await as("kho").patch(`/categories/${cat.id}`, { image: "" })).body.data.image, "");
+    assert.equal((await request(app).get("/api/v1/categories")).body.data.find((c) => c.slug === "hg").image, undefined);
+  });
+
   test("tạo sản phẩm có tồn đầu kỳ → ghi phiếu KK", async () => {
     // Kho có quyền products
     const r = await as("kho").post("/products", { sku: "KIT2", name: "Kit 2", brand: "Bandai", category: "hg", price: 100000, cost: 60000, status: "ACTIVE", stock: 4 });

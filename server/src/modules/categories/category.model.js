@@ -9,6 +9,7 @@ const categorySchema = new mongoose.Schema(
     parent: { type: mongoose.Schema.Types.ObjectId, ref: "Category", default: null, index: true },
     visible: { type: Boolean, default: true },
     showInMenu: { type: Boolean, default: true },
+    image: { type: String, default: "" }, // URL tuyệt đối (POST /admin/uploads); "" = chưa có ảnh
     sortOrder: { type: Number, default: 0 },
   },
   { timestamps: true, collection: "categories" },

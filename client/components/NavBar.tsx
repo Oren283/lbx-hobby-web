@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Menu, PhoneCall } from "lucide-react";
 import type { Category } from "@/lib/data";
+import { cx } from "@/lib/format";
 
 const LINKS: [string, string][] = [
   ["Trang chủ", "/"],
@@ -18,8 +19,12 @@ const LINKS: [string, string][] = [
 /** Thanh menu đỏ 60px dưới header (Shared.jsx → NavBar). */
 export function NavBar({ categories }: { categories: Category[] }) {
   const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null); // danh mục gốc đang mở con (chạm trên điện thoại)
   const path = usePathname();
-  useEffect(() => setOpen(false), [path]);
+  useEffect(() => {
+    setOpen(false);
+    setExpanded(null);
+  }, [path]);
   const roots = categories.filter((c) => !c.parent && c.showInMenu);
   return (
     <div className="relative z-30 bg-brand">
@@ -46,14 +51,27 @@ export function NavBar({ categories }: { categories: Category[] }) {
             <div className="w-full max-w-[410px] rounded-b-card bg-white py-2 shadow-card ring-1 ring-line">
               {roots.map((c) => {
                 const kids = categories.filter((k) => k.parent === c.id && k.showInMenu);
+                const isOpen = expanded === c.id;
                 return (
                   <div key={c.id} className="group relative">
-                    <Link href={`/danh-muc/${c.slug}`} className="flex items-center justify-between px-5 py-3 text-[15px] text-gray-700 hover:bg-page hover:text-brand">
-                      {c.name}
-                      {kids.length > 0 && <ChevronRight size={16} />}
-                    </Link>
+                    <div className="flex items-center hover:bg-page">
+                      <Link href={`/danh-muc/${c.slug}`} className="flex-1 py-3 pl-5 pr-2 text-[15px] text-gray-700 hover:text-brand">
+                        {c.name}
+                      </Link>
+                      {kids.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setExpanded(isOpen ? null : c.id)}
+                          aria-expanded={isOpen}
+                          aria-label={`${isOpen ? "Thu gọn" : "Xem"} danh mục con của ${c.name}`}
+                          className="flex size-11 shrink-0 items-center justify-center text-gray-500 hover:text-brand"
+                        >
+                          <ChevronRight size={16} className={cx("transition-transform", isOpen && "rotate-90")} />
+                        </button>
+                      )}
+                    </div>
                     {kids.length > 0 && (
-                      <div className="hidden pb-1 pl-8 group-hover:block">
+                      <div className={cx("pb-1 pl-8 group-hover:block", isOpen ? "block" : "hidden")}>
                         {kids.map((k) => (
                           <Link key={k.id} href={`/danh-muc/${k.slug}`} className="block py-1.5 text-sm text-gray-500 hover:text-brand">
                             {k.name}

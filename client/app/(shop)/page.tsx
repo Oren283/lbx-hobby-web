@@ -5,7 +5,7 @@ import { Logo } from "@/components/Logo";
 import { ProductCard } from "@/components/ProductCard";
 import { NewsCard } from "@/components/NewsCard";
 import { Img, SectionHead } from "@/components/ui";
-import { featuredProducts, getPosts, productsIn } from "@/lib/catalog";
+import { featuredProducts, getCategories, getPosts, productsIn } from "@/lib/catalog";
 
 function TikTokHero() {
   const stats = [["645", "Đang Follow"], ["46.3K", "Follower"], ["801K", "Thích"]];
@@ -74,15 +74,24 @@ function Services() {
   );
 }
 
-function Brands() {
-  const rows = [BRAND_TILES.slice(0, 8), BRAND_TILES.slice(8)];
+/**
+ * Ô danh mục trang chủ: lấy từ danh mục admin (đang hiện + "hiện trên menu"), gốc trước rồi tới con, chia 2 hàng.
+ * Danh mục thêm/sửa/ẩn trong admin hiện ngay ở đây. API lỗi (danh sách rỗng) thì dùng BRAND_TILES dự phòng.
+ */
+async function Brands() {
+  const cats = (await getCategories()).filter((c) => c.showInMenu);
+  const tiles: { label: string; href: string; image?: string }[] = cats.length
+    ? [...cats.filter((c) => !c.parent), ...cats.filter((c) => c.parent)].map((c) => ({ label: c.name, href: `/danh-muc/${c.slug}`, image: c.image }))
+    : BRAND_TILES.map(([label, href]) => ({ label, href }));
+  const half = Math.ceil(tiles.length / 2);
+  const rows = [tiles.slice(0, half), tiles.slice(half)].filter((r) => r.length);
   return (
     <section className="flex flex-col gap-6 bg-white px-4 py-7">
       {rows.map((r, i) => (
         <div key={i} className="no-scrollbar flex gap-3 overflow-x-auto">
-          {r.map(([label, href]) => (
-            <Link key={label} href={href} className="group flex min-w-[110px] flex-1 flex-col items-center gap-2.5">
-              <Img className="size-24 rounded-lg transition-shadow group-hover:shadow-ring-brand" icon={32} />
+          {r.map(({ label, href, image }) => (
+            <Link key={href} href={href} className="group flex min-w-[110px] flex-1 flex-col items-center gap-2.5">
+              <Img className="size-24 rounded-lg transition-shadow group-hover:shadow-ring-brand" icon={32} src={image} alt={label} sizes="96px" />
               <span className="text-center text-[13px] leading-[18px] text-gray-700 group-hover:text-brand">{label}</span>
             </Link>
           ))}

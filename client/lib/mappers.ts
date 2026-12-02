@@ -11,7 +11,7 @@ export type ApiProduct = {
   available: number; images?: string[]; ratingAvg?: number; ratingCount?: number;
   description?: string; categoryPath?: { slug: string; name: string }[];
 };
-export type ApiCategory = { id: string; slug: string; name: string; parent?: string; showInMenu: boolean };
+export type ApiCategory = { id: string; slug: string; name: string; parent?: string; image?: string; showInMenu: boolean };
 export type ApiStore = Omit<Store, "status"> & { status: keyof typeof STORE_FROM_API };
 export type ApiOrder = {
   code: string; createdAt: string; customer: Order["customer"]; method: Order["method"]; address: string;
@@ -47,7 +47,7 @@ export const toProductDetail = (p: ApiProduct): ProductDetail => ({
 });
 
 /** Storefront chỉ nhận danh mục đang hiển thị (API.md §6.2). */
-export const toCategory = (c: ApiCategory): Category => ({ id: c.id, slug: c.slug, name: c.name, parent: c.parent, visible: true, showInMenu: c.showInMenu });
+export const toCategory = (c: ApiCategory): Category => ({ id: c.id, slug: c.slug, name: c.name, parent: c.parent, image: c.image, visible: true, showInMenu: c.showInMenu });
 
 export const toStore = (s: ApiStore): Store => ({ ...s, status: STORE_FROM_API[s.status] });
 

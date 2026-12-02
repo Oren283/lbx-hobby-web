@@ -17,7 +17,7 @@ export default async function CategoryPage({ params, searchParams }: Props) {
   const [categories, products] = await Promise.all([getCategories(), productsIn(slug, q)]);
   const cat = categories.find((c) => c.slug === slug);
   const kids = cat ? categories.filter((c) => c.parent === cat.id) : [];
-  const tiles = kids.length ? kids.slice(0, 4) : categories.filter((c) => ["bandai-hobby", "model-kit", "metal-build", "dung-cu"].includes(c.slug));
+  const tiles = kids.length ? kids : categories.filter((c) => ["bandai-hobby", "model-kit", "metal-build", "dung-cu"].includes(c.slug));
   const name = categoryName(slug, categories);
   const title = q ? `Kết quả tìm kiếm “${q}”` : name;
   return (
@@ -26,7 +26,7 @@ export default async function CategoryPage({ params, searchParams }: Props) {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-5">
         {tiles.map((t) => (
           <Link key={t.id} href={`/danh-muc/${t.slug}`} className="flex h-[150px] flex-col items-center justify-center gap-3.5 rounded-tile bg-white shadow-hairline hover:shadow-ring-brand md:h-[180px]">
-            <Img className="h-[90px] w-[100px] rounded-tile md:h-[110px] md:w-[125px]" icon={28} />
+            <Img className="h-[90px] w-[100px] rounded-tile md:h-[110px] md:w-[125px]" icon={28} src={t.image} alt={t.name} sizes="125px" />
             <span className="px-2.5 text-center text-sm font-medium leading-none md:text-[17px]">{t.name}</span>
           </Link>
         ))}
