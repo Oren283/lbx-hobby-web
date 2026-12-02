@@ -15,7 +15,9 @@ const productSchema = new mongoose.Schema(
     oldPrice: { type: Number, default: null },
     images: { type: [String], default: [] },
     description: { type: String, default: "" },
-    isNew: { type: Boolean, default: false },
+    // "Hàng mới về". API gọi là `isNew`, nhưng trong DB KHÔNG được đặt tên isNew: trùng thuộc tính nội bộ của
+    // Mongoose (doc.isNew) làm hỏng timestamps (không gán createdAt, không cập nhật updatedAt). Đổi tên ở apiShape/toDbInput.
+    newArrival: { type: Boolean, default: false },
     featured: { type: Boolean, default: false },
     isPreorder: { type: Boolean, default: false },
     status: { type: String, enum: PRODUCT_STATUS, default: "ACTIVE" },
@@ -31,12 +33,12 @@ const productSchema = new mongoose.Schema(
     // Tìm kiếm không dấu: name + brand + sku, chữ thường (API.md §10)
     searchText: { type: String, default: "" },
   },
-  { timestamps: true, collection: "products", suppressReservedKeysWarning: true },
+  { timestamps: true, collection: "products" },
 );
 
 productSchema.index({ category: 1, status: 1 });
 productSchema.index({ status: 1, featured: 1 });
-productSchema.index({ status: 1, isNew: 1 });
+productSchema.index({ status: 1, newArrival: 1 });
 productSchema.index({ searchText: 1 });
 
 productSchema.pre("save", function () {
@@ -49,11 +51,25 @@ productSchema.plugin(toJSONPlugin);
 
 const ADMIN_ONLY = ["cost", "stock", "minStock"];
 
+/** Đổi newArrival (DB) → isNew (API.md §2.1). */
+function apiShape(doc) {
+  const o = doc.toJSON();
+  o.isNew = Boolean(o.newArrival);
+  delete o.newArrival;
+  delete o.searchText;
+  return o;
+}
+
+/** Input API (isNew) → field DB (newArrival). Dùng khi tạo / sửa sản phẩm. */
+export function toDbInput(input) {
+  const { isNew, ...rest } = input;
+  return isNew === undefined ? rest : { ...rest, newArrival: isNew };
+}
+
 /** ProductPublic: bỏ field admin, thêm available = stock − held (API.md §8.3). */
 productSchema.methods.toPublic = function (held = 0) {
-  const o = this.toJSON();
+  const o = apiShape(this);
   for (const k of ADMIN_ONLY) delete o[k];
-  delete o.searchText;
   if (o.oldPrice == null) delete o.oldPrice;
   o.available = Math.max(0, (this.stock ?? 0) - held);
   return o;
@@ -61,9 +77,7 @@ productSchema.methods.toPublic = function (held = 0) {
 
 /** Product đầy đủ cho admin. */
 productSchema.methods.toAdmin = function () {
-  const o = this.toJSON();
-  delete o.searchText;
-  return o;
+  return apiShape(this);
 };
 
 export const Product = mongoose.model("Product", productSchema);

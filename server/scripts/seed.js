@@ -170,7 +170,7 @@ async function main() {
       status: sku === "MGX0001" ? "HIDDEN" : "ACTIVE",
       sold,
       featured: flag === "featured",
-      isNew: flag === "new",
+      newArrival: flag === "new", // API: isNew
       isPreorder: name.includes("HÀNG ORDER"),
     });
   }

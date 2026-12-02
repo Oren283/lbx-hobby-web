@@ -68,6 +68,32 @@ describe("kho + nhà cung cấp (cần MongoDB)", { skip: !dbOk && "không kết
     assert.equal((await as("kho").post("/suppliers", { name: "X", email: "sai" })).body.error.details.fields.email, "Email không hợp lệ.");
   });
 
+  test("hồi quy isNew: timestamps đúng với cả isNew true/false; API vẫn trả isNew; migration sửa dữ liệu cũ", async () => {
+    const base = { brand: "Bandai", category: "hg", price: 100000, cost: 1, status: "ACTIVE" };
+    for (const [sku, isNew] of [["NEWA", true], ["NEWB", false]]) {
+      const r = await as("kho").post("/products", { ...base, sku, name: sku, isNew });
+      assert.equal(r.body.data.isNew, isNew);
+      assert.equal(r.body.data.newArrival, undefined);
+      assert.ok(r.body.data.createdAt, `${sku} phải có createdAt`);
+      await new Promise((res) => setTimeout(res, 20));
+      const u = await as("kho").patch(`/products/${sku}`, { name: `${sku} sửa`, isNew: !isNew });
+      assert.equal(u.body.data.isNew, !isNew);
+      assert.ok(u.body.data.updatedAt > u.body.data.createdAt, `${sku} phải cập nhật updatedAt`);
+    }
+    const pub = await request(app).get("/api/v1/products?category=hang-moi-ve");
+    assert.ok(pub.body.data.some((p) => p.sku === "NEWB") && !pub.body.data.some((p) => p.sku === "NEWA"));
+
+    // Dữ liệu tạo trước khi sửa lỗi: còn trường isNew, thiếu createdAt
+    const col = mongoose.connection.collection("products");
+    await col.insertOne({ sku: "OLDX", slug: "oldx", name: "Old", brand: "B", category: "hg", price: 1, status: "ACTIVE", isNew: true, updatedAt: new Date() });
+    const { runMigrations } = await import("../src/config/migrations.js");
+    await runMigrations();
+    await runMigrations(); // chạy lại không đổi gì
+    const old = await col.findOne({ sku: "OLDX" });
+    assert.deepEqual([old.isNew, old.newArrival, old.createdAt instanceof Date], [undefined, true, true]);
+    await col.deleteOne({ sku: "OLDX" });
+  });
+
   test("tạo sản phẩm có tồn đầu kỳ → ghi phiếu KK", async () => {
     // Kho có quyền products
     const r = await as("kho").post("/products", { sku: "KIT2", name: "Kit 2", brand: "Bandai", category: "hg", price: 100000, cost: 60000, status: "ACTIVE", stock: 4 });

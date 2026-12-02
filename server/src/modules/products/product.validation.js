@@ -56,7 +56,7 @@ const productInput = z.object({
 });
 
 const oldPriceRule = (d) => d.oldPrice == null || d.price == null || d.oldPrice > d.price;
-const oldPriceErr = { error: "Giá cũ phải lớn hơn giá bán.", path: ["oldPrice"] };
+const oldPriceErr = { error: "Giá gốc phải lớn hơn giá bán (để trống nếu không giảm giá).", path: ["oldPrice"] };
 
 export const createBody = productInput.refine(oldPriceRule, oldPriceErr);
 

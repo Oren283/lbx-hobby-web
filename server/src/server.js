@@ -2,9 +2,11 @@
 import app from "./app.js";
 import { env } from "./config/env.js";
 import { connectDB, disconnectDB } from "./config/db.js";
+import { runMigrations } from "./config/migrations.js";
 
 async function main() {
   await connectDB();
+  await runMigrations();
   const server = app.listen(env.PORT, () => {
     console.log(`🚀 API: http://localhost:${env.PORT}/api/v1`);
     console.log(`📚 Docs: http://localhost:${env.PORT}/api-docs`);

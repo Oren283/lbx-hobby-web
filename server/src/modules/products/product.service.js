@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { Product } from "./product.model.js";
+import { Product, toDbInput } from "./product.model.js";
 import { Category } from "../categories/category.model.js";
 import { slugWithChildren, pathOf } from "../categories/category.service.js";
 import { heldBySku, recordOpeningStock } from "../inventory/inventory.service.js";
@@ -56,7 +56,7 @@ export async function listPublic(query) {
 
   // category: slug (gồm danh mục con) hoặc giá trị đặc biệt
   const c = query.category;
-  if (c === "hang-moi-ve") base.isNew = true;
+  if (c === "hang-moi-ve") base.newArrival = true;
   else if (c === "hang-order") base.isPreorder = true;
   else if (c && c !== "tat-ca") {
     const slugs = await slugWithChildren(c, { visibleOnly: true });
@@ -65,7 +65,7 @@ export async function listPublic(query) {
   }
   if (query.q) Object.assign(base, searchFilter(query.q));
   if (query.featured) base.featured = true;
-  if (query.isNew) base.isNew = true;
+  if (query.isNew) base.newArrival = true;
   const skus = csv(query.skus).map((s) => s.toUpperCase());
   if (skus.length) base.sku = { $in: skus.slice(0, 100) };
 
@@ -209,7 +209,7 @@ export async function create(input, by) {
 
   // Tồn đầu kỳ ghi thành phiếu KK để thẻ kho khớp với tồn (§7.5)
   return withTransaction(async (session) => {
-    const [p] = await Product.create([{ ...input, slug, stock: input.stock ?? 0 }], opts(session));
+    const [p] = await Product.create([{ ...toDbInput(input), slug, stock: input.stock ?? 0 }], opts(session));
     await recordOpeningStock(p, by, session);
     return p;
   });
@@ -226,9 +226,9 @@ export async function update(sku, patch) {
   const price = patch.price ?? p.price;
   const oldPrice = patch.oldPrice !== undefined ? patch.oldPrice : p.oldPrice;
   if (oldPrice != null && oldPrice <= price) {
-    throw new ApiError("VALIDATION_ERROR", undefined, { fields: { oldPrice: "Giá cũ phải lớn hơn giá bán." } });
+    throw new ApiError("VALIDATION_ERROR", undefined, { fields: { oldPrice: "Giá gốc phải lớn hơn giá bán (để trống nếu không giảm giá)." } });
   }
-  p.set(patch);
+  p.set(toDbInput(patch));
   await p.save();
   return p;
 }

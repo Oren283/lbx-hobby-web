@@ -4,6 +4,7 @@ import { ok, created, paged } from "../../utils/response.js";
 import { audit } from "../audit/audit.service.js";
 
 const T = "Sản phẩm";
+const STATUS_LABEL = { ACTIVE: "Đang bán", HIDDEN: "Ẩn", DISCONTINUED: "Ngừng bán" };
 
 /* ───── Storefront ───── */
 
@@ -53,7 +54,10 @@ export async function update(req, res) {
 
 export async function bulkStatus(req, res) {
   const result = await service.bulkStatus(req.body.skus, req.body.status);
-  await audit(req, "Đổi trạng thái", T, `${req.body.skus.length} sản phẩm → ${req.body.status}`);
+  // Ghi rõ mã sản phẩm + nhãn tiếng Việt như admin cũ, để tra được "ai ẩn sản phẩm nào"
+  const skus = req.body.skus;
+  const list = skus.length > 10 ? `${skus.slice(0, 10).join(", ")} và ${skus.length - 10} sản phẩm khác` : skus.join(", ");
+  await audit(req, "Đổi trạng thái", T, `${list} → ${STATUS_LABEL[req.body.status]}`);
   ok(res, result);
 }
 
