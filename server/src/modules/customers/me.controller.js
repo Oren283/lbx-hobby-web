@@ -7,8 +7,8 @@ import { REALMS } from "../../utils/tokens.js";
 import { Product } from "../products/product.model.js";
 import { publicBySkus } from "../products/product.service.js";
 
-export function getMe(req, res) {
-  ok(res, req.customer.toUser());
+export async function getMe(req, res) {
+  ok(res, (await Customer.findById(req.customer._id).select("+passwordHash")).toMe());
 }
 
 export async function updateMe(req, res) {
@@ -39,7 +39,8 @@ export async function removeWish(req, res) {
 
 export async function changePassword(req, res) {
   const customer = await Customer.findById(req.customer._id).select("+passwordHash");
-  if (!(await customer.checkPassword(req.body.currentPassword))) throw new ApiError("INVALID_CREDENTIALS", "Mật khẩu hiện tại không đúng.");
+  // Tài khoản tạo bằng Google chưa có mật khẩu: đặt mật khẩu lần đầu, không cần mật khẩu cũ
+  if (customer.passwordHash && !(await customer.checkPassword(req.body.currentPassword))) throw new ApiError("INVALID_CREDENTIALS", "Mật khẩu hiện tại không đúng.");
 
   await customer.setPassword(req.body.newPassword);
   await customer.save();

@@ -54,7 +54,19 @@ type Shop = {
   user: User | null;
   login: (email: string, pw: string) => Promise<Result>;
   register: (u: { name: string; email: string; phone?: string; pw: string }) => Promise<Result>;
+  /** Đăng nhập / đăng ký bằng Google (idToken lấy từ lib/firebase.ts). */
+  loginWithGoogle: (idToken: string) => Promise<Result>;
   logout: () => Promise<void>;
+  /** Quên mật khẩu: gửi mã qua email → { error, resendAfter (giây) }. */
+  requestPasswordReset: (email: string) => Promise<{ error: Result; resendAfter: number; expiresIn: number }>;
+  /** Xác thực mã trong email → { error, resetToken }. */
+  verifyResetCode: (email: string, code: string) => Promise<{ error: Result; resetToken?: string }>;
+  /** Đặt mật khẩu mới bằng phiếu từ verifyResetCode, thành công thì đăng nhập luôn. */
+  resetPassword: (email: string, resetToken: string, pw: string) => Promise<Result>;
+  /** Tài khoản đã có mật khẩu chưa (tài khoản Google có thể chưa có). null = không tải được. */
+  hasPassword: () => Promise<boolean | null>;
+  /** Đổi mật khẩu (hoặc đặt lần đầu khi current = ""). Các thiết bị khác bị đăng xuất. */
+  changePassword: (current: string, next: string) => Promise<Result>;
   orders: Order[];
   findOrder: (code: string) => Order | undefined;
   /** Đơn bất kỳ người xem được: của tài khoản, hoặc đơn khách vãng lai đặt trên trình duyệt này (accessKey). */
@@ -178,6 +190,27 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   /* ───── Context value ───── */
 
+  /** Lỗi validate từng ô (details.fields) → câu của ô đầu tiên; còn lại như fail(). */
+  const fieldOrFail = useCallback(
+    (e: unknown): string => {
+      if (e instanceof ApiError && e.details && typeof e.details === "object" && "fields" in e.details) {
+        const first = Object.values((e.details as { fields: Record<string, string> }).fields)[0];
+        if (first) return first;
+      }
+      return fail(e);
+    },
+    [fail],
+  );
+
+  // useCallback: trang Đổi mật khẩu gọi trong useEffect, cần tham chiếu ổn định
+  const hasPassword = useCallback(async () => {
+    try {
+      return (await remote.me()).hasPassword;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const value: Shop = useMemo(() => {
     const cartProducts = cart.filter((l) => info[l.sku]).map((l) => ({ ...l, p: info[l.sku] }));
     const startSession = (r: { accessToken: string; user: ApiUser }) => {
@@ -217,12 +250,56 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           return fail(e);
         }
       },
+      loginWithGoogle: async (idToken) => {
+        try {
+          startSession(await remote.loginGoogle(idToken));
+          return null;
+        } catch (e) {
+          return fail(e);
+        }
+      },
       register: async (u) => {
         try {
           startSession(await remote.register({ name: u.name, email: u.email, phone: u.phone || undefined, password: u.pw }));
           return null;
         } catch (e) {
           // Lỗi từng ô (details.fields): hiện ô đầu tiên vì form đăng ký chỉ có một dòng thông báo
+          if (e instanceof ApiError && e.code === "VALIDATION_ERROR") {
+            const fields = (e.details as { fields?: Record<string, string> } | undefined)?.fields;
+            if (fields) return Object.values(fields)[0];
+          }
+          return fail(e);
+        }
+      },
+      hasPassword,
+      requestPasswordReset: async (email) => {
+        try {
+          const r = await remote.forgotPassword(email.trim());
+          return { error: null, resendAfter: r.resendAfterSeconds, expiresIn: r.expiresInMinutes };
+        } catch (e) {
+          return { error: fieldOrFail(e), resendAfter: 0, expiresIn: 0 };
+        }
+      },
+      verifyResetCode: async (email, code) => {
+        try {
+          return { error: null, resetToken: (await remote.verifyResetCode(email.trim(), code.trim())).resetToken };
+        } catch (e) {
+          return { error: fieldOrFail(e) };
+        }
+      },
+      resetPassword: async (email, resetToken, pw) => {
+        try {
+          startSession(await remote.resetPassword({ email: email.trim(), resetToken, newPassword: pw }));
+          return null;
+        } catch (e) {
+          return fieldOrFail(e);
+        }
+      },
+      changePassword: async (current, next) => {
+        try {
+          await remote.changePassword(current, next);
+          return null;
+        } catch (e) {
           if (e instanceof ApiError && e.code === "VALIDATION_ERROR") {
             const fields = (e.details as { fields?: Record<string, string> } | undefined)?.fields;
             if (fields) return Object.values(fields)[0];
@@ -277,7 +354,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         });
       },
     };
-  }, [ready, cart, info, drawerOpen, stockOf, refreshStock, remember, user, orders, getOrder, userWish, guestWish, wishProducts,
+  }, [ready, cart, info, drawerOpen, stockOf, refreshStock, remember, hasPassword, fieldOrFail, user, orders, getOrder, userWish, guestWish, wishProducts,
     fail, loadOrders, loadWish, setCart, setGuestWish, setOrderKeys]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -46,8 +46,9 @@ client/
 │  │  ├─ danh-muc/[slug]/             /danh-muc/:slug      listing (server page + CategoryView client filters)
 │  │  ├─ san-pham/[slug]/             /san-pham/:slug      product (server page + Gallery/BuyBox client parts)
 │  │  ├─ dat-hang-thanh-cong/[code]/  order success
-│  │  ├─ dang-nhap/, dang-ky/         login / register (AuthForm)
-│  │  ├─ tai-khoan/                   account area with its own layout (profile, don-hang, yeu-thich)
+│  │  ├─ dang-nhap/, dang-ky/         login / register (AuthForm, with Google button)
+│  │  ├─ quen-mat-khau/               forgot password in 3 steps: email → verify 6-digit code → new password (ForgotForm)
+│  │  ├─ tai-khoan/                   account area with its own layout (profile, don-hang, yeu-thich, doi-mat-khau)
 │  │  ├─ tin-tuc/, tin-tuc/[slug]/    news
 │  │  └─ cua-hang/                    store locator (Google Maps embed)
 │  └─ thanh-toan/page.tsx   checkout – OUTSIDE (shop) on purpose: no header/footer, Sapo-style "co-*" theme
@@ -58,6 +59,7 @@ client/
    ├─ remote.ts             browser calls to the API (auth, cart prices, quote, orders, wishlist, reviews)
    ├─ mappers.ts            API shape → UI type (enum labels, dates); shared by catalog.ts and remote.ts
    ├─ store.tsx             <ShopProvider>/useShop(): session, cart, orders, wishlist
+   ├─ firebase.ts           Google sign-in popup (Firebase Auth, imported lazily) → ID token for POST /auth/google; button hidden when NEXT_PUBLIC_FIREBASE_* is empty
    ├─ api.ts                HTTP client: request(), refreshSession(), ApiError, enum maps, fromIso()
    └─ format.ts             vnd(), discountPct(), slugify(), nowVN(), cx()
 ```
@@ -73,7 +75,7 @@ Path alias: `@/*` resolves to `client/*`. Always import via `@/…`.
 - **Server Components read the catalog through `lib/catalog.ts`**: categories, products, product detail, related and similar-price products, and stores. It uses `fetch(API_URL + …, { next: { revalidate: 60 } })`. List helpers return `[]` on network errors, so `npm run build` passes with the backend down and pages refill within 60s. `getProduct` returns `null` (→ `notFound()`) only on 404. `(shop)/layout.tsx` fetches categories and stores and passes them to `NavBar` and `Footer` as props. Never import `lib/catalog.ts` from a Client Component.
 - **The browser talks to the API through `lib/remote.ts` → `lib/api.ts`**, called from `lib/store.tsx` and a few islands (checkout, ChatBot). `lib/mappers.ts` is the only place that turns API shapes (English enum codes, ISO dates, `oldPrice: null`) into the UI types in `lib/data.ts` (Vietnamese labels, `dd/mm/yyyy hh:mm`). Both catalog and remote use it.
 - `lib/store.tsx` (`useShop()`) holds customer state:
-  - From the server: session (`login`, `register`, `logout`, restored on load from the `lbx_rt` refresh cookie), `orders` (`/me/orders`), `getOrder(code)` (owner token or the guest's saved access key), `placeOrder`, `cancelOrder`, and the wishlist when logged in.
+  - From the server: session (`login`, `register`, `loginWithGoogle`, `logout`, `hasPassword`, `changePassword`, `requestPasswordReset`, `verifyResetCode`, `resetPassword`, restored on load from the `lbx_rt` refresh cookie), `orders` (`/me/orders`), `getOrder(code)` (owner token or the guest's saved access key), `placeOrder`, `cancelOrder`, and the wishlist when logged in.
   - In localStorage: `lbx-cart` (lines `{sku, qty}`), `lbx-wish` (the guest wishlist, merged into the account on login) and `lbx-order-keys` (guest order access keys).
   - Actions return `null` or a Vietnamese error message to show inline.
 - **Products have no `stock`.** They have `available` = stock − held (API.md §8.3). `stockOf(sku, fallback)` returns the latest known `available`. The store refetches price and availability for cart lines (`GET /products?skus=`), and `BuyBox` calls `refreshStock` because the product page is cached for 60s. Cart and BuyBox clamp quantities to it.

@@ -12,6 +12,22 @@ type Session = { accessToken: string; user: ApiUser };
 export const login = (email: string, password: string) => request<Session>("/auth/login", { method: "POST", body: { email, password }, auth: false });
 export const register = (body: { name: string; email: string; phone?: string; password: string }) =>
   request<Session>("/auth/register", { method: "POST", body, auth: false });
+/** Đăng nhập / đăng ký bằng Google: gửi Firebase ID token, server tạo hoặc liên kết tài khoản theo email. */
+export const loginGoogle = (idToken: string) => request<Session>("/auth/google", { method: "POST", body: { idToken }, auth: false });
+/** GET /me: hasPassword = false với tài khoản tạo bằng Google chưa đặt mật khẩu. */
+export const me = () => request<ApiUser & { hasPassword: boolean }>("/me");
+/** PATCH /me/password: currentPassword bỏ trống được khi chưa có mật khẩu. Đăng xuất các phiên khác. */
+export const changePassword = (currentPassword: string, newPassword: string) =>
+  request<void>("/me/password", { method: "PATCH", body: { currentPassword, newPassword } });
+/** Quên mật khẩu (§6.1): gửi mã 6 số qua email. Luôn thành công như nhau dù email có tài khoản hay không. */
+export const forgotPassword = (email: string) =>
+  request<{ expiresInMinutes: number; resendAfterSeconds: number }>("/auth/forgot-password", { method: "POST", body: { email }, auth: false });
+/** Xác thực mã trong email → phiếu đặt lại (resetToken) cho bước đặt mật khẩu mới. */
+export const verifyResetCode = (email: string, code: string) =>
+  request<{ resetToken: string; expiresInMinutes: number }>("/auth/verify-reset-code", { method: "POST", body: { email, code }, auth: false });
+/** Đặt mật khẩu mới bằng phiếu → phiên đăng nhập mới (các phiên cũ bị đăng xuất). */
+export const resetPassword = (body: { email: string; resetToken: string; newPassword: string }) =>
+  request<Session>("/auth/reset-password", { method: "POST", body, auth: false });
 export const logout = () => request<void>("/auth/logout", { method: "POST", auth: false });
 
 /* ───────────── Catalog ở trình duyệt ───────────── */

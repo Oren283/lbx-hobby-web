@@ -105,3 +105,13 @@ Owner gọi `POST /admin/auth/impersonate { staffId }` để thao tác với đ�
 ## Mở rộng
 
 Khách hàng (`/admin/customers`) được tính khi đọc bằng aggregation trên `orders`. Khi số đơn lên hàng trăm nghìn, nên chuyển sang collection `customer_stats` cập nhật mỗi khi đơn đổi trạng thái (API.md §7.9).
+
+## Đăng nhập Google (Firebase Auth)
+
+Storefront mở cửa sổ Google qua Firebase (`client/lib/firebase.ts`), lấy ID token rồi gửi `POST /api/v1/auth/google`. Server (`src/config/firebase.js`) tự xác minh token bằng khóa công khai của Google (thư viện `jose`), không cần service account; chỉ cần `FIREBASE_PROJECT_ID` trong `.env` (trống = tắt). Email đã có tài khoản thì liên kết vào tài khoản đó, chưa có thì tạo tài khoản mới không mật khẩu (khách đặt mật khẩu sau qua `PATCH /me/password`, không cần mật khẩu cũ).
+
+Firebase console cần: Authentication → Sign-in method → bật **Google**; Settings → Authorized domains có `localhost` và tên miền thật của website.
+
+## Quên mật khẩu
+
+Ba bước: `POST /auth/forgot-password` gửi mã 6 số qua email (nodemailer, cấu hình `SMTP_*` trong `.env`) → `POST /auth/verify-reset-code` xác thực mã, trả `resetToken` → `POST /auth/reset-password` đổi mật khẩu bằng `resetToken` rồi đăng nhập luôn. Mã hiệu lực 10 phút, sai 5 lần thì hủy, gửi lại sau 60 giây (API.md §8.11). Chưa cấu hình SMTP thì ở dev mã được in ra console của server (`🔑 [dev] Mã đặt lại mật khẩu…`).

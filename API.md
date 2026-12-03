@@ -120,7 +120,7 @@ The API uses **English uppercase codes**, and the UI shows Vietnamese labels. Th
 
 ### 1.7 Rate limiting
 
-Apply per-IP limits to `POST /auth/login`, `/auth/register`, `/admin/auth/login`, `POST /orders`, `POST /checkout/quote` and `POST /products/:slug/reviews`. Over the limit, return `429 RATE_LIMITED` with a `Retry-After` header.
+Apply per-IP limits to `POST /auth/login`, `/auth/register`, `/auth/google`, `/auth/forgot-password`, `/auth/verify-reset-code`, `/auth/reset-password`, `/admin/auth/login`, `POST /orders`, `POST /checkout/quote` and `POST /products/:slug/reviews`. Over the limit, return `429 RATE_LIMITED` with a `Retry-After` header.
 
 ---
 
@@ -206,7 +206,7 @@ The storefront receives the same shape without `stockOut`. `log` entries authore
   // (admin) aggregated
   orders?: number; spent?: number /* non-cancelled totals */; lastOrderAt?: string; tier?: "VIP" | "Thân thiết" | "Mới" }
 ```
-`passwordHash` (bcrypt or argon2) is stored but never returned. Guests who check out without an account appear in admin customer lists, grouped by phone (§7.9).
+`passwordHash` (bcrypt or argon2) and `googleUid` (Firebase uid, unique sparse) are stored but never returned. Accounts created through Google sign-in (§6.1) have no `passwordHash` until the customer sets one. Guests who check out without an account appear in admin customer lists, grouped by phone (§7.9).
 
 ### 2.5 Review: `reviews`
 
@@ -389,7 +389,19 @@ Every non-2xx response has this shape:
 Validation: `name` 1–100 chars, valid `email` (lowercased), `phone` optional (VN format `^0\d{9,10}$`), `password` ≥ 8. Errors: `409 EMAIL_TAKEN`, `400 VALIDATION_ERROR`. Sets the `lbx_rt` cookie.
 
 #### `POST /auth/login`. Auth: —
-`{ "email", "password" }` → `200 { data: { accessToken, user } }` and sets the `lbx_rt` cookie. Errors: `401 INVALID_CREDENTIALS`.
+`{ "email", "password" }` → `200 { data: { accessToken, user } }` and sets the `lbx_rt` cookie. Errors: `401 INVALID_CREDENTIALS` (for an account created with Google that has no password yet, the message says to use Google).
+
+#### `POST /auth/google`. Auth: —
+`{ "idToken" }`, a Firebase Auth ID token from Google sign-in in the browser → `201` (new account) or `200` (existing) `{ data: { accessToken, user } }` and sets the `lbx_rt` cookie. The server verifies the token against Google's public keys (RS256, issuer `https://securetoken.google.com/<FIREBASE_PROJECT_ID>`, audience = project id, not expired), and requires `firebase.sign_in_provider = "google.com"` and `email_verified = true`. It finds the account by `googleUid`, then by email (linking Google to an existing password account and keeping its name and password), or creates one with the Google name and no password. Errors: `401 INVALID_CREDENTIALS`, `400 VALIDATION_ERROR`, `400 BAD_REQUEST` when `FIREBASE_PROJECT_ID` isn't set. Rate-limited like login.
+
+#### `POST /auth/forgot-password`. Auth: —
+`{ "email" }` → always `200 { data: { expiresInMinutes: 10, resendAfterSeconds: 60 } }`, whether or not the email has an account. If it does, emails a 6-digit code (§8.11). Errors: `400 VALIDATION_ERROR`, `500 INTERNAL` when the email can't be sent. Rate-limited like login.
+
+#### `POST /auth/verify-reset-code`. Auth: —
+`{ "email", "code" /* 6 digits */ }` → `200 { data: { resetToken, expiresInMinutes: 10 } }`. Checks the code without changing the password. The code can't be verified twice: on success it is replaced by a one-time `resetToken` (stored hashed, valid 10 minutes). Errors: `401 INVALID_CREDENTIALS` with `fields.code` (wrong, expired, already verified, or too many attempts), `400 VALIDATION_ERROR`. Rate-limited like login.
+
+#### `POST /auth/reset-password`. Auth: —
+`{ "email", "resetToken", "newPassword" /* ≥ 8 */ }` → `200 { data: { accessToken, user } }`, sets the `lbx_rt` cookie and revokes every other session of the account. The token is consumed. Errors: `401 INVALID_CREDENTIALS` (unknown, expired or used token: start over), `400 VALIDATION_ERROR` (the token stays valid). Rate-limited like login.
 
 #### `POST /auth/refresh`. Auth: cookie `lbx_rt`
 → `200 { data: { accessToken, user } }` and rotates the cookie. Errors: `401 UNAUTHENTICATED`.
@@ -398,13 +410,13 @@ Validation: `name` 1–100 chars, valid `email` (lowercased), `phone` optional (
 → `204`. Revokes the refresh token and clears the cookie.
 
 #### `GET /me`. Auth: customer
-→ `{ data: User }` where `User = { id, name, email, phone? }`.
+→ `{ data: User & { hasPassword: boolean } }` where `User = { id, name, email, phone? }`. `hasPassword` is `false` for accounts created with Google that haven't set a password.
 
 #### `PATCH /me`. Auth: customer
 `{ "name"?, "phone"? }` → `{ data: User }`. The email can't be changed.
 
 #### `PATCH /me/password`. Auth: customer
-`{ "currentPassword", "newPassword" }` → `204`. Errors: `401 INVALID_CREDENTIALS`. Revokes the account's other sessions.
+`{ "currentPassword", "newPassword" }` → `204`. `currentPassword` is ignored (may be empty) when the account has no password yet. Errors: `401 INVALID_CREDENTIALS`. Revokes the account's other sessions.
 
 ### 6.2 Catalog
 
@@ -853,6 +865,15 @@ The storefront caches catalog reads for 60s (ISR), tagged `products`, `categorie
 
 ---
 
+### 8.11 Password reset codes
+
+- Three steps: request a code, verify it (`/auth/verify-reset-code` → `resetToken`), then set the new password with the token. The UI only shows the password fields after the code is verified.
+- One active code per account (`password_resets`, TTL index on `expiresAt`). The code is 6 random digits, stored only as `sha256(customerId:code)`, valid for 10 minutes and verifiable once. Requesting a new code also cancels an unused `resetToken`.
+- A new request within 60 seconds of the previous one is ignored (no second email). The response is identical for unknown emails, so the endpoint doesn't reveal which emails have accounts.
+- 5 wrong codes at the verify step delete the code; the customer must request a new one. A failed send deletes the code so the customer can retry at once.
+- Without SMTP (`SMTP_HOST` empty) outside production, the server prints the code to its console so the flow can be tested locally.
+- A successful reset sets the password (also for Google accounts without one), revokes all refresh tokens and starts a new session.
+
 ## 9. Frontend integration map
 
 Use this to replace the mock store actions one by one. The context interfaces stay the same.
@@ -864,6 +885,9 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | `ready` | becomes `true` after the initial `POST /auth/refresh` attempt |
 | `login(email, pw)` → error string or null | `POST /auth/login`. Return `ApiError.message` on failure |
 | `register(u)` | `POST /auth/register` |
+| `loginWithGoogle(idToken)` (token from `lib/firebase.ts`) | `POST /auth/google` |
+| `hasPassword()`, `changePassword(current, next)` (page `/tai-khoan/doi-mat-khau`) | `GET /me` (`hasPassword`), `PATCH /me/password` |
+| `requestPasswordReset(email)`, `verifyResetCode(email, code)`, `resetPassword(email, resetToken, pw)` (page `/quen-mat-khau`) | `POST /auth/forgot-password`, `POST /auth/verify-reset-code`, `POST /auth/reset-password` |
 | `logout()` | `POST /auth/logout` |
 | `user` | from login, refresh or `GET /me` |
 | `cart`, `addToCart`, `setQty`, `removeFromCart`, `clearCart`, `drawerOpen` | stay local (localStorage). Refresh line data with `GET /products?skus=…` |

@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "firebase": "^13.4.0",
     "lbx-hobby-web": "file:..",
     "lucide-react": "^1.81.0",
     "next": "^16.4.6",

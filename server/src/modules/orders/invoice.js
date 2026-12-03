@@ -4,12 +4,11 @@ import { Store } from "../stores/store.model.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { vnd, fmtDateVN } from "../../utils/format.js";
 import { SHIP_LABEL, PAY_LABEL } from "../../constants/enums.js";
+// Escape HTML: tên, địa chỉ, ghi chú do khách nhập nên không được chèn thẳng vào trang
+import { escapeHtml as esc } from "../../utils/html.js";
 
 const METHOD = { SHIP: "Ship tận nơi", PICKUP: "Nhận tại cửa hàng" };
 const PAYMENT = { VIETQR: "Chuyển khoản VietQR", COD: "Thanh toán khi nhận hàng (COD)" };
-
-/** Escape HTML: tên, địa chỉ, ghi chú do khách nhập nên không được chèn thẳng vào trang. */
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 export async function invoiceHtml(code) {
   const o = await Order.findOne({ code });

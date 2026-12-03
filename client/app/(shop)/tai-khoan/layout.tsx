@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { Heart, LogOut, Receipt, UserRound } from "lucide-react";
+import { Heart, KeyRound, LogOut, Receipt, UserRound } from "lucide-react";
 import { cx } from "@/lib/format";
 import { useShop } from "@/lib/store";
 import { Breadcrumb } from "@/components/ui";
@@ -11,6 +11,7 @@ const MENU = [
   ["/tai-khoan", "Thông tin tài khoản", UserRound],
   ["/tai-khoan/don-hang", "Đơn hàng của tôi", Receipt],
   ["/tai-khoan/yeu-thich", "Sản phẩm yêu thích", Heart],
+  ["/tai-khoan/doi-mat-khau", "Đổi mật khẩu", KeyRound],
 ] as const;
 
 export default function AccountLayout({ children }: { children: React.ReactNode }) {

@@ -18,12 +18,29 @@ export const loginBody = z.object({
   password: z.string().min(1, { error: "Vui lòng nhập mật khẩu." }),
 });
 
+export const forgotBody = z.object({ email });
+
+export const verifyCodeBody = z.object({
+  email,
+  code: z.string().trim().regex(/^\d{6}$/, { error: "Mã xác thực gồm 6 chữ số." }),
+});
+
+export const resetBody = z.object({
+  email,
+  resetToken: z.string().min(1, { error: "Thiếu phiên đặt lại mật khẩu." }).max(200),
+  newPassword: password,
+});
+
+export const googleBody = z.object({
+  idToken: z.string().min(1, { error: "Thiếu mã đăng nhập Google." }).max(4096),
+});
+
 export const updateProfileBody = z.object({
   name: name.optional(),
   phone: phone.optional().or(z.literal("")),
 });
 
 export const changePasswordBody = z.object({
-  currentPassword: z.string().min(1),
+  currentPassword: z.string().optional().default(""), // bỏ trống được khi tài khoản Google chưa có mật khẩu
   newPassword: password,
 });
