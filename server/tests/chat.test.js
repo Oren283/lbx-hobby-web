@@ -18,6 +18,7 @@ const { CANARY, looksLikeInjection, resetQuota } = await import("../src/modules/
 const { updateSettings } = await import("../src/modules/chat/settings.service.js");
 const { ChatUsage } = await import("../src/modules/chat/usage.model.js");
 const { ChatSettings } = await import("../src/modules/chat/settings.model.js");
+const { AuditLog } = await import("../src/modules/audit/auditLog.model.js");
 const { Knowledge } = await import("../src/modules/chat/knowledge.model.js");
 
 await mongoose.connect(process.env.MONGODB_URI);
@@ -83,7 +84,10 @@ test("công cụ admin lọc theo vai trò", () => {
   assert.deepEqual(names("editor"), []);
   assert.ok(!names("warehouse").includes("tong_quan"));
   assert.ok(!names("sales").includes("tim_san_pham"));
-  assert.equal(names("owner").length, 5);
+  assert.equal(names("owner").length, 6);
+  assert.ok(names("owner").includes("nhat_ky"));
+  assert.ok(names("manager").includes("nhat_ky"));
+  for (const role of ["sales", "warehouse", "editor"]) assert.ok(!names(role).includes("nhat_ky"), role); // nhật ký chỉ chủ shop và quản lý
 });
 
 test("chia đoạn không vượt quá kích thước, không mất chữ", () => {
@@ -271,4 +275,36 @@ test("Gemini quá tải (503) → thử lại rồi trả lời; 429 thì không
   const once = gemini(429, [{ text: "không được dùng" }]);
   assert.equal((await ask(hello)).status, 503);
   assert.equal(once.length, 1);
+});
+
+test("trợ lý admin: công cụ nhat_ky lọc, đếm, che sđt / email, giới hạn số ngày", async () => {
+  await AuditLog.deleteMany({});
+  const old = new Date(Date.now() - 20 * 86_400_000);
+  await AuditLog.create([
+    { by: "Lan", action: "Hủy đơn", target: "Đơn hàng", detail: "WEB100 · khách báo 0912345678 và a.b@mail.vn đổi ý", ip: "1.2.3.4" },
+    { by: "Lan", action: "Nhập kho", target: "Sản phẩm", detail: "MB0355 +5" },
+    { by: "Minh", action: "Hủy đơn", target: "Đơn hàng", detail: "WEB101" },
+    { by: "Minh", action: "Hủy đơn", target: "Đơn hàng", detail: "WEB099 cũ", t: old },
+  ]);
+  const run = toolsFor("manager").find((t) => t.name === "nhat_ky").run;
+
+  const all = await run({});
+  assert.equal(all.days, 7);
+  assert.equal(all.total, 3); // bản ghi 20 ngày trước nằm ngoài 7 ngày
+  assert.deepEqual(all.byStaff, [{ name: "Lan", count: 2 }, { name: "Minh", count: 1 }]);
+  assert.equal(all.entries.length, 3);
+  assert.ok(all.entries.every((e) => e.ip === undefined && /\d{2}\/\d{2}\/\d{4}|\d+\/\d+\/\d{4}/.test(e.time)));
+  const cancelled = all.entries.find((e) => e.detail.startsWith("WEB100"));
+  assert.equal(cancelled.detail, "WEB100 · khách báo [sđt] và [email] đổi ý");
+
+  assert.equal((await run({ action: "Hủy đơn" })).total, 2);
+  assert.equal((await run({ by: "Minh", days: 30 })).total, 2);
+  assert.equal((await run({ q: "mb0355" })).entries[0].action, "Nhập kho");
+  assert.equal((await run({ days: 9999 })).days, 90);
+  assert.equal((await run({ days: -5 })).days, 1);
+  assert.equal((await run({ q: ".*" })).total, 0); // ký tự regex được escape
+});
+
+test("trợ lý admin: sales gọi nhat_ky bị từ chối vì không có công cụ", async () => {
+  assert.equal(toolsFor("sales").find((t) => t.name === "nhat_ky"), undefined);
 });

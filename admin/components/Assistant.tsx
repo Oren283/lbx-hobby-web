@@ -14,6 +14,7 @@ const QUICK: [AdminPage, string][] = [
   ["products", "Sản phẩm nào cần nhập thêm?"],
   ["reviews", "Soạn phản hồi cho đánh giá chờ duyệt"],
   ["news", "Gợi ý 3 tiêu đề tin tức tuần này"],
+  ["audit", "Hôm nay ai đã hủy đơn hoặc sửa giá?"],
 ];
 
 export function Assistant() {

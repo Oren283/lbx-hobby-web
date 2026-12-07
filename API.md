@@ -829,7 +829,7 @@ Guards (`409 CONFLICT`, Vietnamese message): you can't deactivate yourself or ch
 ### 7.16 AI assistant
 
 #### `POST /admin/assistant`. Perm: profile
-Same body, limits and errors as `POST /chat` (§6.8). Response: `{ "data": { "reply": "…" } }`. Read-only. The server only offers Gemini the tools the caller's role can access: overview (`dashboard`), recent orders (`orders`), low stock (`products`, `inventory` or `dashboard`), product search (`products` or `inventory`), pending reviews (`reviews`). Customer names, phones and emails from the database are never sent to Gemini; what staff type is.
+Same body, limits and errors as `POST /chat` (§6.8). Response: `{ "data": { "reply": "…" } }`. Read-only. The server only offers Gemini the tools the caller's role can access: overview (`dashboard`), recent orders (`orders`), low stock (`products`, `inventory` or `dashboard`), product search (`products` or `inventory`), pending reviews (`reviews`), and the audit log (`audit`, so owner and manager only). The audit tool (`nhat_ky`) takes `q`, `by`, `action`, `target` and `days` (1–90, default 7) and returns up to 30 newest entries (time in Vietnam time, staff name, action, target, detail) plus counts per staff member and per action; the IP is not returned, and phone numbers and emails inside `detail` are masked as `[sđt]` / `[email]`. Customer names, phones and emails from the database are never sent to Gemini; what staff type is.
 
 ### 7.17 Chatbot (LBX Bot management)
 
