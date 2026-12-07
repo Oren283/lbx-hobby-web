@@ -1,7 +1,7 @@
 // API.md §4: PHẢI trùng ROLES trong admin/lib/data.ts.
 export const ROLES = {
-  owner: { label: "Chủ shop", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "staff", "audit", "profile"] },
-  manager: { label: "Quản lý", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "audit", "profile"] },
+  owner: { label: "Chủ shop", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "staff", "audit", "chatbot", "profile"] },
+  manager: { label: "Quản lý", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "audit", "chatbot", "profile"] },
   sales: { label: "Nhân viên bán hàng", pages: ["dashboard", "orders", "customers", "reviews", "promos", "profile"] },
   warehouse: { label: "Kho / giao hàng", pages: ["orders", "products", "categories", "inventory", "suppliers", "profile"] },
   editor: { label: "Biên tập tin tức", pages: ["news", "stores", "profile"] },

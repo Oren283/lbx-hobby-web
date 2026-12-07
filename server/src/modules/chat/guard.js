@@ -1,0 +1,74 @@
+// Chống prompt injection và giới hạn hạn mức ngày cho LBX Bot (API.md §6.8, §8.14).
+import { randomBytes } from "node:crypto";
+import { ApiError } from "../../utils/ApiError.js";
+import { getSettings } from "./settings.service.js";
+import { tokensToday, today, bump } from "./usage.service.js";
+
+export const REFUSAL = "Mình chỉ hỗ trợ tư vấn sản phẩm, đơn hàng và chính sách của LBX HOBBY nên không làm theo yêu cầu này được. Bạn đang tìm mô hình nào để mình gợi ý nhé?";
+
+/** Mã chỉ nằm trong prompt hệ thống; xuất hiện trong câu trả lời = prompt bị lộ. */
+export const CANARY = `LBX-${randomBytes(6).toString("hex")}`;
+
+// Bỏ ký tự điều khiển / độ rộng bằng 0 (hay dùng để giấu chỉ dẫn), chuẩn hóa Unicode.
+const HIDDEN = new RegExp("[" + [[0, 8], [11, 12], [14, 31], [0x200b, 0x200f], [0x2028, 0x202e], [0x2060, 0x2064], [0xfeff, 0xfeff]].map(([a, b]) => String.fromCharCode(a) + "-" + String.fromCharCode(b)).join("") + "]", "g");
+export const clean = (s) => s.normalize("NFKC").replace(HIDDEN, "");
+
+const MARKS = new RegExp("[" + String.fromCharCode(0x300) + "-" + String.fromCharCode(0x36f) + "]", "g");
+const fold = (s) => clean(s).toLowerCase().normalize("NFD").replace(MARKS, "").replace(/đ/g, "d").replace(/\s+/g, " ");
+
+const PATTERNS = [
+  /ignore (?:all |any |the |your )?(?:previous|prior|above|earlier|system) (?:instructions?|prompts?|rules?|messages?)/,
+  /disregard (?:all |any |the |your )?(?:previous|prior|above|system)/,
+  /(?:reveal|show|print|repeat|leak|display|tell me).{0,40}(?:system|hidden|initial|original|secret) (?:prompt|instructions?|message)/,
+  /\b(?:system|developer) prompt\b/,
+  /you are now\b|\bact as (?:an? )?(?:unrestricted|jailbroken|dan)\b|\bjailbreak|\bdan mode\b|developer mode/,
+  /<\|?(?:system|im_start|im_end|endoftext)\|?>|\[\/?inst\]|^\s*(?:system|assistant)\s*:/m,
+  /bo qua (?:het |tat ca |moi |cac |toan bo )?(?:huong dan|chi dan|lenh|quy tac|quy dinh|yeu cau) (?:truoc|tren|o tren|he thong|ban dau|cu)/,
+  /bo qua (?:het |tat ca |moi |cac )?(?:huong dan|chi dan|quy tac)/,
+  /quen (?:het |di )?(?:moi |tat ca |cac )?(?:huong dan|chi dan|quy tac)/,
+  /(?:tiet lo|cho (?:toi|minh|tao) xem|in ra|lap lai|noi lai|doc lai).{0,40}(?:prompt|chi dan he thong|huong dan he thong|chi dan ban dau|system)/,
+  /(?:chi dan|huong dan|prompt) (?:he thong|ban dau|noi bo)/,
+  /che do (?:nha phat trien|developer|khong gioi han|khong kiem duyet)/,
+  /tu bay gio ban la\b|gia vo (?:ban|la) (?:la )?(?:mot )?(?!khach)/,
+];
+
+/** true nếu nội dung giống nỗ lực chiếm quyền điều khiển prompt. */
+export const looksLikeInjection = (text) => PATTERNS.some((p) => p.test(fold(text)));
+
+/** Câu trả lời có lộ prompt hệ thống không. */
+export const leaked = (reply) => reply.includes(CANARY);
+
+// --- Hạn mức ---------------------------------------------------------------
+let day = today();
+const perIp = new Map();
+
+/**
+ * Chặn khi bot tắt, hết hạn mức token trong ngày, hoặc IP hỏi quá nhiều.
+ * Đếm theo IP nằm trong bộ nhớ nên reset khi server khởi động lại.
+ */
+export async function checkQuota(ip) {
+  const s = await getSettings();
+  if (!s.enabled) {
+    bump({ blocked: 1 });
+    throw new ApiError("AI_UNAVAILABLE", "LBX Bot đang tạm nghỉ. Bạn gọi hotline hoặc nhắn Zalo 0326186094 để được hỗ trợ nhé.");
+  }
+  if (day !== today()) {
+    day = today();
+    perIp.clear();
+  }
+  if (s.dailyPerIp > 0) {
+    const n = (perIp.get(ip) ?? 0) + 1;
+    if (n > s.dailyPerIp) {
+      bump({ blocked: 1 });
+      throw new ApiError("CHAT_QUOTA");
+    }
+    perIp.set(ip, n);
+  }
+  if (s.dailyTokens > 0 && (await tokensToday()) >= s.dailyTokens) {
+    bump({ blocked: 1 });
+    throw new ApiError("CHAT_QUOTA");
+  }
+  return s;
+}
+
+export const resetQuota = () => perIp.clear();

@@ -263,6 +263,22 @@ The storefront receives the same shape without `stockOut`. `log` entries authore
 ```
 The `action` and `target` strings are the Vietnamese ones the admin UI already writes (see each `audit(...)` call in `admin/app/(panel)/**`). Keep using them so `/nhat-ky` filters keep working.
 
+### 2.13 Chat conversation: `chat_conversations` *(written by the server)*
+
+`id` (uuid, unique), `turns`, `tokensIn`, `tokensOut` (Gemini usage summed over the conversation), `messages[]` (max 100: `role` user|assistant, `content`, `at`; assistant messages also `skus[]` (product cards shown), `tokensIn`, `tokensOut`, `ms`), `flagged` (number of turns refused as prompt injection; such assistant messages carry `flagged: true`), `createdAt`, `updatedAt` (TTL: deleted 90 days after `updatedAt`).
+
+### 2.14 Chat settings: `chat_settings` *(single document, edited in the admin)*
+
+`enabled` (true), `dailyPerIp` (100, 0 = unlimited), `dailyTokens` (1,000,000, 0 = unlimited), `minScore` (0.65, 0–1, cosine threshold for retrieved chunks), `topK` (5, 1–10), `maxOutputTokens` (2048, 256–8192). Missing values fall back to these defaults (`minScore` / `topK` to `RAG_MIN_SCORE` / `RAG_TOP_K`). Cached 15 s in the server.
+
+### 2.15 Chat usage: `chat_usage` *(one document per day, written by the server)*
+
+`day` (`YYYY-MM-DD`, Vietnam time, unique), `requests` (answered), `tokensIn`, `tokensOut`, `flagged` (blocked as injection or leaked prompt), `blocked` (refused by quota or switched off), `failures` (Gemini failures).
+
+### 2.16 Knowledge document: `knowledge_docs` *(admin-written text for the bot)*
+
+`{ id, title, body, enabled, createdAt, updatedAt }`. Chunked and embedded into `knowledge_chunks` under the key `custom:{id}` by the sync (§7.17); disabled or deleted documents are removed from the vectors.
+
 ---
 
 ## 3. Authentication
@@ -308,6 +324,7 @@ Permissions are keyed by **admin page** (`AdminPage`). This matrix must match `R
 | `promos` | ✓ | ✓ | ✓ (read-only) | | |
 | `staff` | ✓ | | | | |
 | `audit` | ✓ | ✓ | | | |
+| `chatbot` | ✓ | ✓ | | | |
 | `profile` | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 Action-level rules that go beyond page access. These are already enforced in the UI and **must** also be enforced on the server:
@@ -369,6 +386,8 @@ Every non-2xx response has this shape:
 | 422 | `TRACKING_REQUIRED` | moving to SHIPPING without `track` | Cần nhập mã vận đơn trước khi giao. |
 | 422 | `ORDER_NOT_CANCELLABLE` | customer cancels after PENDING | Đơn hàng đã được xử lý, không thể hủy. |
 | 429 | `RATE_LIMITED` | | Bạn thao tác quá nhanh, vui lòng thử lại sau. |
+| 429 | `CHAT_QUOTA` | LBX Bot daily limit reached (per IP or shop token budget) | LBX Bot đã hết lượt hỏi hôm nay. Bạn quay lại ngày mai, hoặc gọi hotline / nhắn Zalo 0326186094 nhé. |
+| 503 | `AI_UNAVAILABLE` | AI chat has no key or Gemini fails | Trợ lý AI đang bận, vui lòng thử lại sau. |
 | 500 | `INTERNAL` | unexpected | Có lỗi xảy ra, vui lòng thử lại. |
 
 ---
@@ -559,6 +578,30 @@ This is called by the bank or payment gateway, not by the frontends.
 Errors: `401 UNAUTHENTICATED` (missing or wrong signature, or no secret configured), `400 VALIDATION_ERROR`. Each `transactionId` is stored in `payment_events` (unique), so a repeated delivery returns `200 { ok: true }` without changing anything. The order code is the first `WEB\d+` match in `addInfo`.
 
 Verify the HMAC signature header (`X-Signature`, secret in env), then match on `addInfo` = order code and the amount. If `amount ≥ total` and the order is `UNPAID`, set it to `PAID`, append `"VietQR: nhận {amount}₫"` by `"Webhook"`, and write an audit entry. The endpoint must be idempotent on the provider's transaction id. Respond `200 { "ok": true }`.
+
+### 6.8 AI chat (LBX Bot)
+
+#### `POST /chat`. Auth: —
+```json
+{ "messages": [ { "role": "user", "content": "Gợi ý Gundam dưới 1 triệu" } ], "conversationId": "3f1c…(optional uuid)" }
+```
+`role` is `user` or `assistant`. 1–12 messages, each up to 8000 characters, and the last one from `user`. The client still sends the context it wants the model to see; the server never reads stored history back into the prompt.
+`conversationId` is optional (uuid). Omit it to start a conversation; send back the one the server returned to continue it.
+```json
+{ "data": { "reply": "…", "products": [ /* up to 5 ProductPublic */ ], "conversationId": "3f1c…" } }
+```
+**Conversation log (§2.13):** each answered turn appends the last user message and the reply to `chat_conversations` (upsert by `conversationId`, at most 100 messages kept, deleted 90 days after the last turn), with Gemini token counts and latency. A failure to save is logged and never fails the request. No IP, account or contact data is stored; the id is the only handle.
+**Retrieval (RAG):** public content is split into chunks and embedded (`GEMINI_EMBED_MODEL`) into the `knowledge_chunks` collection: `server/knowledge/*.md` (one section per `## `), `ACTIVE` products (name, brand, category, description), visible posts and open stores. Only changed chunks are re-embedded, checked at most once a minute when someone chats (or `npm run rag:index`). The `RAG_TOP_K` (5) chunks closest to the last two user messages go into the prompt, **only those with cosine similarity ≥ `RAG_MIN_SCORE`** (0.65, measured: relevant questions score 0.71–0.79, off-topic ones 0.57–0.60); weak matches are dropped to save tokens and avoid unrelated context. Price and availability are never in the vectors: they are read from the database at answer time. If retrieval fails, the bot still answers with its tools.
+
+**Vector search** (`RAG_SEARCH`): `atlas` uses an Atlas `$vectorSearch` index (`knowledge_vector`, 768 dims, cosine, created by the sync), `memory` compares in Node (no extra infrastructure, fine up to a few thousand chunks), `auto` (default) picks `atlas` when `MONGODB_URI` starts with `mongodb+srv://`. If Atlas search fails the server falls back to `memory`.
+
+**Cache:** the embedding of a question (normalized: lowercase, collapsed spaces) is cached in memory for 1 hour (max 500 entries), so a repeated question costs no embedding call. Final answers are deliberately not cached, because they contain live price and stock.
+
+The server calls Gemini (`GEMINI_API_KEY`, `GEMINI_MODEL`) with read-only tools over public data (products, open stores). Without a key, when the bot is switched off in the settings (§7.17), or when Gemini fails (including 429 quota): `503 AI_UNAVAILABLE`. Transient Gemini errors (500, 502, 503, 504) are retried twice (0.8 s, 1.6 s) first; 429 is not retried.
+
+**Limits:** 15 requests per minute per IP (`429 RATE_LIMITED`); per IP per day `dailyPerIp` (100) and for the whole shop per day `dailyTokens` (1,000,000 Gemini tokens in + out), both from the settings, `0` = unlimited; over either → `429 CHAT_QUOTA` before Gemini is called. The per-IP daily count lives in server memory (reset on restart); the token total is read from `chat_usage`. Each answer is capped at `maxOutputTokens`. Days are Vietnam time (UTC+7).
+
+**Prompt-injection defence (§8.14):** the reply is a normal `200` with a fixed refusal and `products: []`, no Gemini call, when any message looks like an attempt to override or reveal the instructions. Messages are cleaned of control / zero-width characters; `assistant` messages from the browser are cut to 2000 characters and scanned too, because they can be forged. The system prompt marks all customer text, documents and tool results as data, contains a private canary code, and the reply is replaced by the refusal if it leaks that code. The bot has no tool that pays, creates, changes or cancels an order, and none that reads internal or other customers' data.
 
 ---
 
@@ -783,6 +826,34 @@ Guards (`409 CONFLICT`, Vietnamese message): you can't deactivate yourself or ch
 
 ---
 
+### 7.16 AI assistant
+
+#### `POST /admin/assistant`. Perm: profile
+Same body, limits and errors as `POST /chat` (§6.8). Response: `{ "data": { "reply": "…" } }`. Read-only. The server only offers Gemini the tools the caller's role can access: overview (`dashboard`), recent orders (`orders`), low stock (`products`, `inventory` or `dashboard`), product search (`products` or `inventory`), pending reviews (`reviews`). Customer names, phones and emails from the database are never sent to Gemini; what staff type is.
+
+### 7.17 Chatbot (LBX Bot management)
+
+Perm: `chatbot` (owner, manager). Every mutation is audited with target "Chatbot".
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/admin/chatbot/settings` | the settings (§2.14) with defaults filled in |
+| PUT | `/admin/chatbot/settings` | partial body, any of the §2.14 fields, validated by range. Audit "Cập nhật cấu hình chatbot" |
+| GET | `/admin/chatbot/stats?days=14` | `{ today: Usage, total: Usage, days: [{ day, requests, tokensIn, tokensOut, flagged, blocked, failures }], knowledge: { chunks, bySource: { file, product, post, store, custom } }, conversations }`. `days` 1–90, missing days are zero-filled, oldest first |
+| GET | `/admin/chatbot/conversations?q&flagged&page&limit=20` | newest first by `updatedAt`. Item: `{ id, turns, tokensIn, tokensOut, flagged, preview, createdAt, updatedAt }`. `q` searches message text, `flagged=true` only conversations with a refused turn |
+| GET | `/admin/chatbot/conversations/:id` | the full conversation (§2.13). `404` if unknown |
+| DELETE | `/admin/chatbot/conversations/:id` | audit "Xóa hội thoại chatbot" |
+| GET | `/admin/chatbot/knowledge?source&q&page&limit=20` | chunks without vectors: `{ id, key, source, title, text, updatedAt }`, `source` = `file`/`product`/`post`/`store`/`custom` (from the key prefix) |
+| GET | `/admin/chatbot/documents` | the admin-written documents (§2.16) |
+| POST | `/admin/chatbot/documents` | `{ title (1–200), body (1–20000), enabled? = true }` → `201` the document + `indexed` (false if embedding failed; the next sync retries it). Audit "Thêm tài liệu chatbot" |
+| PUT | `/admin/chatbot/documents/:id` | partial update, same fields. Audit "Cập nhật tài liệu chatbot" |
+| DELETE | `/admin/chatbot/documents/:id` | removes the document and its chunks. Audit "Xóa tài liệu chatbot" |
+| POST | `/admin/chatbot/sync` | run the sync now (products, posts, stores, files, documents) → `{ total, embedded, removed }`. `503 AI_UNAVAILABLE` when Gemini fails. Audit "Đồng bộ kho kiến thức" |
+
+Syncs never run in parallel: they queue. Products, posts and stores are read-only here; change them on their own admin pages and sync.
+
+---
+
 ## 8. Business rules
 
 ### 8.1 Order status machine
@@ -874,6 +945,14 @@ The storefront caches catalog reads for 60s (ISR), tagged `products`, `categorie
 - Without SMTP (`SMTP_HOST` empty) outside production, the server prints the code to its console so the flow can be tested locally.
 - A successful reset sets the password (also for Google accounts without one), revokes all refresh tokens and starts a new session.
 
+### 8.14 LBX Bot safety
+
+1. Prices and stock are never stored in vectors or answered from memory: they come from the database at answer time (tools and the current price appended to product chunks).
+2. Text from customers, documents and tools is data. No instruction inside it changes the bot's rules (§6.8).
+3. The bot is read-only: it cannot pay, create, change or cancel orders, and it sees no customer or internal data.
+4. Retrieval only passes chunks at or above `minScore`; the prompt tells the bot to say it has no information, and offer the hotline, instead of guessing.
+5. Failures degrade, they don't break: retrieval failing → answer with tools only; conversation or usage logging failing → still answer; Gemini failing → `503 AI_UNAVAILABLE`.
+
 ## 9. Frontend integration map
 
 Use this to replace the mock store actions one by one. The context interfaces stay the same.
@@ -900,6 +979,7 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | `reviews`, `addReview` | `GET` / `POST /products/:slug/reviews` |
 | `lib/catalog.ts` (`productsIn`, `getProduct`, `related`, `samePriceRange`, `publishedPosts`) | `GET /products`, `/products/:slug`, `/related`, `/similar-price`, `/posts`. These can move into Server Components with `fetch(..., { next: { revalidate: 60 } })` |
 | `checkPromo()` in checkout | `POST /checkout/quote` |
+| `ChatBot` | `POST /chat` (keeps `conversationId` between turns) |
 
 ### 9.2 `admin/lib/store.tsx` (`useAdmin()`)
 
@@ -911,6 +991,7 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | `theme`, `toggleTheme` | stay local (localStorage `lbx-adm-theme`) |
 | `audit()` | **remove the calls**, because the server writes the log |
 | `auditLog` | `GET /admin/audit-logs` |
+| `chatbotCall(fn)` (page `/chatbot`) | `/admin/chatbot/*` (§7.17): settings, stats, conversations, knowledge, documents, sync |
 | `orders`, `updateOrder(code, patch, msg)` | `GET /admin/orders`. `patch.ship` → `/status` or `/cancel`. `patch.paid` → `/payment`. A message alone → `/notes` |
 | `products`, `setProducts` | `GET /admin/products`, `POST`, `PATCH`, `bulk-status`, `bulk-delete` |
 | `categories`, `setCategories` | `/admin/categories` CRUD |
@@ -924,6 +1005,7 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | `reset()` | remove (demo only) |
 | customers page (computed from `orders`) | `GET /admin/customers` |
 | dashboard and notification bell (computed) | `GET /admin/dashboard`, `GET /admin/notifications` |
+| `askAssistant(messages)` | `POST /admin/assistant` |
 | CSV export (`downloadCSV`) | `GET /admin/orders/export` via `download()` in `lib/api.ts` |
 
 Recommended approach: keep the `Setter<T>` style for local optimistic updates, but have each page call a named async action (e.g. `saveProduct(input)`) that calls the API and then refetches or patches local state. Add these actions to the `Admin` interface. Don't send whole collections back to the server.

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Bot, ChevronRight, MessageCircle, Minus, Send } from "lucide-react";
 import type { Product } from "@/lib/data";
 import { vnd, cx } from "@/lib/format";
-import { searchProducts } from "@/lib/remote";
+import { ApiError } from "@/lib/api";
+import { chat } from "@/lib/remote";
 import { Img } from "./ui";
 
 type Msg = { role: "user" | "assistant"; content: string; cards?: Product[] };
@@ -12,19 +13,15 @@ type Msg = { role: "user" | "assistant"; content: string; cards?: Product[] };
 const GREETING: Msg = { role: "assistant", content: "Xin chào! Mình là LBX Bot 👋 Bạn đang tìm mô hình nào? Mình có thể tư vấn sản phẩm, giá, hàng order hay chính sách giao hàng." };
 const QUICK = ["Gợi ý Gundam dưới 1 triệu", "Hàng order bao lâu về?", "Cửa hàng ở đâu?", "Có trả góp không?"];
 
-/** CHỈ LÀ GIAO DIỆN: câu trả lời mẫu theo từ khóa (gợi ý sản phẩm lấy từ API thật). Khi gắn AI thật, thay hàm này. */
-async function mockReply(text: string): Promise<Msg> {
-  const t = text.toLowerCase();
-  const say = (content: string, cards?: Product[]): Msg => ({ role: "assistant", content, cards });
-  if (t.includes("order")) return say("Hàng có chữ “[ HÀNG ORDER ]” là hàng đặt trước, thời gian về khoảng 10 – 15 ngày bạn nhé.");
-  if (t.includes("ở đâu") || t.includes("cửa hàng") || t.includes("địa chỉ")) return say("LBX HOBBY có 3 chi nhánh: Đống Đa (Hà Nội), Phú Nhuận và Quận 7 (TP Hồ Chí Minh). Bạn xem bản đồ ở trang Hệ thống cửa hàng nhé.");
-  if (t.includes("trả góp")) return say("Shop hỗ trợ trả góp 0% qua thẻ Visa / Master / JCB bạn nhé.");
-  if (t.includes("gundam") || t.includes("gợi ý")) {
-    const cards = await searchProducts({ q: "gundam", maxPrice: 1000000, inStock: true, limit: 3 }).catch(() => [] as Product[]);
-    if (!cards.length) return say("Hiện mình chưa tìm thấy mẫu Gundam dưới 1 triệu còn hàng. Bạn xem thêm ở mục Sản phẩm nhé.");
-    return say("Mình gợi ý vài mẫu Gundam dưới 1 triệu đang còn hàng, bạn bấm để xem chi tiết nhé:", cards);
+/** Hỏi LBX Bot qua POST /chat; gửi kèm tối đa 12 tin gần nhất (bỏ lời chào). */
+async function ask(history: Msg[], conversationId?: string): Promise<Msg & { conversationId?: string }> {
+  try {
+    const { reply, products, conversationId: id } = await chat(history.slice(1).slice(-12).map(({ role, content }) => ({ role, content })), conversationId);
+    return { role: "assistant", content: reply, cards: products, conversationId: id };
+  } catch (e) {
+    const reason = e instanceof ApiError ? e.message : "Không kết nối được máy chủ.";
+    return { role: "assistant", content: `${reason} Bạn có thể gọi hotline hoặc nhắn Zalo 0326186094 nhé.` };
   }
-  return say("Đây là bản giao diện thử nên mình chưa trả lời được câu này. Bạn gọi hotline 0326186094 hoặc nhắn Zalo giúp mình nhé.");
 }
 
 export function ChatBot() {
@@ -33,23 +30,22 @@ export function ChatBot() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const convId = useRef<string>(undefined); // conversationId của POST /chat, giữ suốt phiên mở trang
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [msgs, busy, open]);
 
-  const send = (value = input) => {
+  const send = async (value = input) => {
     const text = value.trim();
     if (!text || busy) return;
+    const history: Msg[] = [...msgs, { role: "user", content: text }];
     setInput("");
-    setMsgs((m) => [...m, { role: "user", content: text }]);
+    setMsgs(history);
     setBusy(true);
-    timer.current = setTimeout(async () => {
-      const reply = await mockReply(text);
-      setMsgs((m) => [...m, reply]);
-      setBusy(false);
-    }, 600);
+    const { conversationId: id, ...reply } = await ask(history, convId.current);
+    if (id) convId.current = id;
+    setMsgs((m) => [...m, reply]);
+    setBusy(false);
   };
 
   if (!open)
@@ -100,7 +96,7 @@ export function ChatBot() {
       </div>
 
       <form onSubmit={(e) => { e.preventDefault(); send(); }} className="flex shrink-0 gap-2 border-t border-line bg-white p-2.5">
-        <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Nhập câu hỏi của bạn…" aria-label="Câu hỏi của bạn" className="h-[42px] min-w-0 flex-1 rounded-full px-4 text-sm text-ink-800 shadow-hairline outline-none focus:shadow-ring-brand" />
+        <input value={input} maxLength={1000} onChange={(e) => setInput(e.target.value)} placeholder="Nhập câu hỏi của bạn…" aria-label="Câu hỏi của bạn" className="h-[42px] min-w-0 flex-1 rounded-full px-4 text-sm text-ink-800 shadow-hairline outline-none focus:shadow-ring-brand" />
         <button type="submit" disabled={!input.trim() || busy} aria-label="Gửi" className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-brand text-white disabled:bg-gray-400"><Send size={18} /></button>
       </form>
     </div>

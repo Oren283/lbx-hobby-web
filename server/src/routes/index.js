@@ -18,6 +18,8 @@ import * as posts from "../modules/posts/post.routes.js";
 import * as promos from "../modules/promos/promo.routes.js";
 import * as customerAdmin from "../modules/customers/customerAdmin.routes.js";
 import * as dashboard from "../modules/dashboard/dashboard.routes.js";
+import * as chat from "../modules/chat/chat.routes.js";
+import * as chatbot from "../modules/chat/chatbot.routes.js";
 
 const router = Router();
 
@@ -45,6 +47,7 @@ router.use("/posts", posts.publicRouter);
 router.use("/stores", stores.publicRouter);
 router.use("/checkout", orders.checkoutRouter);
 router.use("/orders", orders.publicRouter);
+router.use("/chat", chat.publicRouter);
 
 /* ───── Webhook (server-to-server) ───── */
 router.use("/webhooks", orders.webhookRouter);
@@ -62,6 +65,8 @@ router.use("/admin/promos", promos.adminRouter);
 router.use("/admin/staff", staffManageRouter);
 router.use("/admin/customers", customerAdmin.adminRouter);
 router.use("/admin/uploads", uploadRoutes);
+router.use("/admin/assistant", chat.adminRouter);
+router.use("/admin/chatbot", chatbot.adminRouter);
 router.use("/admin", dashboard.adminRouter); // /admin/dashboard, /admin/notifications
 router.use("/admin", inventory.adminRouter); // /admin/inventory, /admin/stock-moves, /admin/stock/*
 router.use("/admin", staffRoutes); // /admin/auth/*, /admin/me, /admin/roles

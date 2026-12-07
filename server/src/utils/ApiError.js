@@ -23,6 +23,8 @@ export const ERRORS = {
   ORDER_NOT_CANCELLABLE: [422, "Đơn hàng đã được xử lý, không thể hủy."],
   PAYLOAD_TOO_LARGE: [413, "Tệp quá lớn."],
   RATE_LIMITED: [429, "Bạn thao tác quá nhanh, vui lòng thử lại sau."],
+  CHAT_QUOTA: [429, "LBX Bot đã hết lượt hỏi hôm nay. Bạn quay lại ngày mai, hoặc gọi hotline / nhắn Zalo 0326186094 nhé."],
+  AI_UNAVAILABLE: [503, "Trợ lý AI đang bận, vui lòng thử lại sau."],
   INTERNAL: [500, "Có lỗi xảy ra, vui lòng thử lại."],
 };
 

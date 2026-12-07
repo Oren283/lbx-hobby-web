@@ -62,11 +62,15 @@ type Admin = {
   refreshDashboard: (date?: string) => Promise<Result>;
   notifications: Notice[];
   customers: CustomerRow[];
+  /** Gọi API quản trị chatbot (§7.17); lỗi trả về trong `error` (tiếng Việt). */
+  chatbotCall: <T,>(fn: (api: typeof remote.chatbot) => Promise<T>) => Promise<{ error: Result; data?: T }>;
   getCustomer: (key: string) => Promise<{ error: Result; customer?: CustomerRow & { recentOrders: Order[] } }>;
 
   orders: Order[];
   /** Mở cửa sổ in hóa đơn do server tạo. Gọi trực tiếp trong onClick (cửa sổ phải mở trước khi chờ mạng để không bị chặn popup). */
   printInvoice: (code: string) => Promise<Result>;
+  /** Hỏi trợ lý AI; lỗi trả về trong `error` (tiếng Việt). */
+  askAssistant: (messages: remote.ChatMsg[]) => Promise<{ reply: string } | { error: string }>;
   setOrderStatus: (code: string, ship: ShipStatus, extra?: { carrier?: string; track?: string }) => Promise<Result>;
   setOrderPayment: (code: string, paid: PayStatus) => Promise<Result>;
   cancelOrder: (code: string, reason?: string) => Promise<Result>;
@@ -364,6 +368,13 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       refreshDashboard,
       notifications,
       customers,
+      chatbotCall: async (fn) => {
+        try {
+          return { error: null, data: await fn(remote.chatbot) };
+        } catch (e) {
+          return { error: fail(e) };
+        }
+      },
       getCustomer: async (key) => {
         try {
           return { error: null, customer: await remote.loadCustomer(key) };
@@ -373,6 +384,13 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       },
 
       orders,
+      askAssistant: async (messages) => {
+        try {
+          return { reply: await remote.askAssistant(messages) };
+        } catch (e) {
+          return { error: fail(e) };
+        }
+      },
       printInvoice: async (code) => {
         const w = window.open("", "_blank", "width=820,height=920");
         if (!w) return "Trình duyệt đã chặn cửa sổ in. Hãy cho phép popup cho trang này.";
@@ -518,7 +536,7 @@ export function useAdmin() {
 export const PAGE_PATH: Record<AdminPage, string> = {
   dashboard: "/", orders: "/don-hang", products: "/san-pham", categories: "/danh-muc", inventory: "/kho-hang",
   suppliers: "/nha-cung-cap", news: "/tin-tuc", customers: "/khach-hang", reviews: "/danh-gia", stores: "/cua-hang",
-  promos: "/khuyen-mai", staff: "/nhan-vien", audit: "/nhat-ky", profile: "/ho-so",
+  promos: "/khuyen-mai", staff: "/nhan-vien", audit: "/nhat-ky", chatbot: "/chatbot", profile: "/ho-so",
 };
 
 export function pageOf(path: string): AdminPage {

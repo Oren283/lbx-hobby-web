@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   Bell, ExternalLink, FolderTree, LayoutDashboard, LogOut, Menu, Moon, Newspaper, Package, Receipt, ScrollText,
-  RefreshCw, Search, ShieldCheck, Star, Store, Sun, TicketPercent, Truck, Users, Warehouse, type LucideIcon,
+  RefreshCw, Search, ShieldCheck, Star, Store, Sun, TicketPercent, Truck, Users, Warehouse, type LucideIcon, Bot,
 } from "lucide-react";
 import { ROLES, type AdminPage } from "@/lib/data";
 import { Logo } from "@/components/Logo";
@@ -26,6 +26,7 @@ const NAV: [AdminPage, string, LucideIcon][] = [
   ["stores", "Cửa hàng", Store],
   ["promos", "Khuyến mãi", TicketPercent],
   ["staff", "Nhân viên & phân quyền", ShieldCheck],
+  ["chatbot", "Chatbot AI", Bot],
   ["audit", "Nhật ký thao tác", ScrollText],
 ];
 

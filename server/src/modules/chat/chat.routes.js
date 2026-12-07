@@ -1,0 +1,47 @@
+import { Router } from "express";
+import { z } from "zod";
+import { requireStaff, requirePage } from "../../middlewares/auth.js";
+import { validate } from "../../middlewares/validate.js";
+import { chatLimiter } from "../../middlewares/rateLimit.js";
+import { ok } from "../../utils/response.js";
+import * as chat from "./chat.service.js";
+import * as assistant from "./assistant.service.js";
+
+const messages = z
+  .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(8000) }))
+  .min(1)
+  .max(12)
+  .refine((m) => m.at(-1)?.role === "user", "Tin nhắn cuối phải là câu hỏi.");
+const body = z.object({ messages });
+const publicBody = z.object({ messages, conversationId: z.uuid().optional() });
+
+/**
+ * @openapi
+ * /chat:
+ *   post:
+ *     tags: [Chat AI]
+ *     summary: LBX Bot tư vấn khách (Gemini)
+ *     requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { messages: { type: array, items: { type: object } }, conversationId: { type: string, format: uuid } } } } } }
+ *     responses:
+ *       200: { description: "{ data: { reply, products, conversationId } }" }
+ *       503: { description: AI_UNAVAILABLE }
+ */
+export const publicRouter = Router();
+publicRouter.post("/", chatLimiter, validate({ body: publicBody }), async (req, res) => ok(res, await chat.reply(req.body.messages, req.body.conversationId, { ip: req.ip })));
+
+/**
+ * @openapi
+ * /admin/assistant:
+ *   post:
+ *     tags: [Chat AI]
+ *     security: [{ bearerAuth: [] }]
+ *     summary: Trợ lý nội bộ, chỉ đọc, theo quyền của vai trò
+ *     requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { messages: { type: array, items: { type: object } } } } } } }
+ *     responses:
+ *       200: { description: "{ data: { reply } }" }
+ *       503: { description: AI_UNAVAILABLE }
+ */
+export const adminRouter = Router();
+adminRouter.post("/", chatLimiter, requireStaff, requirePage("profile"), validate({ body }), async (req, res) =>
+  ok(res, await assistant.reply(req.body.messages, req.staff)),
+);

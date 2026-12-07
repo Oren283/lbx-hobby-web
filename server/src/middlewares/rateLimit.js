@@ -19,3 +19,5 @@ export const globalLimiter = make(15 * 60 * 1000, 1000);
 export const authLimiter = make(15 * 60 * 1000, 20);
 /** Đặt hàng, báo giá, gửi đánh giá */
 export const writeLimiter = make(60 * 1000, 30);
+/** Chat AI: mỗi câu hỏi tốn hạn mức Gemini */
+export const chatLimiter = make(60 * 1000, 15);

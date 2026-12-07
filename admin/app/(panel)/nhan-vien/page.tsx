@@ -7,7 +7,7 @@ import { Badge, Btn, Card, Field, Modal, PageHead, Table, inputCls } from "@/com
 
 const PAGE_LABEL: Record<AdminPage, string> = {
   dashboard: "Tổng quan", orders: "Đơn hàng", products: "Sản phẩm", categories: "Danh mục", inventory: "Kho hàng", suppliers: "Nhà cung cấp",
-  news: "Tin tức", customers: "Khách hàng", reviews: "Đánh giá", stores: "Cửa hàng", promos: "Khuyến mãi", staff: "Nhân viên", audit: "Nhật ký", profile: "Hồ sơ",
+  news: "Tin tức", customers: "Khách hàng", reviews: "Đánh giá", stores: "Cửa hàng", promos: "Khuyến mãi", staff: "Nhân viên", audit: "Nhật ký", chatbot: "Chatbot AI", profile: "Hồ sơ",
 };
 
 export default function StaffPage() {

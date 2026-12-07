@@ -287,3 +287,49 @@ export const invoiceHtml = (code: string) => requestText(`/admin/orders/${encode
 
 /** Tải 1 ảnh lên (jpg/png/webp ≤ 5 MB) → URL tuyệt đối để lưu vào product.images. */
 export const uploadImage = async (file: File) => (await upload<{ url: string }>("/admin/uploads", file)).url;
+
+/* ───────────── Trợ lý AI (§7.16) ───────────── */
+
+export type ChatMsg = { role: "user" | "assistant"; content: string };
+export const askAssistant = async (messages: ChatMsg[]) => (await request<{ reply: string }>("/admin/assistant", { method: "POST", body: { messages } })).reply;
+
+/* ───────────── Chatbot / LBX Bot (§7.17) ───────────── */
+
+export type ChatSettings = { enabled: boolean; dailyPerIp: number; dailyTokens: number; minScore: number; topK: number; maxOutputTokens: number };
+export type ChatUsage = { requests: number; tokensIn: number; tokensOut: number; flagged: number; blocked: number; failures: number };
+export type ChatStats = {
+  today: ChatUsage & { day: string };
+  total: ChatUsage;
+  days: (ChatUsage & { day: string })[];
+  knowledge: { chunks: number; bySource: Record<"file" | "product" | "post" | "store" | "custom", number> };
+  conversations: number;
+};
+export type ChatConversation = { id: string; turns: number; tokensIn: number; tokensOut: number; flagged: number; preview: string; createdAt: string; updatedAt: string };
+export type ChatMessage = { role: "user" | "assistant"; content: string; at: string; skus?: string[]; tokensIn?: number; tokensOut?: number; ms?: number; flagged?: boolean };
+export type KnowledgeChunk = { id: string; key: string; source: string; title: string; text: string; updatedAt: string };
+export type KnowledgeDoc = { id: string; title: string; body: string; enabled: boolean; updatedAt: string; indexed?: boolean };
+
+const CB = "/admin/chatbot";
+export const chatbot = {
+  settings: () => request<ChatSettings>(`${CB}/settings`),
+  saveSettings: (patch: Partial<ChatSettings>) => request<ChatSettings>(`${CB}/settings`, { method: "PUT", body: patch }),
+  stats: (days: number) => request<ChatStats>(`${CB}/stats`, { query: { days } }),
+  conversations: async (query: { q?: string; flagged?: boolean; page: number }) => {
+    const r = await request<Paged<ChatConversation>>(`${CB}/conversations`, { query: { ...query, limit: 15 }, raw: true });
+    return { ...r, data: r.data.map((c) => ({ ...c, updatedAt: fromIso(c.updatedAt), createdAt: fromIso(c.createdAt) })) };
+  },
+  conversation: async (id: string) => {
+    const c = await request<ChatConversation & { messages: ChatMessage[] }>(`${CB}/conversations/${id}`);
+    return { ...c, messages: c.messages.map((m) => ({ ...m, at: fromIso(m.at) })) };
+  },
+  deleteConversation: (id: string) => request<void>(`${CB}/conversations/${id}`, { method: "DELETE" }),
+  chunks: async (query: { source?: string; q?: string; page: number }) => {
+    const r = await request<Paged<KnowledgeChunk>>(`${CB}/knowledge`, { query: { ...query, limit: 15 }, raw: true });
+    return { ...r, data: r.data.map((k) => ({ ...k, updatedAt: fromIso(k.updatedAt) })) };
+  },
+  documents: async () => (await request<KnowledgeDoc[]>(`${CB}/documents`)).map((d) => ({ ...d, updatedAt: fromIso(d.updatedAt) })),
+  createDocument: (d: { title: string; body: string; enabled: boolean }) => request<KnowledgeDoc>(`${CB}/documents`, { method: "POST", body: d }),
+  updateDocument: (id: string, d: Partial<{ title: string; body: string; enabled: boolean }>) => request<KnowledgeDoc>(`${CB}/documents/${id}`, { method: "PUT", body: d }),
+  deleteDocument: (id: string) => request<void>(`${CB}/documents/${id}`, { method: "DELETE" }),
+  sync: () => request<{ total: number; embedded: number; removed: number }>(`${CB}/sync`, { method: "POST" }),
+};

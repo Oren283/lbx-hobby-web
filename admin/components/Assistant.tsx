@@ -16,36 +16,34 @@ const QUICK: [AdminPage, string][] = [
   ["news", "Gợi ý 3 tiêu đề tin tức tuần này"],
 ];
 
-/** CHỈ LÀ GIAO DIỆN: chưa nối AI. Khi gắn AI thật, thay hàm này bằng lời gọi API. */
-const mockReply = (): Msg => ({ role: "assistant", content: "Đây là bản giao diện thử, trợ lý chưa được nối AI nên chưa tra cứu được dữ liệu." });
-
 export function Assistant() {
-  const { user, can } = useAdmin();
+  const { user, can, askAssistant } = useAdmin();
   const [show, setShow] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const chatId = useRef(0); // đổi khi bắt đầu cuộc trò chuyện mới, để bỏ câu trả lời cũ
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [msgs, busy, show]);
   if (!user) return null;
 
-  const send = (value = text) => {
+  const send = async (value = text) => {
     const q = value.trim();
     if (!q || busy) return;
+    const history: Msg[] = [...msgs, { role: "user", content: q }];
+    const id = chatId.current;
     setText("");
-    setMsgs((m) => [...m, { role: "user", content: q }]);
+    setMsgs(history);
     setBusy(true);
-    timer.current = setTimeout(() => {
-      setMsgs((m) => [...m, mockReply()]);
-      setBusy(false);
-    }, 600);
+    const r = await askAssistant(history.slice(-12));
+    if (id !== chatId.current) return;
+    setMsgs((m) => [...m, { role: "assistant", content: "reply" in r ? r.reply : r.error }]);
+    setBusy(false);
   };
   const reset = () => {
-    clearTimeout(timer.current);
+    chatId.current++;
     setMsgs([]);
     setBusy(false);
   };
@@ -95,6 +93,7 @@ export function Assistant() {
       <form onSubmit={(e) => { e.preventDefault(); send(); }} className="flex gap-2 border-t border-a-line bg-a-surface p-2.5">
         <textarea
           value={text}
+          maxLength={2000}
           rows={1}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}

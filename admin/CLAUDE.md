@@ -56,6 +56,7 @@ admin/
 │     ├─ cua-hang/          branches
 │     ├─ khuyen-mai/        promo codes
 │     ├─ nhan-vien/         staff + permission matrix
+│     ├─ chatbot/           LBX Bot: overview (usage), conversations, knowledge base (documents + sync), settings (owner, manager)
 │     ├─ nhat-ky/           audit log
 │     └─ ho-so/             my profile, theme toggle, (owner) reset demo data
 ├─ components/
@@ -82,6 +83,7 @@ Path alias: `@/*` resolves to `admin/*`.
   - `lib/remote.ts` is the only place that converts server shapes (English enum codes, ISO dates) to UI shapes (Vietnamese labels, `dd/mm/yyyy hh:mm`). Keep pages on the UI types in `lib/data.ts`.
   - The server owns business rules and writes the audit log; these pages do **not** call `audit()`.
   - A load failure shows a banner with "Thử lại" in `Shell`; a lost session (`UNAUTHENTICATED`, `ACCOUNT_DISABLED`) logs out.
+- The chatbot page keeps its data local and goes through one generic action, `chatbotCall(api => api.xxx())` (typed `remote.chatbot`), which returns `{ error, data }` with the Vietnamese error. Use it only for page-local data such as that; collections shared across pages stay named store actions.
 - **Adding a mutation**: add the endpoint (API.md first), a call in `lib/remote.ts` that converts to the UI type, a named action in `lib/store.tsx` returning `Result`, then call it from the page. The server writes the audit entry; use the Vietnamese action/target strings already used for that page so `/nhat-ky` filters keep working.
 - **Derived data comes from the server too.** The dashboard (`/admin/dashboard`, refetched when the page opens) has real 14-day revenue, low stock and top products. The bell (`/admin/notifications`, filtered by role) polls every 60s. Customers come from `/admin/customers`, with the detail fetched on open. All three are refetched after every successful mutation (`DERIVED` in `lib/store.tsx`). Invoices are server HTML (`printInvoice` opens the print window before awaiting, so popup blockers allow it).
 - Callbacks that pages call from `useEffect` (`refreshDashboard`, `refreshAuditLog`, `refreshMyActivity`) must be `useCallback`s defined outside the context `useMemo`. Otherwise they change identity on every state update and the effect loops.

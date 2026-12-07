@@ -37,6 +37,16 @@ const schema = z.object({
   SMTP_PASS: z.string().optional().default(""),
   MAIL_FROM: z.string().default("LBX HOBBY <no-reply@lbxhobby.vn>"),
 
+  // Chat AI (API.md §6.8, §7.16). Trống key = chat trả 503 AI_UNAVAILABLE.
+  GEMINI_API_KEY: z.string().optional().default(""),
+  GEMINI_MODEL: z.string().default("gemini-3.6-flash"),
+
+  GEMINI_EMBED_MODEL: z.string().default("gemini-embedding-001"), // RAG của LBX Bot
+  // RAG (API.md §6.8): atlas = $vectorSearch, memory = cosine trong Node, auto = atlas khi MONGODB_URI là mongodb+srv://
+  RAG_SEARCH: z.enum(["auto", "atlas", "memory"]).default("auto"),
+  RAG_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.65), // cosine tối thiểu để đoạn được đưa vào prompt
+  RAG_TOP_K: z.coerce.number().int().min(1).max(10).default(5),
+
   // Đơn hàng (API.md §8.1, §8.4)
   SHIPPING_FEE_INNER: z.coerce.number().int().min(0).default(29000),
   SHIPPING_FEE_OUTER: z.coerce.number().int().min(0).default(39000),
