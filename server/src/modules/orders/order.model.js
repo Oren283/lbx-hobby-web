@@ -35,6 +35,11 @@ const orderSchema = new mongoose.Schema(
     fee: { type: Number, default: 0 },
     total: { type: Number, required: true },
     stockOut: { type: Boolean, default: false }, // (admin) đã trừ kho
+    // (admin) Giao dịch SePay đã thanh toán đơn (API.md §8.12): ghi cùng lúc đơn chuyển sang PAID. source: webhook | reconciliation.
+    transfer: {
+      type: new mongoose.Schema({ transactionId: String, amount: Number, referenceCode: String, at: Date, transactionDate: Date, source: String }, { _id: false }),
+      default: undefined,
+    },
     log: { type: [logSchema], default: [] }, // append-only
     cancelReason: String,
     accessKeyHash: { type: String, select: false }, // sha256 của accessKey cho khách vãng lai
@@ -45,6 +50,7 @@ const orderSchema = new mongoose.Schema(
 
 orderSchema.index({ createdAt: -1 });
 orderSchema.index({ ship: 1, createdAt: -1 });
+orderSchema.index({ payment: 1, paid: 1, ship: 1, createdAt: 1 }); // job hết hạn thanh toán
 orderSchema.index({ "customer.phone": 1 });
 orderSchema.index({ "customer.email": 1 });
 orderSchema.index({ "customer.customerId": 1 });
@@ -61,7 +67,10 @@ orderSchema.methods.toApi = function ({ admin = false } = {}) {
   delete o.accessKeyHash;
   if (o.customer?.customerId) o.customer.customerId = String(o.customer.customerId);
   if (o.storeId) o.storeId = String(o.storeId);
-  if (!admin) delete o.stockOut;
+  if (!admin) {
+    delete o.stockOut;
+    delete o.transfer;
+  }
   return o;
 };
 

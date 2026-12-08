@@ -37,7 +37,7 @@ server/
 │     ├─ categories/         /categories, /admin/categories
 │     ├─ products/           /products, /admin/products
 │     ├─ uploads/            /admin/uploads (Cloudinary)
-│     ├─ orders/             /checkout/quote, /orders, /me/orders, /admin/orders (+ /invoice HTML in), /webhooks/vietqr
+│     ├─ orders/             /checkout/quote, /orders, /me/orders, /admin/orders (+ /invoice HTML in), /webhooks/sepay (sepay.service.js)
 │     │                      (pricing.service: phí ship + mã giảm giá + tồn; order.service: máy trạng thái, thanh toán)
 │     ├─ inventory/          StockMove, hàng đang giữ (held), trừ/hoàn kho theo đơn (§8.2–8.3),
 │     │                      /admin/inventory, /admin/stock-moves, nhập mua (PN), kiểm kho (KK)
@@ -85,14 +85,9 @@ Mỗi lần `audit()` ghi nhật ký cho một thao tác admin, `utils/storefron
 - Có `CLOUDINARY_*` trong `.env`: ảnh lên Cloudinary (bắt buộc ở production).
 - Chưa có (dev): ảnh lưu vào `UPLOAD_DIR` (mặc định `server/uploads/`, đã gitignore) và phục vụ tại `{PUBLIC_URL}/uploads/…` (mặc định `http://localhost:4000`). Xóa ảnh khỏi sản phẩm **không** xóa file trên đĩa hay trên Cloudinary.
 
-## Thử webhook VietQR
+## Thử webhook trong test tự động
 
-Đặt `VIETQR_WEBHOOK_SECRET` trong `.env`, rồi ký raw body bằng HMAC-SHA256 (hex) ở header `X-Signature`:
-
-```js
-const body = JSON.stringify({ transactionId: "FT1", amount: 890000, addInfo: "WEB13532" });
-const sig = crypto.createHmac("sha256", process.env.VIETQR_WEBHOOK_SECRET).update(body).digest("hex");
-```
+`tests/sepay-webhook.test.js` ký payload giống SePay (`sha256=` + HMAC-SHA256 của `"{timestamp}.{body}"`) và kiểm tra: chữ ký sai / quá hạn / secret trống bị từ chối, cùng `id` gửi lại chỉ tác dụng 1 lần, 2 giao dịch song song cho 1 đơn chỉ khớp 1 lần, đúng mã + đúng số tiền thì đơn tự chuyển Đã thanh toán, hết hạn thanh toán, đối soát API, tra cứu của admin, sai số tiền / đơn đã hủy / đã trả / đã có giao dịch khớp trả về `success: false`. Hướng dẫn cấu hình SePay thật: mục **Thanh toán chuyển khoản qua SePay** bên dưới.
 
 ## Test
 
@@ -115,3 +110,9 @@ Firebase console cần: Authentication → Sign-in method → bật **Google**; 
 ## Quên mật khẩu
 
 Ba bước: `POST /auth/forgot-password` gửi mã 6 số qua email (nodemailer, cấu hình `SMTP_*` trong `.env`) → `POST /auth/verify-reset-code` xác thực mã, trả `resetToken` → `POST /auth/reset-password` đổi mật khẩu bằng `resetToken` rồi đăng nhập luôn. Mã hiệu lực 10 phút, sai 5 lần thì hủy, gửi lại sau 60 giây (API.md §8.11). Chưa cấu hình SMTP thì ở dev mã được in ra console của server (`🔑 [dev] Mã đặt lại mật khẩu…`).
+
+## Thanh toán chuyển khoản qua SePay
+
+Hướng dẫn đầy đủ (phương án, cấu hình my.sepay.vn, kiểm thử, go-live): [docs/THANH-TOAN.md](../docs/THANH-TOAN.md). Mã ở `src/modules/payments/` (model, webhook, service, reconciliation, controller, routes, jobs).
+
+Tóm tắt: `POST /api/v1/webhooks/sepay` xác thực HMAC-SHA256, tìm đơn theo mã `WEB…` và, khi chuyển **đúng tổng đơn**, đơn tự chuyển **Đã thanh toán** (API.md §8.12). Đơn VietQR quá `PAYMENT_EXPIRE_MIN` phút chưa có tiền tự hủy. Có `SEPAY_API_TOKEN` thì job đối soát bắt giao dịch lỡ webhook. Admin tra cứu ở **Giao dịch** (`/admin/payments`). Thử nhanh: `npm run sepay:simulate -- WEB13540` (từ chối chạy khi `NODE_ENV=production`).

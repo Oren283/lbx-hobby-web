@@ -2,8 +2,10 @@
 import { Order } from "../orders/order.model.js";
 import { Product } from "../products/product.model.js";
 import { Review } from "../reviews/review.model.js";
+import { vnd } from "../../utils/format.js";
 import { canAccess } from "../../constants/roles.js";
 import { Customer } from "../customers/customer.model.js";
+import { PaymentEvent } from "../payments/payment.model.js";
 
 const TZ = "+07:00";
 const DAY = 24 * 3600 * 1000;
@@ -69,7 +71,7 @@ const NEW_SIGNUP_DAYS = 7;
 
 /** GET /admin/notifications: chỉ những việc vai trò này xử lý được (API.md §7.3). */
 export async function notifications(role) {
-  const [orders, reviews, stock, signups] = await Promise.all([
+  const [orders, reviews, stock, signups, payments, matched] = await Promise.all([
     canAccess(role, "orders") ? Order.find({ ship: "PENDING" }).sort({ createdAt: -1 }).limit(20).select("code customer.name").lean() : [],
     canAccess(role, "reviews") ? Review.find({ status: "PENDING" }).sort({ createdAt: -1 }).limit(20).select("user star").lean() : [],
     canAccess(role, "products") || canAccess(role, "inventory")
@@ -79,11 +81,39 @@ export async function notifications(role) {
     canAccess(role, "customers")
       ? Customer.find({ createdAt: { $gte: new Date(Date.now() - NEW_SIGNUP_DAYS * 86_400_000) } }).sort({ createdAt: -1 }).limit(20).select("name").lean()
       : [],
+    // Tiền vào không khớp đơn (sai số tiền, đơn đã hủy / đã trả, không có mã) trong 7 ngày: cần xem và hoàn tiền
+    canAccess(role, "orders")
+      ? PaymentEvent.find({ result: "IGNORED", transferType: "in", amount: { $gt: 0 }, createdAt: { $gte: new Date(Date.now() - 7 * DAY) } })
+          .sort({ createdAt: -1 })
+          .limit(20)
+          .select("orderCode amount reason")
+          .lean()
+      : [],
+    // Đơn đã có chuyển khoản SePay khớp, chờ nhân viên xác nhận đã thanh toán
+    canAccess(role, "orders")
+      ? Order.find({ payment: "VIETQR", paid: "UNPAID", ship: { $ne: "CANCELLED" }, transfer: { $exists: true } })
+          .sort({ "transfer.at": -1 })
+          .limit(20)
+          .select("code transfer")
+          .lean()
+      : [],
   ]);
   return [
     ...orders.map((o) => ({ kind: "order", key: o.code, msg: `Đơn mới ${o.code} · ${o.customer.name}`, href: `/don-hang/${o.code}` })),
     ...reviews.map((r) => ({ kind: "review", key: `r${r._id}`, msg: `Đánh giá ${r.star}★ chờ duyệt của ${r.user}`, href: "/danh-gia" })),
     ...signups.map((c) => ({ kind: "customer", key: `c${c._id}`, msg: `Khách mới đăng ký: ${c.name}`, href: "/khach-hang?tab=new" })),
+    ...matched.map((o) => ({
+      kind: "payment",
+      key: `m${o.code}`,
+      msg: `Đã nhận chuyển khoản ${vnd(o.transfer.amount)}₫ (${o.code}), chờ xác nhận`,
+      href: `/don-hang/${o.code}`,
+    })),
+    ...payments.map((e) => ({
+      kind: "payment",
+      key: `p${e._id}`,
+      msg: `Chuyển khoản không khớp ${vnd(e.amount)}₫${e.orderCode ? ` (${e.orderCode})` : ""}: ${e.reason}`,
+      href: e.orderCode ? `/don-hang/${e.orderCode}` : "/don-hang",
+    })),
     ...stock.map((p) => ({ kind: "stock", key: p.sku, msg: `${p.stock > 0 ? `Sắp hết (${p.stock})` : "Hết hàng"}: ${p.name}`, href: "/kho-hang" })),
   ];
 }

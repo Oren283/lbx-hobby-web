@@ -21,9 +21,10 @@ type ApiOrder = {
   method: "SHIP" | "PICKUP"; address: string; payment: "VIETQR" | "COD"; paid: string; ship: string;
   carrier?: string; track: string; note: string; promoCode?: string; items: Order["items"];
   discount: number; fee: number; total: number; stockOut?: boolean; log: { t: string; msg: string; by: string }[]; cancelReason?: string;
+  transfer?: { transactionId: string; amount: number; referenceCode?: string; at: string };
 };
 type ApiProduct = {
-  sku: string; slug: string; name: string; brand: string; category: string; price: number; oldPrice?: number | null;
+  sku: string; slug: string; name: string; brand: string; category: string; description?: string; price: number; oldPrice?: number | null;
   cost: number; stock: number; minStock: number; status: string; sold: number; isNew?: boolean; featured?: boolean; images?: string[];
 };
 type ApiCategory = { id: string; slug: string; name: string; parent?: string; image?: string; visible: boolean; showInMenu: boolean };
@@ -58,10 +59,11 @@ const toOrder = (o: ApiOrder): Order => ({
   stockOut: o.stockOut,
   log: o.log.map((l) => ({ ...l, t: fromIso(l.t) })),
   cancelReason: o.cancelReason,
+  ...(o.transfer ? { transfer: { ...o.transfer, at: fromIso(o.transfer.at) } } : {}),
 });
 
 const toProduct = (p: ApiProduct): Product => ({
-  sku: p.sku, slug: p.slug, name: p.name, brand: p.brand, category: p.category,
+  sku: p.sku, slug: p.slug, name: p.name, brand: p.brand, category: p.category, description: p.description ?? "",
   price: p.price, oldPrice: p.oldPrice ?? undefined, cost: p.cost, stock: p.stock, minStock: p.minStock,
   status: PRODUCT_STATUS_FROM_API[p.status], sold: p.sold, isNew: p.isNew, featured: p.featured, images: p.images ?? [],
 });
@@ -139,7 +141,7 @@ export const exportOrders = (filters: { ship?: ShipStatus; paid?: PayStatus; q?:
 
 export type ProductInput = {
   sku: string; name: string; brand: string; category: string; price: number; oldPrice: number | null;
-  cost: number; minStock: number; status: ProductStatus; isNew?: boolean; featured?: boolean; stock?: number; images: string[];
+  cost: number; minStock: number; status: ProductStatus; isNew?: boolean; featured?: boolean; stock?: number; images: string[]; description?: string;
 };
 export async function saveProduct(input: ProductInput, origSku: string | null) {
   const { status, stock, sku, ...rest } = input;

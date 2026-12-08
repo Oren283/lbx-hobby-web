@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  Bell, ExternalLink, FolderTree, LayoutDashboard, LogOut, Menu, Moon, Newspaper, Package, Receipt, ScrollText,
+  Bell, ExternalLink, Landmark, FolderTree, LayoutDashboard, LogOut, Menu, Moon, Newspaper, Package, Receipt, ScrollText,
   RefreshCw, Search, ShieldCheck, Star, Store, Sun, TicketPercent, Truck, Users, Warehouse, type LucideIcon, Bot,
 } from "lucide-react";
 import { ROLES, type AdminPage } from "@/lib/data";
@@ -16,6 +16,7 @@ import { Assistant } from "./Assistant";
 const NAV: [AdminPage, string, LucideIcon][] = [
   ["dashboard", "Tổng quan", LayoutDashboard],
   ["orders", "Đơn hàng", Receipt],
+  ["payments", "Giao dịch", Landmark],
   ["products", "Sản phẩm", Package],
   ["categories", "Danh mục", FolderTree],
   ["inventory", "Kho hàng", Warehouse],

@@ -42,7 +42,7 @@ const google = async (token) => request(app).post("/api/v1/auth/google").send({ 
 describe("đăng nhập Google (cần MongoDB)", { skip: !dbOk && "không kết nối được MongoDB" }, () => {
   before(async () => {
     await mongoose.connection.db.dropDatabase();
-    await Customer.init();
+    await Customer.createIndexes(); // dropDatabase xóa cả index unique email / googleUid
   });
   after(async () => {
     await mongoose.connection.db.dropDatabase();

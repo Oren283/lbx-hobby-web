@@ -25,6 +25,7 @@ export const ERRORS = {
   RATE_LIMITED: [429, "Bạn thao tác quá nhanh, vui lòng thử lại sau."],
   CHAT_QUOTA: [429, "LBX Bot đã hết lượt hỏi hôm nay. Bạn quay lại ngày mai, hoặc gọi hotline / nhắn Zalo 0326186094 nhé."],
   AI_UNAVAILABLE: [503, "Trợ lý AI đang bận, vui lòng thử lại sau."],
+  PAYMENT_RECONCILE_OFF: [503, "Chưa cấu hình SEPAY_API_TOKEN nên chưa đối soát được."],
   INTERNAL: [500, "Có lỗi xảy ra, vui lòng thử lại."],
 };
 

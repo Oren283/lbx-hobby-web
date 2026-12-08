@@ -100,7 +100,7 @@ The API uses **English uppercase codes**, and the UI shows Vietnamese labels. Th
 |---|---|
 | `ShipStatus` | `PENDING` Chờ xác nhận · `PROCESSING` Đang xử lý · `SHIPPING` Đang giao · `DELIVERED` Đã giao hàng · `CANCELLED` Đã hủy |
 | `PayStatus` | `UNPAID` Chờ thanh toán · `PAID` Đã thanh toán · `REFUNDED` Hoàn tiền |
-| `PaymentMethod` | `VIETQR` Thanh toán qua Techcombank VietQR Pro · `COD` Thanh toán khi nhận hàng (COD) |
+| `PaymentMethod` | `VIETQR` Chuyển khoản ngân hàng qua SePay (quét mã QR, tự động xác nhận) · `COD` Thanh toán khi nhận hàng (COD) |
 | `DeliveryMethod` | `SHIP` Ship tận nơi · `PICKUP` Nhận tại cửa hàng |
 | `ProductStatus` | `ACTIVE` Đang bán · `HIDDEN` Ẩn · `DISCONTINUED` Ngừng bán |
 | `ReviewStatus` | `PENDING` Chờ duyệt · `APPROVED` Đã duyệt · `HIDDEN` Ẩn |
@@ -141,7 +141,7 @@ Each model shows its MongoDB collection and the JSON shape the API returns. Fiel
   price: number;            // VND
   oldPrice?: number;        // strike-through price, > price
   images: string[];         // absolute URLs; [] → UI shows placeholder
-  description?: string;     // HTML or markdown
+  description?: string;     // plain text, line breaks kept
   isNew: boolean;           // "Hàng mới về"
   featured: boolean;        // home page carousel
   isPreorder: boolean;      // "[ HÀNG ORDER ]" (today derived from the name; store it explicitly)
@@ -192,11 +192,12 @@ Categories form a tree of up to 5 levels (`parent` absent = root). The storefron
   fee: number;              // shipping fee
   total: number;            // max(0, subtotal − discount) + fee
   stockOut: boolean;        // (admin) stock already deducted for this order
+  transfer?: { transactionId: string; amount: number; referenceCode?: string; at: string }; // (admin) SePay transfer matched to this order (§8.12), waiting for / used by staff confirmation
   log: { t: string; msg: string; by: string }[];  // timeline, append-only
   cancelReason?: string;
 }
 ```
-The storefront receives the same shape without `stockOut`. `log` entries authored by staff show only the staff member's display name.
+The storefront receives the same shape without `stockOut` and `transfer`. `log` entries authored by staff show only the staff member's display name.
 
 ### 2.4 Customer: `customers`
 
@@ -313,6 +314,7 @@ Permissions are keyed by **admin page** (`AdminPage`). This matrix must match `R
 |---|:-:|:-:|:-:|:-:|:-:|
 | `dashboard` | ✓ | ✓ | ✓ | | |
 | `orders` | ✓ | ✓ | ✓ | ✓ | |
+| `payments` | ✓ | ✓ | ✓ | | |
 | `products` | ✓ | ✓ | | ✓ | |
 | `categories` | ✓ | ✓ | | ✓ | |
 | `inventory` | ✓ | ✓ | | ✓ | |
@@ -569,15 +571,18 @@ Wishlist for guests: the UI keeps it in localStorage. After login, the client sh
 
 ### 6.7 Payment webhook (server-to-server)
 
-#### `POST /webhooks/vietqr`
-This is called by the bank or payment gateway, not by the frontends.
+#### `POST /webhooks/sepay`
+SePay reports a transfer into the shop's bank account (webhook with **Dùng để xác thực thanh toán** on, JSON body, HMAC-SHA256 auth). Payload ([SePay docs](https://developer.sepay.vn/vi/sepay-webhooks/tich-hop-webhook#payload)):
 ```json
-// request (X-Signature: hex HMAC-SHA256 of the raw request body, key = env VIETQR_WEBHOOK_SECRET)
-{ "transactionId": "FT26335123456", "amount": 949000, "addInfo": "WEB13532 chuyen khoan" }
+{ "id": 92704, "gateway": "MBBank", "transactionDate": "2026-12-03 11:08:33", "accountNumber": "0123456789", "subAccount": "",
+  "code": "WEB13532", "content": "WEB13532 chuyen tien", "transferType": "in", "transferAmount": 939000, "accumulated": 0,
+  "referenceCode": "FT26337000001", "description": "" }
 ```
-Errors: `401 UNAUTHENTICATED` (missing or wrong signature, or no secret configured), `400 VALIDATION_ERROR`. Each `transactionId` is stored in `payment_events` (unique), so a repeated delivery returns `200 { ok: true }` without changing anything. The order code is the first `WEB\d+` match in `addInfo`.
-
-Verify the HMAC signature header (`X-Signature`, secret in env), then match on `addInfo` = order code and the amount. If `amount ≥ total` and the order is `UNPAID`, set it to `PAID`, append `"VietQR: nhận {amount}₫"` by `"Webhook"`, and write an audit entry. The endpoint must be idempotent on the provider's transaction id. Respond `200 { "ok": true }`.
+- **Auth**: `X-SePay-Signature: sha256=<hex>` = HMAC-SHA256 of `"{X-SePay-Timestamp}.{raw body}"` with `SEPAY_WEBHOOK_SECRET`, compared in constant time; the timestamp must be within 5 minutes. Missing, wrong or stale → `401 { success: false }`. An empty secret rejects every request.
+- **Matching** (§8.12): the order is found only by `code` (SePay's payment-code recognition, structure prefix `WEB` + digits), case-insensitive. Never by amount or by parsing `content`.
+- **Auto-confirm.** A transfer that matches an order (§8.12) sets `paid = PAID` and records `order.transfer` in the same conditional update. Only SePay, authenticated by signature or API token, can do this; the browser and the QR scan never do.
+- **Reply** is the verdict SePay shows as **Xác thực tự động**: `200 { "success": true }` only when this transaction was matched to an order (`MATCHED`); `200 { "success": false }` when it matched nothing (no code, unknown order, wrong amount, order already paid, cancelled or already holding a matched transfer, not a VietQR order, money out, account not the shop's): stored for staff review / refund, not retried. Same `id` again → the verdict stored the first time. `400` for a malformed payload after a valid signature. A database error → `5xx`, so SePay retries.
+- On `MATCHED`: the order log gets `"SePay: nhận {amount}₫ (SePay #{id}), tự động xác nhận đã thanh toán"` by `"Webhook"` (`"Đối soát"` when found by reconciliation), and one audit entry "Nhận chuyển khoản". On a mismatch with a known order, the order log gets `"Chuyển khoản không khớp: …"`.
 
 ### 6.8 AI chat (LBX Bot)
 
@@ -648,7 +653,7 @@ Revenue counts orders with `ship ≠ CANCELLED`, grouped by the VN calendar day 
 ### 7.3 Notifications
 
 #### `GET /admin/notifications`. Perm: profile
-This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), pending reviews (`reviews`), `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`), and customer accounts created in the last 7 days (`customers`, kind `customer`, href `/khach-hang?tab=new`). Up to 20 of each:
+This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), pending reviews (`reviews`), `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`), customer accounts created in the last 7 days (`customers`, kind `customer`, href `/khach-hang?tab=new`), matched SePay transfers waiting for staff to confirm the payment (`orders`, kind `payment`, `"Đã nhận chuyển khoản {amount}₫ ({code}), chờ xác nhận"`, href to the order), and incoming transfers from the last 7 days that matched no order (`orders`, kind `payment`, href to the order when the code is known: these need a refund or a manual check). Up to 20 of each:
 ```json
 { "data": [ { "kind": "order", "key": "WEB13531", "msg": "Đơn mới WEB13531 · Hoàng Long", "href": "/don-hang/WEB13531" },
             { "kind": "review", "key": "r3", "msg": "Đánh giá 5★ chờ duyệt của Đỗ Nam", "href": "/danh-gia" },
@@ -681,7 +686,17 @@ Every one of these returns the updated `{ data: Order }`. Log messages, with the
 | REFUNDED | `Hoàn tiền {total}₫` | Cập nhật thanh toán |
 | note | `Ghi chú: {note}` | Ghi chú đơn |
 
-Payment rules: `UNPAID → PAID` only while `ship ≠ CANCELLED`. `PAID → REFUNDED` only when `ship === CANCELLED`. Anything else returns `409 INVALID_TRANSITION`.
+Payment rules: `UNPAID → PAID` only while `ship ≠ CANCELLED` (with a matched SePay transfer the log line becomes `Xác nhận đã thu {total}₫ (chuyển khoản SePay #{id})`). `PAID → REFUNDED` only when `ship === CANCELLED`; `UNPAID → REFUNDED` only when `ship === CANCELLED` and the order holds a matched `transfer` (§8.12). Anything else returns `409 INVALID_TRANSITION`.
+
+### 7.4b Payments (transaction lookup)
+
+Page `payments` (owner, manager, sales). Read-only except reconciliation.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/admin/payments` | Paged, newest first. Query `q` (order code, transaction id, bank reference), `result` (`MATCHED,IGNORED,RECEIVED`), `source` (`webhook,reconciliation`), `from`, `to`. `meta.counts` per result, `meta.reconciliation` (token configured). Items: `{ id, transactionId, source, result, reason?, orderCode?, amount, gateway?, accountNumber (masked ••••1234), referenceCode?, transactionDate?, createdAt }` |
+| GET | `/admin/payments/:transactionId` | One transaction plus `order { code, total, paid, ship, createdAt }`; `raw` (original payload) only for owner and manager. `404 NOT_FOUND` |
+| POST | `/admin/payments/reconcile` | Body `{ code? }`. With `code`: look that order up in SePay (`q=code`, exact `code` match); without: read every new transaction. Returns `{ fetched, matched, ignored, known }`. `503 PAYMENT_RECONCILE_OFF` without `SEPAY_API_TOKEN`. Audited as "Đối soát thanh toán" |
 
 ### 7.5 Products
 
@@ -944,6 +959,19 @@ The storefront caches catalog reads for 60s (ISR), tagged `products`, `categorie
 - 5 wrong codes at the verify step delete the code; the customer must request a new one. A failed send deletes the code so the customer can retry at once.
 - Without SMTP (`SMTP_HOST` empty) outside production, the server prints the code to its console so the flow can be tested locally.
 - A successful reset sets the password (also for Google accounts without one), revokes all refresh tokens and starts a new session.
+
+### 8.12 Bank transfers (SePay)
+
+- Payment code = the order code (`WEB` + digits). The QR (`paymentInfo.vietqr.qrUrl`, `https://vietqr.app/img?acc&bank&amount&des&holder&store&template=compact&showinfo=true`) is built on the server from the order, with `des` = the code and `amount` = `total` (`holder` = `VIETQR_ACCOUNT_NAME`, `store` = `VIETQR_STORE`, display only). On my.sepay.vn, **Công ty → Cấu hình chung → Cấu trúc mã thanh toán** must have an active structure: prefix `WEB`, **Số nguyên**, length range covering the order numbers (e.g. 1–10); set it in Test mode and on live separately.
+- **Automatic confirmation.** A matching transfer (exact `total`) sets `paid = PAID` and `order.transfer` (`transactionId`, `amount`, `referenceCode`, `at`, `transactionDate`, `source` = `webhook` | `reconciliation`) in one conditional update. Staff can still refund (`PAID → REFUNDED` after cancel, §7.4) and set payment by hand for transfers that never matched.
+- **Exact amount only**: one transfer equal to `total` matches the order. Under- or over-payment is stored as `IGNORED` with the reason, for a refund or a manual decision; staff can still set the payment by hand (§7.4).
+- Money for a cancelled or already-paid order, or a second transfer for an order that already holds a matched one, is never applied: `IGNORED`, refund list (bell, order log). Nothing ships.
+- Every transaction is stored once in `payment_events` (`transactionId` = SePay `id`, unique) with `result` `RECEIVED` → `MATCHED` | `IGNORED`, `reason`, `orderCode`, `amount`, `referenceCode`, `transactionDate` (Vietnam time converted to UTC) and the raw payload (restricted). An event left in `RECEIVED` (crash mid-way) is finished by the next delivery of the same `id`.
+- The match is one conditional update (`code`, `payment: VIETQR`, `paid: UNPAID`, not cancelled, `total = transferAmount`, no `transfer` yet), so retries, replays and two transfers at once match an order once.
+- Only transfers into `VIETQR_ACCOUNT` or an account / VA in `SEPAY_ACCOUNTS` count.
+- The QR shows only in the checkout modal, with `paymentInfo.vietqr.expiresAt` (= `createdAt` + `PAYMENT_EXPIRE_MIN`, default 30; 0 = never). Once expired the QR is no longer returned. The order success page polls `GET /orders/:code` every 3 s while the order is unpaid (stops when paid, when the tab is hidden, or after 15 minutes). The browser never calls SePay.
+- **Expiry / failure.** A job (every `PAYMENT_JOB_MIN`, default 5) cancels `VIETQR` orders that are `UNPAID`, `PENDING`, have no `transfer` and are older than `PAYMENT_EXPIRE_MIN` (`cancelReason` "Hết hạn thanh toán", log by "Hệ thống"). It is one conditional update, so it cannot cancel an order the webhook just paid. Money arriving later is `IGNORED` ("Đơn đã hủy, cần hoàn tiền"). Wrong amount, no code, wrong account, duplicate payment are `IGNORED` with a reason (a failed payment, shown as **Thất bại** in SePay).
+- **Reconciliation** (needs `SEPAY_API_TOKEN`; off when empty): every `SEPAY_RECONCILE_MIN` (default 15) and on demand, `GET {SEPAY_API_BASE}/transactions?transfer_type=in&transaction_date_sort=asc&since_id=…` (cursor in `payment_sync`) is read to the end. Each row goes through the same match as the webhook with `source = reconciliation`, stored once by `apiId` (the API `id` is a UUID, not the webhook's integer `id`). A row already handled by the webhook (same amount, bank time and reference) is only linked to it; a webhook arriving after reconciliation for the same transfer replies `success: true` and applies nothing twice.
 
 ### 8.14 LBX Bot safety
 

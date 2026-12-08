@@ -145,7 +145,7 @@ export default function CheckoutPage() {
     const { order, vietqr } = r.placed;
     if (pay === "VIETQR" && vietqr) {
       setQrOrder({ code: order.code, total: order.total, vietqr });
-      setLeft(900);
+      setLeft(vietqr.expiresAt ? Math.max(0, Math.round((Date.parse(vietqr.expiresAt) - Date.now()) / 1000)) : 900);
     } else router.push(`/dat-hang-thanh-cong/${order.code}`);
   };
   // Đơn đã tạo trên server: đóng QR hay bấm "đã chuyển khoản" đều sang trang thành công (QR vẫn hiện ở đó)
@@ -260,13 +260,14 @@ export default function CheckoutPage() {
               <h3 className="text-lg font-medium">Quét mã để thanh toán</h3>
               <button onClick={finish} aria-label="Đóng"><X size={20} /></button>
             </div>
-            <img src={qrOrder.vietqr.qrUrl} alt={`Mã VietQR thanh toán đơn ${qrOrder.code}`} width={240} height={240} className="mx-auto my-4 rounded border border-co-border" />
+            <img src={qrOrder.vietqr.qrUrl} alt={`Mã QR chuyển khoản đơn ${qrOrder.code}`} width={240} height={240} className="mx-auto my-4 rounded border border-co-border" />
             <p className="text-sm text-co-ink-2">Số tiền: <b className="text-co-blue">{vnd(qrOrder.total)}</b></p>
             <p className="mt-1 flex items-center justify-center gap-1 text-sm text-co-ink-2">
               Nội dung: <b>{qrOrder.code}</b>
               <button onClick={() => navigator.clipboard?.writeText(qrOrder.code)} aria-label="Sao chép"><Copy size={14} /></button>
             </p>
-            <p className="mt-3 text-xs text-co-label">Mã QR hết hạn sau {String(Math.floor(left / 60)).padStart(2, "0")}:{String(left % 60).padStart(2, "0")}. Hệ thống tự xác nhận khi nhận được tiền (webhook).</p>
+            <p className="mt-1 text-xs text-co-label">{qrOrder.vietqr.accountName} · {qrOrder.vietqr.account}</p>
+            <p className="mt-3 text-xs text-co-label">Mã QR hết hạn sau {String(Math.floor(left / 60)).padStart(2, "0")}:{String(left % 60).padStart(2, "0")}. Chuyển <b>đúng số tiền</b> và <b>giữ nguyên nội dung</b>. Hệ thống tự xác nhận khi nhận được tiền; quá hạn đơn sẽ tự hủy.</p>
             <button onClick={finish} className="mt-5 h-11 w-full rounded bg-co-btn text-sm font-medium text-white">Tôi đã chuyển khoản</button>
           </div>
         </div>

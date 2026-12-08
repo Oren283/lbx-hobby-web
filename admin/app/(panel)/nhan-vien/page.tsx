@@ -6,7 +6,7 @@ import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, Field, Modal, PageHead, Table, inputCls } from "@/components/ui";
 
 const PAGE_LABEL: Record<AdminPage, string> = {
-  dashboard: "Tổng quan", orders: "Đơn hàng", products: "Sản phẩm", categories: "Danh mục", inventory: "Kho hàng", suppliers: "Nhà cung cấp",
+  dashboard: "Tổng quan", orders: "Đơn hàng", payments: "Giao dịch", products: "Sản phẩm", categories: "Danh mục", inventory: "Kho hàng", suppliers: "Nhà cung cấp",
   news: "Tin tức", customers: "Khách hàng", reviews: "Đánh giá", stores: "Cửa hàng", promos: "Khuyến mãi", staff: "Nhân viên", audit: "Nhật ký", chatbot: "Chatbot AI", profile: "Hồ sơ",
 };
 

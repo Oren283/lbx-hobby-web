@@ -13,6 +13,7 @@ export type Product = {
   name: string;
   brand: string;
   category: string; // slug của danh mục lá
+  description?: string;
   price: number;
   oldPrice?: number;
   cost: number;
@@ -52,6 +53,8 @@ export type Order = {
   stockOut?: boolean;
   log: OrderLog[];
   cancelReason?: string;
+  /** Giao dịch SePay khớp đơn (API.md §8.12): tiền đã về, chờ nhân viên xác nhận. */
+  transfer?: { transactionId: string; amount: number; referenceCode?: string; at: string };
 };
 
 export type Promo = {
@@ -114,19 +117,19 @@ export function flattenCategories(cats: Category[]): { c: Category; depth: numbe
   return out;
 }
 
-export const PAYMENT_LABEL = { VIETQR: "Thanh toán qua Techcombank VietQR Pro", COD: "Thanh toán khi nhận hàng (COD)" } as const;
+export const PAYMENT_LABEL = { VIETQR: "Chuyển khoản ngân hàng qua SePay (quét mã QR, tự động xác nhận)", COD: "Thanh toán khi nhận hàng (COD)" } as const;
 export const METHOD_LABEL = { SHIP: "Ship tận nơi ( Toàn quốc)", PICKUP: "Nhận tại cửa hàng" } as const;
 
 /* ───────────── Phân quyền admin ───────────── */
 export type Role = "owner" | "manager" | "sales" | "warehouse" | "editor";
 export type AdminPage =
-  | "dashboard" | "orders" | "products" | "categories" | "inventory" | "suppliers" | "news"
+  | "dashboard" | "orders" | "payments" | "products" | "categories" | "inventory" | "suppliers" | "news"
   | "customers" | "reviews" | "stores" | "promos" | "staff" | "audit" | "chatbot" | "profile";
 
 export const ROLES: Record<Role, { label: string; pages: AdminPage[] }> = {
-  owner: { label: "Chủ shop", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "staff", "audit", "chatbot", "profile"] },
-  manager: { label: "Quản lý", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "audit", "chatbot", "profile"] },
-  sales: { label: "Nhân viên bán hàng", pages: ["dashboard", "orders", "customers", "reviews", "promos", "profile"] },
+  owner: { label: "Chủ shop", pages: ["dashboard", "orders", "payments", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "staff", "audit", "chatbot", "profile"] },
+  manager: { label: "Quản lý", pages: ["dashboard", "orders", "payments", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "audit", "chatbot", "profile"] },
+  sales: { label: "Nhân viên bán hàng", pages: ["dashboard", "orders", "payments", "customers", "reviews", "promos", "profile"] },
   warehouse: { label: "Kho / giao hàng", pages: ["orders", "products", "categories", "inventory", "suppliers", "profile"] },
   editor: { label: "Biên tập tin tức", pages: ["news", "stores", "profile"] },
 };
@@ -152,7 +155,7 @@ export type Dashboard = {
 };
 
 /** GET /admin/notifications (API.md §7.3). */
-export type Notice = { kind: "order" | "review" | "stock" | "customer"; key: string; msg: string; href: string };
+export type Notice = { kind: "order" | "review" | "stock" | "customer" | "payment"; key: string; msg: string; href: string };
 /** Màu badge theo nhãn trạng thái (admin) */
 export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
   "Chờ xác nhận": "warn", "Đang xử lý": "info", "Đang giao": "info", "Đã giao hàng": "ok", "Đã hủy": "bad",

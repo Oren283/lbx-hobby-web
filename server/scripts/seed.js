@@ -9,7 +9,7 @@ import { RefreshToken } from "../src/modules/auth/refreshToken.model.js";
 import { Store } from "../src/modules/stores/store.model.js";
 import { Promo } from "../src/modules/promos/promo.model.js";
 import { Order } from "../src/modules/orders/order.model.js";
-import { PaymentEvent } from "../src/modules/orders/paymentEvent.model.js";
+import { PaymentEvent } from "../src/modules/payments/payment.model.js";
 import { StockMove } from "../src/modules/inventory/stockMove.model.js";
 import { Counter } from "../src/modules/counters/counter.service.js";
 import { AuditLog } from "../src/modules/audit/auditLog.model.js";

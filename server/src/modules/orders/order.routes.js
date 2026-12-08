@@ -219,28 +219,3 @@ adminRouter.post("/:code/status", validate({ params: v.codeParams, body: v.statu
 adminRouter.post("/:code/payment", moneyRoles, validate({ params: v.codeParams, body: v.paymentBody }), ctrl.setPayment);
 adminRouter.post("/:code/cancel", moneyRoles, validate({ params: v.codeParams, body: v.staffCancelBody }), ctrl.cancel);
 adminRouter.post("/:code/notes", validate({ params: v.codeParams, body: v.noteBody }), ctrl.addNote);
-
-/* ───── /webhooks (API.md §6.7) ───── */
-export const webhookRouter = Router();
-
-/**
- * @openapi
- * /webhooks/vietqr:
- *   post:
- *     tags: [Webhook]
- *     summary: Ngân hàng báo đã nhận chuyển khoản (ký HMAC-SHA256 ở header X-Signature)
- *     parameters: [{ in: header, name: X-Signature, required: true, schema: { type: string } }]
- *     requestBody:
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               transactionId: { type: string }
- *               amount: { type: integer }
- *               addInfo: { type: string, example: WEB13532 }
- *     responses:
- *       200: { description: "{ ok: true }" }
- *       401: { description: Chữ ký sai }
- */
-webhookRouter.post("/vietqr", ctrl.vietqrWebhook);
