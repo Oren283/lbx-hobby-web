@@ -45,7 +45,7 @@ Route groups:
 | `/auth/*`, `/me/*` | client | customer JWT |
 | everything else without `/admin` (`/products`, `/orders`, …) | client | public, optional customer JWT |
 | `/admin/*` | admin | staff JWT + role permission |
-| `/webhooks/*` | payment provider (server-to-server) | signature |
+| `/webhooks/*` | payment provider (server-to-server) | signature (VietQR HMAC header, VNPay `vnp_SecureHash`) |
 
 ### 1.2 Format
 
@@ -100,7 +100,7 @@ The API uses **English uppercase codes**, and the UI shows Vietnamese labels. Th
 |---|---|
 | `ShipStatus` | `PENDING` Chờ xác nhận · `PROCESSING` Đang xử lý · `SHIPPING` Đang giao · `DELIVERED` Đã giao hàng · `CANCELLED` Đã hủy |
 | `PayStatus` | `UNPAID` Chờ thanh toán · `PAID` Đã thanh toán · `REFUNDED` Hoàn tiền |
-| `PaymentMethod` | `VIETQR` Thanh toán qua Techcombank VietQR Pro · `COD` Thanh toán khi nhận hàng (COD) |
+| `PaymentMethod` | `VIETQR` Thanh toán qua Techcombank VietQR Pro · `VNPAY` Thanh toán qua VNPay · `COD` Thanh toán khi nhận hàng (COD) |
 | `DeliveryMethod` | `SHIP` Ship tận nơi · `PICKUP` Nhận tại cửa hàng |
 | `ProductStatus` | `ACTIVE` Đang bán · `HIDDEN` Ẩn · `DISCONTINUED` Ngừng bán |
 | `ReviewStatus` | `PENDING` Chờ duyệt · `APPROVED` Đã duyệt · `HIDDEN` Ẩn |
@@ -179,7 +179,7 @@ Categories form a tree of up to 5 levels (`parent` absent = root). The storefron
   address: string;          // full text address when SHIP, "" when PICKUP
   province: string;         // when SHIP, used for shipping fee
   storeId?: string;         // when PICKUP
-  payment: "VIETQR" | "COD";
+  payment: "VIETQR" | "VNPAY" | "COD";
   paid: PayStatus;
   ship: ShipStatus;
   carrier?: string;         // "GHN" | "GHTK" | "Viettel Post" | "J&T"
@@ -387,6 +387,7 @@ Every non-2xx response has this shape:
 | 422 | `ORDER_NOT_CANCELLABLE` | customer cancels after PENDING | Đơn hàng đã được xử lý, không thể hủy. |
 | 429 | `RATE_LIMITED` | | Bạn thao tác quá nhanh, vui lòng thử lại sau. |
 | 429 | `CHAT_QUOTA` | LBX Bot daily limit reached (per IP or shop token budget) | LBX Bot đã hết lượt hỏi hôm nay. Bạn quay lại ngày mai, hoặc gọi hotline / nhắn Zalo 0326186094 nhé. |
+| 503 | `PAYMENT_UNAVAILABLE` | `payment: "VNPAY"` while `VNPAY_TMN_CODE` / `VNPAY_HASH_SECRET` are not set | Thanh toán VNPay đang tạm ngưng, vui lòng chọn phương thức khác. |
 | 503 | `AI_UNAVAILABLE` | AI chat has no key or Gemini fails | Trợ lý AI đang bận, vui lòng thử lại sau. |
 | 500 | `INTERNAL` | unexpected | Có lỗi xảy ra, vui lòng thử lại. |
 
@@ -537,7 +538,7 @@ Guest checkout is allowed. When a customer token is sent, the order is linked to
   "note": "Gọi trước khi giao"
 }
 ```
-→ `201 { data: Order & { accessKey: string, paymentInfo?: { vietqr: { bin, account, accountName, amount, addInfo, qrUrl } } } }`
+→ `201 { data: Order & { accessKey: string, paymentInfo?: { vietqr?: { bin, account, accountName, amount, addInfo, qrUrl }, vnpay?: { payUrl } } } }`
 
 `paymentInfo` is a separate field because `Order.payment` is already the method code (`"VIETQR"`/`"COD"`). It is present while the order is `VIETQR`, `UNPAID` and not `CANCELLED`, on this response and on every storefront order read (`GET /orders/:code`, `/me/orders/:code`), so the success page can redraw the QR after a reload.
 
@@ -545,10 +546,18 @@ Guest checkout is allowed. When a customer token is sent, the order is linked to
 - Do everything in **one MongoDB transaction**: re-validate stock and promo, compute totals, allocate the order code, insert the order with `ship: PENDING`, `paid: UNPAID`, and log `"Đơn hàng được tạo từ website"` by `"Hệ thống"`, then increment `promo.used`. Stock is **not** deducted here. It becomes "held" (§8.3).
 - `accessKey` is a random 32-char token stored hashed on the order. It lets guests open the success page and look the order up later.
 - VietQR: `qrUrl = https://img.vietqr.io/image/{bin}-{account}-compact2.png?amount={total}&addInfo={code}&accountName=…`. The bank details come from server env, replacing the hard-coded `BANK` in `client/app/thanh-toan/page.tsx`.
+- VNPay: `paymentInfo.vnpay.payUrl` is returned **only on this response** (a signed URL that expires after 15 minutes, see §8.15). The checkout sends the browser to it right away. Without VNPay config, `payment: "VNPAY"` returns `503 PAYMENT_UNAVAILABLE` before anything is created.
 - Validation: `items` 1–50 lines and `qty` ≥ 1. `customer.name`, `phone` (VN) and `email` are required. `province` and `address` are required when `SHIP`, and `storeId` (an OPEN store) is required when `PICKUP`. `note` ≤ 500 chars.
 
 #### `GET /orders/:code`. Auth: optional
 Used by `/dat-hang-thanh-cong/[code]`. Requires **either** `?key=<accessKey>` **or** a customer token that owns the order. Otherwise returns `404`, never `403`, so order codes can't be enumerated. → `{ data: Order }`.
+
+#### `POST /orders/:code/vnpay`. Auth: optional
+Same access rule as `GET /orders/:code` (`?key=` or owner token, otherwise `404`). Returns a fresh `{ data: { payUrl } }` so the customer can pay again after cancelling or timing out on VNPay. `409 INVALID_TRANSITION` unless the order is `VNPAY`, `UNPAID` and not `CANCELLED`. `503 PAYMENT_UNAVAILABLE` without VNPay config.
+
+#### `GET /orders/vnpay-return`. Auth: —
+VNPay sends the browser back to `{VNPAY_RETURN_URL}/{code}?vnp_…` (the storefront success page). That page forwards the `vnp_*` query here unchanged. The server checks `vnp_SecureHash`, then records the result exactly like the IPN (§6.7, §8.15), because the IPN can't reach a local server.
+→ `{ data: { code, paid: boolean, message } }`. `message` explains a failure in Vietnamese (from `vnp_ResponseCode`, e.g. `24` "Bạn đã hủy giao dịch."). Errors: `400 BAD_REQUEST` (bad signature), `404 NOT_FOUND` (no order for `vnp_TxnRef`).
 
 ### 6.6 My orders and wishlist
 
@@ -578,6 +587,20 @@ This is called by the bank or payment gateway, not by the frontends.
 Errors: `401 UNAUTHENTICATED` (missing or wrong signature, or no secret configured), `400 VALIDATION_ERROR`. Each `transactionId` is stored in `payment_events` (unique), so a repeated delivery returns `200 { ok: true }` without changing anything. The order code is the first `WEB\d+` match in `addInfo`.
 
 Verify the HMAC signature header (`X-Signature`, secret in env), then match on `addInfo` = order code and the amount. If `amount ≥ total` and the order is `UNPAID`, set it to `PAID`, append `"VietQR: nhận {amount}₫"` by `"Webhook"`, and write an audit entry. The endpoint must be idempotent on the provider's transaction id. Respond `200 { "ok": true }`.
+
+#### `GET /webhooks/vnpay/ipn`
+VNPay's IPN call (query `vnp_*`, signed with HMAC-SHA512 over the sorted, URL-encoded params, key = env `VNPAY_HASH_SECRET`). The reply is **not** wrapped in the usual envelope; VNPay expects `200 { "RspCode", "Message" }`:
+
+| RspCode | When |
+|---|---|
+| `00` | recorded (paid, or a failed payment acknowledged) |
+| `01` | no order for `vnp_TxnRef` |
+| `02` | order already paid |
+| `04` | `vnp_Amount / 100` ≠ order total, or the order is not `VNPAY` |
+| `97` | bad signature |
+| `99` | unexpected error |
+
+On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ · GD {vnp_TransactionNo} · {vnp_BankCode}"` by `"VNPay"`, and an audit entry is written by `"VNPay"`. Register `{server}/api/v1/webhooks/vnpay/ipn` as the IPN URL in the VNPay merchant portal.
 
 ### 6.8 AI chat (LBX Bot)
 
@@ -953,6 +976,16 @@ The storefront caches catalog reads for 60s (ISR), tagged `products`, `categorie
 4. Retrieval only passes chunks at or above `minScore`; the prompt tells the bot to say it has no information, and offer the hotline, instead of guessing.
 5. Failures degrade, they don't break: retrieval failing → answer with tools only; conversation or usage logging failing → still answer; Gemini failing → `503 AI_UNAVAILABLE`.
 
+### 8.15 VNPay
+
+- Config: `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_URL` (sandbox `https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html`), `VNPAY_RETURN_URL` (storefront `/dat-hang-thanh-cong`; the server appends `/{code}`). Empty code or secret turns VNPay off.
+- Each payment attempt gets its own `vnp_TxnRef = {code}T{epoch ms}` (VNPay rejects a reused ref). The server reads the order code back from it.
+- `vnp_Amount = total × 100`, `vnp_CreateDate` / `vnp_ExpireDate` in GMT+7 (`yyyyMMddHHmmss`, expiry +15 minutes), `vnp_Version 2.1.0`, `vnp_Locale vn`, `vnp_OrderType other`, `vnp_IpAddr` the client IP (IPv4; `::1` sent as `127.0.0.1`).
+- Paid means `vnp_ResponseCode = "00"` **and** `vnp_TransactionStatus = "00"` and the amount equals the order total. A failed payment changes nothing: the order stays `UNPAID` and can be paid again (`POST /orders/:code/vnpay`).
+- Return URL and IPN share one handler and are idempotent: each `vnp_TransactionNo` is stored in `payment_events` (`provider: "vnpay"`, `transactionId: "vnpay:{no}"`, unique), so whichever arrives second is a no-op.
+- Money that arrives for a `CANCELLED` order still sets `PAID` (log says "đơn đã hủy, cần hoàn tiền"), so staff can refund it with the existing `PAID → REFUNDED` action.
+- Stock is not touched by payment (§8.2, §8.3).
+
 ## 9. Frontend integration map
 
 Use this to replace the mock store actions one by one. The context interfaces stay the same.
@@ -973,7 +1006,9 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | `stockOf(sku)` | `available` from the product payloads |
 | `orders` | `GET /me/orders` |
 | `findOrder(code)` | `GET /me/orders/:code`, or `GET /orders/:code?key=` for guests (store the `accessKey` from `POST /orders` in localStorage keyed by code) |
-| `placeOrder(o)` | `POST /orders` (the checkout page first calls `POST /checkout/quote`) |
+| `placeOrder(o)` | `POST /orders` (the checkout page first calls `POST /checkout/quote`). For `VNPAY` the checkout then sends the browser to `paymentInfo.vnpay.payUrl` |
+| `payVnpay(code)` | `POST /orders/:code/vnpay` (with the stored `accessKey`) |
+| `confirmVnpay(query)` (success page, when VNPay sends the customer back with `?vnp_…`) | `GET /orders/vnpay-return` |
 | `cancelOrder(code, reason)` | `POST /me/orders/:code/cancel` |
 | `wishlist`, `toggleWish` | `GET /me/wishlist`, `PUT` / `DELETE /me/wishlist/:sku` (localStorage when logged out) |
 | `reviews`, `addReview` | `GET` / `POST /products/:slug/reviews` |

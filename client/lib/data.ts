@@ -44,7 +44,7 @@ export type Order = {
   address: string;
   method: "SHIP" | "PICKUP";
   fee: number;
-  payment: "VIETQR" | "COD";
+  payment: "VIETQR" | "VNPAY" | "COD";
   paid: PayStatus;
   ship: ShipStatus;
   carrier?: string;
@@ -139,7 +139,7 @@ export const BRAND_TILES: [label: string, href: string][] = [
   ["HG ( High Grade ) Bandai", "/danh-muc/hg"],
 ];
 
-export const PAYMENT_LABEL = { VIETQR: "Thanh toán qua Techcombank VietQR Pro", COD: "Thanh toán khi nhận hàng (COD)" } as const;
+export const PAYMENT_LABEL = { VIETQR: "Thanh toán qua Techcombank VietQR Pro", VNPAY: "Thanh toán qua VNPay (ATM, thẻ quốc tế, QR ngân hàng)", COD: "Thanh toán khi nhận hàng (COD)" } as const;
 export const METHOD_LABEL = { SHIP: "Ship tận nơi ( Toàn quốc)", PICKUP: "Nhận tại cửa hàng" } as const;
 
 /** Màu badge theo nhãn trạng thái đơn hàng */

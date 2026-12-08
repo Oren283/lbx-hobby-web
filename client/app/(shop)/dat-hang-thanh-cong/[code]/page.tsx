@@ -1,22 +1,54 @@
 "use client";
 import Link from "next/link";
-import { use, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { use, useEffect, useRef, useState } from "react";
 import { CircleCheck, Copy } from "lucide-react";
 import { METHOD_LABEL, PAYMENT_LABEL, type Order, type VietQR } from "@/lib/data";
 import { vnd, cx } from "@/lib/format";
 import { useShop } from "@/lib/store";
 import { pill } from "@/components/ui";
 
-export default function OrderSuccess({ params }: { params: Promise<{ code: string }> }) {
+type Search = Record<string, string | string[] | undefined>;
+
+export default function OrderSuccess({ params, searchParams }: { params: Promise<{ code: string }>; searchParams: Promise<Search> }) {
   const { code } = use(params);
-  const { user, ready, getOrder } = useShop();
+  const search = use(searchParams);
+  const router = useRouter();
+  const { user, ready, getOrder, confirmVnpay, payVnpay } = useShop();
   const [data, setData] = useState<{ order: Order; vietqr?: VietQR } | null | undefined>(undefined);
   const [err, setErr] = useState("");
+  const [vnp, setVnp] = useState<{ paid: boolean; message: string } | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [payErr, setPayErr] = useState("");
+  const handled = useRef("");
+
+  // VNPay trả khách về đây kèm ?vnp_*: server xác minh chữ ký + ghi nhận trước, rồi bỏ query khỏi URL
+  const vnpQuery = Object.fromEntries(Object.entries(search).filter((e): e is [string, string] => e[0].startsWith("vnp_") && typeof e[1] === "string"));
+  const txnRef = vnpQuery.vnp_TxnRef ?? "";
   useEffect(() => {
     if (!ready) return;
+    if (txnRef) {
+      if (handled.current === txnRef) return;
+      handled.current = txnRef;
+      confirmVnpay(vnpQuery).then((r) => {
+        setVnp(r.error ? { paid: false, message: r.error } : { paid: !!r.paid, message: r.message ?? "" });
+        router.replace(`/dat-hang-thanh-cong/${code}`);
+      });
+      return;
+    }
     getOrder(code).then(setData, () => setErr("Không tải được đơn hàng. Vui lòng thử lại sau."));
-  }, [ready, user, code, getOrder]);
-  if (data === undefined && !err) return <div className="min-h-[50vh]" />;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, user, code, getOrder, txnRef]);
+
+  const retryVnpay = async () => {
+    setPaying(true);
+    setPayErr("");
+    const r = await payVnpay(code);
+    if (r.url) return window.location.assign(r.url);
+    setPaying(false);
+    setPayErr(r.error ?? "");
+  };
+  if (txnRef || (data === undefined && !err)) return <div className="flex min-h-[50vh] items-center justify-center text-sm text-gray-500">{txnRef ? "Đang xác nhận thanh toán VNPay…" : ""}</div>;
   const o = data?.order;
   const qr = data?.vietqr;
   if (!o) {
@@ -38,6 +70,18 @@ export default function OrderSuccess({ params }: { params: Promise<{ code: strin
             {o.payment === "COD" ? <> Bạn sẽ thanh toán <b className="text-brand">{vnd(o.total)}</b> khi nhận hàng.</> : o.paid === "Đã thanh toán" ? " Đơn hàng đã được thanh toán." : " Đơn hàng đang chờ xác nhận thanh toán."}
           </p>
         </div>
+        {vnp && (
+          <p className={cx("rounded border px-4 py-3 text-center text-sm", vnp.paid ? "border-ok/30 bg-ok/10 text-ok" : "border-brand/30 bg-brand-100 text-brand")}>
+            {vnp.paid ? vnp.message : `Thanh toán VNPay chưa thành công: ${vnp.message}`}
+          </p>
+        )}
+        {o.payment === "VNPAY" && o.paid === "Chờ thanh toán" && o.ship !== "Đã hủy" && (
+          <div className="flex flex-col items-center gap-2 rounded-tile p-5 text-center text-sm shadow-hairline">
+            <span>Đơn hàng chưa được thanh toán. Số tiền: <b className="text-brand">{vnd(o.total)}</b></span>
+            <button onClick={retryVnpay} disabled={paying} className={pill("primary")}>{paying ? "Đang chuyển sang VNPay…" : "Thanh toán qua VNPay"}</button>
+            {payErr && <span className="text-brand">{payErr}</span>}
+          </div>
+        )}
         {qr && (
           <div className="flex flex-col items-center gap-2 rounded-tile p-5 text-center text-sm shadow-hairline">
             <span className="font-medium">Quét mã VietQR để thanh toán</span>

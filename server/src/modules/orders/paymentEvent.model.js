@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 // Mỗi giao dịch webhook chỉ xử lý 1 lần (API.md §6.7): transactionId unique.
 const paymentEventSchema = new mongoose.Schema(
   {
-    provider: { type: String, default: "vietqr" },
+    provider: { type: String, enum: ["vietqr", "vnpay"], default: "vietqr" },
     transactionId: { type: String, required: true, unique: true },
     amount: Number,
     addInfo: String,

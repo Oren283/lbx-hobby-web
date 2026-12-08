@@ -18,7 +18,7 @@ import type {
 export type ApiStaff = { id: string; name: string; email: string; phone: string; role: Role; active: boolean; pages?: string[]; impersonatedBy?: { id: string; name: string } };
 type ApiOrder = {
   code: string; createdAt: string; customer: { name: string; phone: string; email: string };
-  method: "SHIP" | "PICKUP"; address: string; payment: "VIETQR" | "COD"; paid: string; ship: string;
+  method: "SHIP" | "PICKUP"; address: string; payment: "VIETQR" | "VNPAY" | "COD"; paid: string; ship: string;
   carrier?: string; track: string; note: string; promoCode?: string; items: Order["items"];
   discount: number; fee: number; total: number; stockOut?: boolean; log: { t: string; msg: string; by: string }[]; cancelReason?: string;
 };

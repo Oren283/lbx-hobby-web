@@ -24,6 +24,7 @@ export const ERRORS = {
   PAYLOAD_TOO_LARGE: [413, "Tệp quá lớn."],
   RATE_LIMITED: [429, "Bạn thao tác quá nhanh, vui lòng thử lại sau."],
   CHAT_QUOTA: [429, "LBX Bot đã hết lượt hỏi hôm nay. Bạn quay lại ngày mai, hoặc gọi hotline / nhắn Zalo 0326186094 nhé."],
+  PAYMENT_UNAVAILABLE: [503, "Thanh toán VNPay đang tạm ngưng, vui lòng chọn phương thức khác."],
   AI_UNAVAILABLE: [503, "Trợ lý AI đang bận, vui lòng thử lại sau."],
   INTERNAL: [500, "Có lỗi xảy ra, vui lòng thử lại."],
 };

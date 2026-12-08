@@ -57,6 +57,13 @@ const schema = z.object({
   VIETQR_ACCOUNT: z.string().default("19036000000000"),
   VIETQR_ACCOUNT_NAME: z.string().default("LBX HOBBY"),
   VIETQR_WEBHOOK_SECRET: z.string().optional().default(""),
+
+  // VNPay (API.md §6.5, §6.7, §8.15). Trống TMN_CODE hoặc HASH_SECRET = tắt thanh toán VNPay.
+  VNPAY_TMN_CODE: z.string().optional().default(""),
+  VNPAY_HASH_SECRET: z.string().optional().default(""),
+  VNPAY_URL: z.string().url().default("https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html"),
+  // Trang storefront VNPay trả khách về; server nối thêm "/{mã đơn}"
+  VNPAY_RETURN_URL: z.string().url().default("http://localhost:3000/dat-hang-thanh-cong"),
 });
 
 const parsed = schema.safeParse(process.env);

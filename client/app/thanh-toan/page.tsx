@@ -42,7 +42,7 @@ export default function CheckoutPage() {
   const [method, setMethod] = useState<"SHIP" | "PICKUP">("SHIP");
   const [stores, setStores] = useState<Store[]>([]);
   const [store, setStore] = useState("");
-  const [pay, setPay] = useState<"VIETQR" | "COD" | null>(null);
+  const [pay, setPay] = useState<"VIETQR" | "VNPAY" | "COD" | null>(null);
   const [code, setCode] = useState("");
   const [applied, setApplied] = useState(""); // mã đang áp dụng, server kiểm tra ở mỗi lần báo giá
   const [q, setQ] = useState<Quote | null>(null);
@@ -51,6 +51,12 @@ export default function CheckoutPage() {
   const [busy, setBusy] = useState(false);
   const [qrOrder, setQrOrder] = useState<{ code: string; total: number; vietqr: VietQR } | null>(null);
   const [left, setLeft] = useState(900);
+  const [vnpayUrl, setVnpayUrl] = useState("");
+
+  // Chuyển sang VNPay trong effect: lúc này giỏ đã xóa và accessKey của đơn đã được lưu (localStorage)
+  useEffect(() => {
+    if (vnpayUrl) window.location.assign(vnpayUrl);
+  }, [vnpayUrl]);
 
   useEffect(() => {
     loadStores()
@@ -142,8 +148,11 @@ export default function CheckoutPage() {
       return setWarn(field ? `${r.error} ${field}` : (r.error ?? ""));
     }
     shop.clearCart();
-    const { order, vietqr } = r.placed;
-    if (pay === "VIETQR" && vietqr) {
+    const { order, vietqr, vnpayUrl: payUrl } = r.placed;
+    if (pay === "VNPAY" && payUrl) {
+      setBusy(true);
+      setVnpayUrl(payUrl);
+    } else if (pay === "VIETQR" && vietqr) {
       setQrOrder({ code: order.code, total: order.total, vietqr });
       setLeft(900);
     } else router.push(`/dat-hang-thanh-cong/${order.code}`);
@@ -203,8 +212,8 @@ export default function CheckoutPage() {
               <div className="flex flex-col gap-3">
                 <h2 className="text-lg font-medium">Thanh toán</h2>
                 <div className="rounded border border-co-border">
-                  <Radio on={pay === "VIETQR"} onClick={() => setPay("VIETQR")} right={<span className="rounded bg-co-blue px-1.5 text-xs font-bold text-white">QR</span>}>
-                    {PAYMENT_LABEL.VIETQR}
+                  <Radio on={pay === "VNPAY"} onClick={() => setPay("VNPAY")} right={<span className="rounded bg-co-blue px-1.5 text-xs font-bold text-white">VNPay</span>}>
+                    {PAYMENT_LABEL.VNPAY}
                   </Radio>
                   <Radio on={pay === "COD"} onClick={() => setPay("COD")}>
                     {PAYMENT_LABEL.COD}
@@ -248,7 +257,7 @@ export default function CheckoutPage() {
           {warn && <p className="mb-3 rounded border border-brand/30 bg-brand-100 px-3 py-2 text-sm text-brand">{warn}</p>}
           <div className="flex items-center justify-between gap-4">
             <button onClick={() => { router.back(); shop.setDrawerOpen(true); }} className="text-sm text-co-blue">‹ Quay về giỏ hàng</button>
-            <button onClick={submit} disabled={busy} className="h-12 rounded bg-co-btn px-8 text-sm font-medium text-white hover:brightness-95 disabled:bg-co-btn-disabled">{busy ? "ĐANG ĐẶT…" : "ĐẶT HÀNG"}</button>
+            <button onClick={submit} disabled={busy} className="h-12 rounded bg-co-btn px-8 text-sm font-medium text-white hover:brightness-95 disabled:bg-co-btn-disabled">{vnpayUrl ? "ĐANG CHUYỂN SANG VNPAY…" : busy ? "ĐANG ĐẶT…" : "ĐẶT HÀNG"}</button>
           </div>
         </aside>
       </div>

@@ -1,7 +1,7 @@
 // API.md §1.5: giá trị enum dùng mã tiếng Anh viết hoa, UI tự map sang nhãn tiếng Việt.
 export const SHIP_STATUS = ["PENDING", "PROCESSING", "SHIPPING", "DELIVERED", "CANCELLED"];
 export const PAY_STATUS = ["UNPAID", "PAID", "REFUNDED"];
-export const PAYMENT_METHOD = ["VIETQR", "COD"];
+export const PAYMENT_METHOD = ["VIETQR", "VNPAY", "COD"];
 export const DELIVERY_METHOD = ["SHIP", "PICKUP"];
 export const PRODUCT_STATUS = ["ACTIVE", "HIDDEN", "DISCONTINUED"];
 export const REVIEW_STATUS = ["PENDING", "APPROVED", "HIDDEN"];

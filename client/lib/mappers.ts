@@ -17,7 +17,7 @@ export type ApiOrder = {
   code: string; createdAt: string; customer: Order["customer"]; method: Order["method"]; address: string;
   payment: Order["payment"]; paid: string; ship: string; carrier?: string; track: string; note: string; promoCode?: string;
   items: Order["items"]; discount: number; fee: number; total: number; log: { t: string; msg: string; by: string }[];
-  cancelReason?: string; paymentInfo?: { vietqr: VietQR }; accessKey?: string;
+  cancelReason?: string; paymentInfo?: { vietqr?: VietQR; vnpay?: { payUrl: string } }; accessKey?: string;
 };
 export type ApiUser = { id: string; name: string; email: string; phone?: string };
 

@@ -53,7 +53,7 @@ export const publicRouter = Router();
  *               province: { type: string }
  *               address: { type: string }
  *               storeId: { type: string, nullable: true }
- *               payment: { type: string, enum: [VIETQR, COD] }
+ *               payment: { type: string, enum: [VIETQR, VNPAY, COD] }
  *               promoCode: { type: string }
  *               note: { type: string }
  *     responses:
@@ -71,7 +71,32 @@ export const publicRouter = Router();
  *       200: { description: "{ data: Order }" }
  *       404: { description: NOT_FOUND }
  */
+/**
+ * @openapi
+ * /orders/vnpay-return:
+ *   get:
+ *     tags: [Checkout]
+ *     summary: Storefront chuyển nguyên query VNPay trả về (vnp_*) để server kiểm tra chữ ký và ghi nhận thanh toán
+ *     responses:
+ *       200: { description: "{ data: { code, paid, message } }" }
+ *       400: { description: "BAD_REQUEST (sai chữ ký)" }
+ * /orders/{code}/vnpay:
+ *   post:
+ *     tags: [Checkout]
+ *     summary: Tạo URL thanh toán VNPay mới cho đơn VNPay chưa thanh toán (cần ?key hoặc token chủ đơn)
+ *     security: [{}, { bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: code, required: true, schema: { type: string } }
+ *       - { in: query, name: key, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ data: { payUrl } }" }
+ *       404: { description: NOT_FOUND }
+ *       409: { description: INVALID_TRANSITION }
+ *       503: { description: PAYMENT_UNAVAILABLE }
+ */
+publicRouter.get("/vnpay-return", ctrl.vnpayReturn); // trước /:code
 publicRouter.post("/", writeLimiter, optionalCustomer, validate({ body: v.createBody }), ctrl.create);
+publicRouter.post("/:code/vnpay", writeLimiter, optionalCustomer, validate({ params: v.codeParams, query: v.viewQuery }), ctrl.vnpayPayUrl);
 publicRouter.get("/:code", optionalCustomer, validate({ params: v.codeParams, query: v.viewQuery }), ctrl.view);
 
 /* ───── /me/orders (API.md §6.6) ───── */
@@ -244,3 +269,14 @@ export const webhookRouter = Router();
  *       401: { description: Chữ ký sai }
  */
 webhookRouter.post("/vietqr", ctrl.vietqrWebhook);
+
+/**
+ * @openapi
+ * /webhooks/vnpay/ipn:
+ *   get:
+ *     tags: [Webhook]
+ *     summary: VNPay IPN báo kết quả giao dịch (query vnp_*, ký HMAC-SHA512)
+ *     responses:
+ *       200: { description: "{ RspCode, Message } theo đặc tả VNPay: 00 ok, 01 không có đơn, 02 đã xác nhận, 04 sai số tiền, 97 sai chữ ký, 99 lỗi" }
+ */
+webhookRouter.get("/vnpay/ipn", ctrl.vnpayIpn);

@@ -19,17 +19,19 @@ export type PlaceResult = { error: Result; fields?: Record<string, string>; plac
 
 function usePersisted<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(initial);
-  const loaded = useRef(false);
+  // `loaded` là state (không phải ref): chỉ ghi sau khi đã đọc xong. Dùng ref thì effect ghi chạy ngay sau effect đọc
+  // và (nhất là khi StrictMode chạy effect 2 lần) ghi đè giá trị ban đầu lên dữ liệu đã lưu.
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     try {
       const raw = localStorage.getItem(key);
       if (raw) setValue(JSON.parse(raw));
     } catch {}
-    loaded.current = true;
+    setLoaded(true);
   }, [key]);
   useEffect(() => {
-    if (loaded.current) localStorage.setItem(key, JSON.stringify(value));
-  }, [key, value]);
+    if (loaded) localStorage.setItem(key, JSON.stringify(value));
+  }, [key, value, loaded]);
   return [value, setValue] as const;
 }
 
@@ -72,6 +74,10 @@ type Shop = {
   /** Đơn bất kỳ người xem được: của tài khoản, hoặc đơn khách vãng lai đặt trên trình duyệt này (accessKey). */
   getOrder: (code: string) => Promise<{ order: Order; vietqr?: VietQR } | null>;
   placeOrder: (input: remote.OrderInput) => Promise<PlaceResult>;
+  /** URL VNPay mới cho đơn VNPay chưa thanh toán (thanh toán lại). */
+  payVnpay: (code: string) => Promise<{ error: Result; url?: string }>;
+  /** Gửi query VNPay trả về cho server xác minh → kết quả thanh toán. */
+  confirmVnpay: (query: Record<string, string>) => Promise<{ error: Result; paid?: boolean; message?: string }>;
   cancelOrder: (code: string, reason: string) => Promise<Result>;
   wishlist: string[];
   wishProducts: Product[];
@@ -318,7 +324,13 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       placeOrder: async (input) => {
         try {
           const placed = await remote.placeOrder(input);
-          setOrderKeys((m) => ({ ...m, [placed.order.code]: placed.accessKey }));
+          // Ghi localStorage ngay (không chờ effect của usePersisted): đơn VNPay chuyển khỏi trang tức thì, key phải còn khi VNPay trả khách về
+          const keys = { ...orderKeysRef.current, [placed.order.code]: placed.accessKey };
+          orderKeysRef.current = keys;
+          try {
+            localStorage.setItem("lbx-order-keys", JSON.stringify(keys));
+          } catch {}
+          setOrderKeys(keys);
           if (user) loadOrders();
           return { error: null, placed };
         } catch (e) {
@@ -326,6 +338,22 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           if (e instanceof ApiError && (e.code === "PRICE_CHANGED" || e.code === "OUT_OF_STOCK")) refreshStock(cart.map((l) => l.sku));
           const fields = e instanceof ApiError ? (e.details as { fields?: Record<string, string> } | undefined)?.fields : undefined;
           return { error: fail(e), fields };
+        }
+      },
+      payVnpay: async (code) => {
+        try {
+          return { error: null, url: (await remote.vnpayPayUrl(code, orderKeysRef.current[code])).payUrl };
+        } catch (e) {
+          return { error: fail(e) };
+        }
+      },
+      confirmVnpay: async (query) => {
+        try {
+          const r = await remote.vnpayReturn(query);
+          if (user) loadOrders();
+          return { error: null, paid: r.paid, message: r.message };
+        } catch (e) {
+          return { error: fail(e) };
         }
       },
       cancelOrder: async (code, reason) => {

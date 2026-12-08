@@ -71,15 +71,24 @@ export type OrderInput = {
   province?: string;
   address?: string;
   storeId?: string | null;
-  payment: "VIETQR" | "COD";
+  payment: Order["payment"];
   promoCode?: string;
   note?: string;
 };
-export type PlacedOrder = { order: Order; accessKey: string; vietqr?: VietQR };
+/** vnpayUrl: trang thanh toán VNPay (đơn VNPAY), chuyển khách sang ngay sau khi đặt. */
+export type PlacedOrder = { order: Order; accessKey: string; vietqr?: VietQR; vnpayUrl?: string };
 export async function placeOrder(body: OrderInput): Promise<PlacedOrder> {
   const o = await request<ApiOrder>("/orders", { method: "POST", body });
-  return { order: toOrder(o), accessKey: o.accessKey ?? "", vietqr: o.paymentInfo?.vietqr };
+  return { order: toOrder(o), accessKey: o.accessKey ?? "", vietqr: o.paymentInfo?.vietqr, vnpayUrl: o.paymentInfo?.vnpay?.payUrl };
 }
+
+/** POST /orders/:code/vnpay: URL VNPay mới để thanh toán lại đơn VNPay chưa trả. */
+export const vnpayPayUrl = (code: string, key?: string) =>
+  request<{ payUrl: string }>(`/orders/${encodeURIComponent(code)}/vnpay`, { method: "POST", query: { key } });
+
+/** GET /orders/vnpay-return: gửi nguyên query vnp_* VNPay trả về để server kiểm tra chữ ký và ghi nhận. */
+export const vnpayReturn = (query: Record<string, string>) =>
+  request<{ code: string; paid: boolean; message: string }>("/orders/vnpay-return", { query });
 
 /** GET /orders/:code: cần accessKey (khách vãng lai) hoặc token của chủ đơn. */
 export async function viewOrder(code: string, key?: string): Promise<{ order: Order; vietqr?: VietQR }> {

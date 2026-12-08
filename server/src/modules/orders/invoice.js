@@ -8,7 +8,7 @@ import { SHIP_LABEL, PAY_LABEL } from "../../constants/enums.js";
 import { escapeHtml as esc } from "../../utils/html.js";
 
 const METHOD = { SHIP: "Ship tận nơi", PICKUP: "Nhận tại cửa hàng" };
-const PAYMENT = { VIETQR: "Chuyển khoản VietQR", COD: "Thanh toán khi nhận hàng (COD)" };
+const PAYMENT = { VIETQR: "Chuyển khoản VietQR", VNPAY: "Thanh toán qua VNPay", COD: "Thanh toán khi nhận hàng (COD)" };
 
 export async function invoiceHtml(code) {
   const o = await Order.findOne({ code });

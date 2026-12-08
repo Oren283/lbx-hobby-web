@@ -37,7 +37,7 @@ server/
 │     ├─ categories/         /categories, /admin/categories
 │     ├─ products/           /products, /admin/products
 │     ├─ uploads/            /admin/uploads (Cloudinary)
-│     ├─ orders/             /checkout/quote, /orders, /me/orders, /admin/orders (+ /invoice HTML in), /webhooks/vietqr
+│     ├─ orders/             /checkout/quote, /orders, /me/orders, /admin/orders (+ /invoice HTML in), /webhooks/vietqr, VNPay (/orders/:code/vnpay, /orders/vnpay-return, /webhooks/vnpay/ipn)
 │     │                      (pricing.service: phí ship + mã giảm giá + tồn; order.service: máy trạng thái, thanh toán)
 │     ├─ inventory/          StockMove, hàng đang giữ (held), trừ/hoàn kho theo đơn (§8.2–8.3),
 │     │                      /admin/inventory, /admin/stock-moves, nhập mua (PN), kiểm kho (KK)
@@ -115,3 +115,12 @@ Firebase console cần: Authentication → Sign-in method → bật **Google**; 
 ## Quên mật khẩu
 
 Ba bước: `POST /auth/forgot-password` gửi mã 6 số qua email (nodemailer, cấu hình `SMTP_*` trong `.env`) → `POST /auth/verify-reset-code` xác thực mã, trả `resetToken` → `POST /auth/reset-password` đổi mật khẩu bằng `resetToken` rồi đăng nhập luôn. Mã hiệu lực 10 phút, sai 5 lần thì hủy, gửi lại sau 60 giây (API.md §8.11). Chưa cấu hình SMTP thì ở dev mã được in ra console của server (`🔑 [dev] Mã đặt lại mật khẩu…`).
+
+## Thanh toán VNPay (sandbox)
+
+Điền `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_URL`, `VNPAY_RETURN_URL` trong `.env` (xem `.env.example`), khởi động lại server.
+Đặt hàng ở storefront, chọn **VNPay**: trình duyệt chuyển sang trang thanh toán sandbox, trả xong VNPay đưa về `/dat-hang-thanh-cong/{mã đơn}` và đơn tự thành "Đã thanh toán".
+
+Thẻ test của VNPay sandbox (ngân hàng NCB): số thẻ `9704198526191432198`, tên `NGUYEN VAN A`, ngày phát hành `07/15`, OTP `123456`.
+
+IPN (`GET /api/v1/webhooks/vnpay/ipn`) chỉ chạy khi VNPay gọi tới được server (domain public hoặc tunnel), khai báo URL đó trong trang quản trị merchant VNPay. Chạy local thì trang return tự ghi nhận thanh toán, không cần IPN. Chi tiết: API.md §6.5, §6.7, §8.15.

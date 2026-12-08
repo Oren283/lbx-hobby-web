@@ -14,6 +14,7 @@ import { vnd, fmtDateVN, dateRange } from "../../utils/format.js";
 import { sha256 } from "../../utils/tokens.js";
 import { SHIP_STATUS, SHIP_LABEL, PAY_LABEL } from "../../constants/enums.js";
 import { env } from "../../config/env.js";
+import { vnpayEnabled, buildPayUrl, verifyParams, codeFromTxnRef, failMessage } from "./vnpay.js";
 
 const notFound = () => new ApiError("NOT_FOUND", "Không tìm thấy đơn hàng.");
 const FLOW = { SHIP: ["PENDING", "PROCESSING", "SHIPPING", "DELIVERED"], PICKUP: ["PENDING", "PROCESSING", "DELIVERED"] };
@@ -39,8 +40,9 @@ export function toStorefront(order) {
 
 export const quote = (input) => priceCart(input);
 
-/** POST /orders: tạo đơn trong 1 transaction, KHÔNG trừ kho (hàng chuyển sang "đang giữ", §8.3). */
-export async function createOrder(input, customer) {
+/** POST /orders: tạo đơn trong 1 transaction, KHÔNG trừ kho (hàng chuyển sang "đang giữ", §8.3). `ip` dùng cho VNPay. */
+export async function createOrder(input, customer, ip) {
+  if (input.payment === "VNPAY" && !vnpayEnabled()) throw new ApiError("PAYMENT_UNAVAILABLE");
   const accessKey = crypto.randomBytes(24).toString("base64url"); // 32 ký tự
 
   const order = await withTransaction(async (session) => {
@@ -81,7 +83,9 @@ export async function createOrder(input, customer) {
     return doc;
   });
 
-  return { ...toStorefront(order), accessKey };
+  const out = { ...toStorefront(order), accessKey };
+  if (order.payment === "VNPAY") out.paymentInfo = { vnpay: { payUrl: buildPayUrl({ code: order.code, amount: order.total, ip }) } };
+  return out;
 }
 
 /* ───────────── Xem đơn (storefront) ───────────── */
@@ -89,14 +93,27 @@ export async function createOrder(input, customer) {
 /** Đơn thuộc về khách khi trùng customerId hoặc trùng email tài khoản (§6.6). */
 const ownerFilter = (customer) => ({ $or: [{ "customer.customerId": customer._id }, { "customer.email": customer.email.toLowerCase() }] });
 
-/** GET /orders/:code: cần ?key đúng hoặc token của chủ đơn; sai thì 404 (không 403) để không dò được mã đơn. */
-export async function findForViewer(code, key, customer) {
+/** Cần ?key đúng hoặc token của chủ đơn; sai thì 404 (không 403) để không dò được mã đơn. */
+async function loadForViewer(code, key, customer) {
   const order = await Order.findOne({ code }).select("+accessKeyHash");
   if (!order) throw notFound();
   const keyOk = key && order.accessKeyHash && crypto.timingSafeEqual(Buffer.from(sha256(key)), Buffer.from(order.accessKeyHash));
   const ownerOk = customer && (String(order.customer.customerId) === String(customer._id) || order.customer.email === customer.email.toLowerCase());
   if (!keyOk && !ownerOk) throw notFound();
-  return toStorefront(order);
+  return order;
+}
+
+/** GET /orders/:code */
+export const findForViewer = async (code, key, customer) => toStorefront(await loadForViewer(code, key, customer));
+
+/** POST /orders/:code/vnpay: URL thanh toán mới cho đơn VNPay chưa trả (khách thanh toán lại). */
+export async function vnpayPayUrl(code, key, customer, ip) {
+  const order = await loadForViewer(code, key, customer);
+  if (order.payment !== "VNPAY" || order.paid !== "UNPAID" || order.ship === "CANCELLED") {
+    throw new ApiError("INVALID_TRANSITION", "Đơn hàng không cần thanh toán qua VNPay.");
+  }
+  if (!vnpayEnabled()) throw new ApiError("PAYMENT_UNAVAILABLE");
+  return { payUrl: buildPayUrl({ code: order.code, amount: order.total, ip }) };
 }
 
 export async function listMine(customer, query) {
@@ -314,6 +331,48 @@ export async function applyBankTransfer({ transactionId, amount, addInfo }) {
     });
   } catch (err) {
     if (err.code === 11000) return { duplicate: true }; // giao dịch trùng gửi đồng thời
+    throw err;
+  }
+}
+
+/* ───────────── VNPay: return URL + IPN (§6.5, §6.7, §8.15) ───────────── */
+
+/**
+ * Ghi nhận kết quả VNPay gửi về (dùng chung cho trang return và IPN). Idempotent theo vnp_TransactionNo.
+ * @returns {Promise<{ status: "INVALID"|"NOT_FOUND"|"AMOUNT_MISMATCH"|"FAILED"|"PAID"|"ALREADY_PAID", order?, newlyPaid?: true, message?: string }>}
+ */
+export async function applyVnpay(query) {
+  if (!verifyParams(query)) return { status: "INVALID" };
+  const code = codeFromTxnRef(query.vnp_TxnRef);
+  const amount = Number(query.vnp_Amount) / 100;
+  const success = query.vnp_ResponseCode === "00" && query.vnp_TransactionStatus === "00";
+  const transactionId = `vnpay:${query.vnp_TransactionNo}`;
+
+  const run = () =>
+    withTransaction(async (session) => {
+      const order = code ? await Order.findOne({ code }, null, opts(session)) : null;
+      if (!order) return { status: "NOT_FOUND" };
+      if (order.payment !== "VNPAY" || amount !== order.total) return { status: "AMOUNT_MISMATCH", order };
+      if (!success) return { status: "FAILED", order, message: failMessage(query.vnp_ResponseCode) };
+      if (order.paid !== "UNPAID") return { status: "ALREADY_PAID", order };
+
+      // Đơn đã hủy mà tiền vẫn về: vẫn ghi PAID để nhân viên hoàn tiền (PAID → REFUNDED chỉ cho đơn đã hủy)
+      const cancelled = order.ship === "CANCELLED";
+      order.paid = "PAID";
+      order.addLog(`VNPay: nhận ${vnd(amount)}₫ · GD ${query.vnp_TransactionNo}${query.vnp_BankCode ? ` · ${query.vnp_BankCode}` : ""}${cancelled ? " (đơn đã hủy, cần hoàn tiền)" : ""}`, "VNPay");
+      await order.save();
+      await PaymentEvent.create(
+        [{ provider: "vnpay", transactionId, amount, addInfo: query.vnp_TxnRef, orderCode: order.code, result: "PAID", reason: cancelled ? "Đơn đã hủy" : undefined }],
+        opts(session),
+      );
+      return { status: "PAID", order, newlyPaid: true };
+    });
+
+  try {
+    return await run();
+  } catch (err) {
+    // Return URL và IPN về cùng lúc: bên thua đọc lại đơn (đã PAID)
+    if (err.code === 11000) return { status: "ALREADY_PAID", order: await Order.findOne({ code }) };
     throw err;
   }
 }
