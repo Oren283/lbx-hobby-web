@@ -59,7 +59,7 @@ export type Order = {
 };
 
 /** Thông tin chuyển khoản VietQR server trả kèm đơn chưa thanh toán (API.md §6.5). */
-export type VietQR = { bin: string; account: string; accountName: string; amount: number; addInfo: string; qrUrl: string; expiresAt?: string };
+export type VietQR = { bin: string; account: string; accountName: string; amount: number; addInfo: string; qrUrl: string };
 
 export type Promo = {
   code: string;
@@ -139,7 +139,7 @@ export const BRAND_TILES: [label: string, href: string][] = [
   ["HG ( High Grade ) Bandai", "/danh-muc/hg"],
 ];
 
-export const PAYMENT_LABEL = { VIETQR: "Chuyển khoản ngân hàng qua SePay (quét mã QR, tự động xác nhận)", COD: "Thanh toán khi nhận hàng (COD)" } as const;
+export const PAYMENT_LABEL = { VIETQR: "Thanh toán qua Techcombank VietQR Pro", COD: "Thanh toán khi nhận hàng (COD)" } as const;
 export const METHOD_LABEL = { SHIP: "Ship tận nơi ( Toàn quốc)", PICKUP: "Nhận tại cửa hàng" } as const;
 
 /** Màu badge theo nhãn trạng thái đơn hàng */

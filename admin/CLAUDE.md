@@ -104,7 +104,7 @@ Path alias: `@/*` resolves to `admin/*`.
 
 - Shipping flow: Chờ xác nhận → Đang xử lý → Đang giao → Đã giao hàng. Pickup orders skip "Đang giao". "Đã hủy" is reachable from any non-final state.
 - Moving to "Đang giao" requires a tracking number (`track`) and a carrier (GHN, GHTK, Viettel Post, J&T).
-- Payment: "Chờ thanh toán" → "Đã thanh toán" (while not cancelled), and "Đã thanh toán" → "Hoàn tiền" only after cancellation. A SePay transfer with the right code and amount sets "Đã thanh toán" itself (webhook or reconciliation) and records `order.transfer` (shown in the "Thanh toán" card). Unmatched transfers show in the bell and in the **Giao dịch** page (`/giao-dich`, page key `payments`, API.md §7.4b). VietQR orders unpaid after 30 minutes are cancelled by a server job. Full guide: `../docs/THANH-TOAN.md`.
+- Payment: "Chờ thanh toán" → "Đã thanh toán" (while not cancelled), and "Đã thanh toán" → "Hoàn tiền" only after cancellation.
 - Inventory: `held` = quantities in "Chờ xác nhận" and "Đang xử lý" orders, and `available = stock − held`. An import ("Nhập mua", slip `PN…`) adds stock and updates `cost`. A stocktake ("Kiểm kho", slip `KK…`) sets stock to the counted value and records the difference.
 - Deleting things that are referenced: a product with orders becomes "Ngừng bán", and a supplier with imports becomes "Ngừng hợp tác". A category with products or children can't be deleted.
 

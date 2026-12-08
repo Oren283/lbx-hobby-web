@@ -1,7 +1,9 @@
 import * as service from "./order.service.js";
+import { ApiError } from "../../utils/ApiError.js";
 import { ok, created, paged } from "../../utils/response.js";
 import { audit } from "../audit/audit.service.js";
 import { SHIP_LABEL } from "../../constants/enums.js";
+import { webhookBody } from "./order.validation.js";
 
 const T = "Đơn hàng";
 
@@ -75,4 +77,16 @@ export async function addNote(req, res) {
   const order = await service.addNote(req.params.code, req.body.note, req.staff);
   await audit(req, "Ghi chú đơn", T, `${order.code}: ${req.body.note}`);
   ok(res, order);
+}
+
+/* ───── Webhook ───── */
+
+export async function vietqrWebhook(req, res) {
+  // Xác thực chữ ký trên raw body TRƯỚC khi tin bất kỳ dữ liệu nào
+  if (!service.verifySignature(req.rawBody, req.get("x-signature"))) throw new ApiError("UNAUTHENTICATED", "Chữ ký không hợp lệ.");
+  const body = webhookBody.parse(req.body);
+
+  const r = await service.applyBankTransfer(body);
+  if (r.result === "PAID") await audit(req, "Cập nhật thanh toán", T, `${r.order.code}: VietQR nhận ${body.amount}₫`, { by: "Webhook" });
+  res.json({ ok: true });
 }

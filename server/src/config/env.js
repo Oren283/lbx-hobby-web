@@ -56,20 +56,7 @@ const schema = z.object({
   VIETQR_BIN: z.string().default("970407"),
   VIETQR_ACCOUNT: z.string().default("19036000000000"),
   VIETQR_ACCOUNT_NAME: z.string().default("LBX HOBBY"),
-  // Tên cửa hàng in trên ảnh QR (tham số store của vietqr.app). Trống = không in.
-  VIETQR_STORE: z.string().optional().default("LBXHOBBY"),
-  // SePay webhook (API.md §6.7): secret HMAC-SHA256 của webhook trên my.sepay.vn. Trống = từ chối mọi webhook.
-  SEPAY_WEBHOOK_SECRET: z.string().optional().default(""),
-  // Tài khoản / VA nhận tiền khác ngoài VIETQR_ACCOUNT (phân cách bằng dấu phẩy)
-  SEPAY_ACCOUNTS: z.string().optional().default(""),
-  // Hết hạn thanh toán: đơn VietQR chưa nhận tiền sau ngần này phút thì tự hủy (0 = không hết hạn)
-  PAYMENT_EXPIRE_MIN: z.coerce.number().int().min(0).default(30),
-  // Đối soát chủ động qua SePay API v2 (GET /transactions). Token trống = tắt đối soát. Sandbox: https://userapi-sandbox.sepay.vn/v2
-  SEPAY_API_TOKEN: z.string().optional().default(""),
-  SEPAY_API_BASE: z.string().url().default("https://userapi.sepay.vn/v2"),
-  // Chu kỳ chạy job nền (hết hạn + đối soát), phút. Job tự tắt khi NODE_ENV=test
-  PAYMENT_JOB_MIN: z.coerce.number().int().min(1).default(5),
-  SEPAY_RECONCILE_MIN: z.coerce.number().int().min(1).default(15),
+  VIETQR_WEBHOOK_SECRET: z.string().optional().default(""),
 });
 
 const parsed = schema.safeParse(process.env);

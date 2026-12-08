@@ -4,8 +4,7 @@ process.env.NODE_ENV = "test";
 process.env.MONGODB_URI = process.env.TEST_MONGODB_URI ?? "mongodb://127.0.0.1:27017/lbx-hobby-test";
 process.env.JWT_CUSTOMER_SECRET ??= "test-customer-secret-test-customer-secret";
 process.env.JWT_STAFF_SECRET ??= "test-staff-secret-test-staff-secret-xxxxx";
-process.env.SEPAY_WEBHOOK_SECRET = "whsec_test";
-process.env.VIETQR_ACCOUNT = "0123456789";
+process.env.VIETQR_WEBHOOK_SECRET = "whsec_test";
 
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -108,8 +107,7 @@ describe("đơn hàng (cần MongoDB)", { skip: !dbOk && "không kết nối đ�
     const { code, accessKey, total } = created.body.data;
     assert.equal(code, "WEB1");
     assert.equal(total, 1000000 - 100000 + 39000);
-    assert.ok(created.body.data.paymentInfo.vietqr.qrUrl.startsWith("https://vietqr.app/img?"));
-    assert.ok(created.body.data.paymentInfo.vietqr.qrUrl.includes(`des=${code}`) && created.body.data.paymentInfo.vietqr.qrUrl.includes(`amount=${total}`));
+    assert.ok(created.body.data.paymentInfo.vietqr.qrUrl.includes(`addInfo=${code}`));
     assert.equal(created.body.data.stockOut, undefined);
 
     // Mã GIAM10 chỉ có 1 lượt
@@ -124,28 +122,18 @@ describe("đơn hàng (cần MongoDB)", { skip: !dbOk && "không kết nối đ�
     assert.equal((await api.get(`${P}/orders/${code}`)).status, 404);
     assert.equal((await api.get(`${P}/orders/${code}?key=${accessKey}`)).status, 200);
 
-    // Webhook SePay: sai chữ ký → 401; đúng → khớp đơn (success: true) và đơn tự chuyển Đã thanh toán; lặp → cùng kết quả, không ghi thêm
-    const body = JSON.stringify({ id: 9001, gateway: "MBBank", transactionDate: "2026-12-03 10:00:00", accountNumber: "0123456789", subAccount: "", code, content: `${code} ck`, transferType: "in", transferAmount: total, referenceCode: "FT1" });
-    const ts = String(Math.floor(Date.now() / 1000));
-    const sig = "sha256=" + crypto.createHmac("sha256", "whsec_test").update(`${ts}.${body}`).digest("hex");
-    const hook = (s) => api.post(`${P}/webhooks/sepay`).set("Content-Type", "application/json").set("X-SePay-Timestamp", ts).set("X-SePay-Signature", s).send(body);
-    assert.equal((await hook("sha256=00")).status, 401);
-    assert.deepEqual((await hook(sig)).body, { success: true });
-    assert.deepEqual((await hook(sig)).body, { success: true });
-    const waiting = await api.get(`${P}/orders/${code}?key=${accessKey}`);
-    assert.equal(waiting.body.data.paid, "PAID");
-    assert.equal(waiting.body.data.paymentInfo, undefined); // đã trả thì không còn QR
-    assert.equal(waiting.body.data.transfer, undefined); // chỉ admin thấy giao dịch
-    assert.equal(waiting.body.data.log.filter((l) => l.by === "Webhook").length, 1);
+    // Webhook: sai chữ ký → 401; đúng → PAID; lặp → không đổi
+    const body = JSON.stringify({ transactionId: "T1", amount: total, addInfo: `${code} ck` });
+    const sig = crypto.createHmac("sha256", "whsec_test").update(body).digest("hex");
+    const hook = (s) => api.post(`${P}/webhooks/vietqr`).set("Content-Type", "application/json").set("X-Signature", s).send(body);
+    assert.equal((await hook("00")).status, 401);
+    assert.equal((await hook(sig)).status, 200);
+    assert.equal((await hook(sig)).status, 200);
+    const paid = await api.get(`${P}/orders/${code}?key=${accessKey}`);
+    assert.equal(paid.body.data.paid, "PAID");
+    assert.equal(paid.body.data.log.filter((l) => l.by === "Webhook").length, 1);
 
     const admin = (path, b, who = "owner") => api.post(`${P}/admin/orders/${code}${path}`).set("Authorization", `Bearer ${tokens[who]}`).send(b);
-
-    // Admin thấy giao dịch SePay đã thanh toán đơn; xác nhận thủ công lần nữa bị từ chối
-    const detail = await api.get(`${P}/admin/orders/${code}`).set("Authorization", `Bearer ${tokens.owner}`);
-    assert.deepEqual([detail.body.data.transfer.transactionId, detail.body.data.transfer.amount], ["9001", total]);
-    assert.equal(detail.body.data.paid, "PAID");
-    assert.ok(detail.body.data.log.some((l) => l.msg.includes("tự động xác nhận đã thanh toán")));
-    assert.equal((await admin("/payment", { paid: "PAID" })).body.error.code, "INVALID_TRANSITION");
 
     // Kho không được xác nhận đơn mới; không nhảy bước
     assert.equal((await admin("/status", { ship: "PROCESSING" }, "kho")).status, 403);

@@ -1,6 +1,7 @@
 // Nghiệp vụ đơn hàng (API.md §6.5–6.7, §7.4, §8.1–8.6).
 import crypto from "node:crypto";
 import { Order } from "./order.model.js";
+import { PaymentEvent } from "./paymentEvent.model.js";
 import { priceCart } from "./pricing.service.js";
 import { Store } from "../stores/store.model.js";
 import { consumePromo } from "../promos/promo.service.js";
@@ -13,7 +14,6 @@ import { vnd, fmtDateVN, dateRange } from "../../utils/format.js";
 import { sha256 } from "../../utils/tokens.js";
 import { SHIP_STATUS, SHIP_LABEL, PAY_LABEL } from "../../constants/enums.js";
 import { env } from "../../config/env.js";
-import { paymentDeadline } from "../payments/payment.service.js";
 
 const notFound = () => new ApiError("NOT_FOUND", "Không tìm thấy đơn hàng.");
 const FLOW = { SHIP: ["PENDING", "PROCESSING", "SHIPPING", "DELIVERED"], PICKUP: ["PENDING", "PROCESSING", "DELIVERED"] };
@@ -22,22 +22,16 @@ const OUT_STATES = ["SHIPPING", "DELIVERED"];
 
 /* ───────────── Hiển thị cho storefront ───────────── */
 
-/**
- * QR chuyển khoản của SePay (https://developer.sepay.vn/vi/tien-ich-khac/tao-qr-code#cau-truc-link-nhung).
- * Nội dung = đúng mã đơn (WEB…) để SePay nhận diện mã thanh toán; số tiền lấy từ đơn ở server, khách không sửa được.
- */
 function vietqrInfo(order) {
-  const { VIETQR_BIN: bin, VIETQR_ACCOUNT: account, VIETQR_ACCOUNT_NAME: accountName, VIETQR_STORE: store } = env;
-  // amount + des bắt buộc để SePay khớp đơn; holder / store / showinfo chỉ để hiển thị trên ảnh
-  const qs = new URLSearchParams({ acc: account, bank: bin, amount: String(order.total), des: order.code, holder: accountName, ...(store && { store }), template: "compact", showinfo: "true" });
-  return { bin, account, accountName, amount: order.total, addInfo: order.code, expiresAt: paymentDeadline(order)?.toISOString(), qrUrl: `https://vietqr.app/img?${qs}` };
+  const { VIETQR_BIN: bin, VIETQR_ACCOUNT: account, VIETQR_ACCOUNT_NAME: accountName } = env;
+  const qs = new URLSearchParams({ amount: String(order.total), addInfo: order.code, accountName });
+  return { bin, account, accountName, amount: order.total, addInfo: order.code, qrUrl: `https://img.vietqr.io/image/${bin}-${account}-compact2.png?${qs}` };
 }
 
-/** Order + paymentInfo (khi còn chờ chuyển khoản và chưa quá hạn: QR hết hạn không hiển thị nữa). */
+/** Order + paymentInfo (khi còn chờ chuyển khoản). */
 export function toStorefront(order) {
   const o = order.toApi();
-  const deadline = paymentDeadline(order);
-  if (order.payment === "VIETQR" && order.paid === "UNPAID" && order.ship !== "CANCELLED" && !(deadline && deadline < new Date())) o.paymentInfo = { vietqr: vietqrInfo(order) };
+  if (order.payment === "VIETQR" && order.paid === "UNPAID" && order.ship !== "CANCELLED") o.paymentInfo = { vietqr: vietqrInfo(order) };
   return o;
 }
 
@@ -242,15 +236,12 @@ export async function changeStatus(code, { ship: to, carrier, track }, staff) {
   return { order: order.toApi({ admin: true }), from, to };
 }
 
-/** POST /admin/orders/:code/payment: UNPAID→PAID (chưa hủy), PAID→REFUNDED (đã hủy); đã hủy mà còn chuyển khoản SePay chưa xác nhận: UNPAID→REFUNDED. */
+/** POST /admin/orders/:code/payment: UNPAID→PAID (chưa hủy), PAID→REFUNDED (đã hủy). */
 export async function setPayment(code, paid, staff) {
   const order = await mutateOrder(code, async (order) => {
     if (paid === "PAID" && order.paid === "UNPAID" && order.ship !== "CANCELLED") {
-      // Có giao dịch SePay khớp đơn → ghi rõ nhân viên xác nhận theo giao dịch nào (API.md §8.12)
-      const via = order.transfer?.transactionId ? ` (chuyển khoản SePay #${order.transfer.transactionId})` : "";
-      order.addLog(`Xác nhận đã thu ${vnd(order.total)}₫${via}`, staff.name);
-    } else if (paid === "REFUNDED" && order.ship === "CANCELLED" && (order.paid === "PAID" || (order.paid === "UNPAID" && order.transfer))) {
-      // Đã thu (hoặc SePay đã nhận tiền nhưng chưa ai xác nhận) rồi hủy → hoàn tiền
+      order.addLog(`Xác nhận đã thu ${vnd(order.total)}₫`, staff.name);
+    } else if (paid === "REFUNDED" && order.paid === "PAID" && order.ship === "CANCELLED") {
       order.addLog(`Hoàn tiền ${vnd(order.total)}₫`, staff.name);
     } else {
       throw new ApiError("INVALID_TRANSITION", "Không thể chuyển trạng thái thanh toán.");
@@ -282,4 +273,47 @@ export async function addNote(code, note, staff) {
     await order.save();
   });
   return order.toApi({ admin: true });
+}
+
+/* ───────────── Webhook VietQR (§6.7) ───────────── */
+
+/** Xác thực chữ ký HMAC-SHA256 (hex) của raw body. */
+export function verifySignature(rawBody, signature) {
+  if (!env.VIETQR_WEBHOOK_SECRET || !rawBody || !signature) return false;
+  const expected = crypto.createHmac("sha256", env.VIETQR_WEBHOOK_SECRET).update(rawBody).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(signature).trim().toLowerCase());
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Ghi nhận chuyển khoản. Idempotent theo transactionId.
+ * @returns {Promise<{ duplicate?: true, result?: "PAID"|"IGNORED", order? }>}
+ */
+export async function applyBankTransfer({ transactionId, amount, addInfo }) {
+  if (await PaymentEvent.exists({ transactionId })) return { duplicate: true };
+  const orderCode = addInfo.toUpperCase().match(/WEB\d+/)?.[0];
+
+  try {
+    return await withTransaction(async (session) => {
+      const order = orderCode ? await Order.findOne({ code: orderCode }, null, opts(session)) : null;
+      let result = "IGNORED";
+      let reason;
+      if (!order) reason = "Không tìm thấy đơn";
+      else if (order.paid !== "UNPAID") reason = `Đơn đang ${order.paid}`;
+      else if (order.ship === "CANCELLED") reason = "Đơn đã hủy";
+      else if (amount < order.total) reason = `Thiếu tiền: ${amount} < ${order.total}`;
+      else {
+        order.paid = "PAID";
+        order.addLog(`VietQR: nhận ${vnd(amount)}₫`, "Webhook");
+        await order.save();
+        result = "PAID";
+      }
+      await PaymentEvent.create([{ transactionId, amount, addInfo, orderCode, result, reason }], opts(session));
+      return { result, order };
+    });
+  } catch (err) {
+    if (err.code === 11000) return { duplicate: true }; // giao dịch trùng gửi đồng thời
+    throw err;
+  }
 }

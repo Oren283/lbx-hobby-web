@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
-import { CircleCheck } from "lucide-react";
+import { CircleCheck, Copy } from "lucide-react";
 import { METHOD_LABEL, PAYMENT_LABEL, type Order, type VietQR } from "@/lib/data";
 import { vnd, cx } from "@/lib/format";
 import { useShop } from "@/lib/store";
@@ -16,22 +16,9 @@ export default function OrderSuccess({ params }: { params: Promise<{ code: strin
     if (!ready) return;
     getOrder(code).then(setData, () => setErr("Không tải được đơn hàng. Vui lòng thử lại sau."));
   }, [ready, user, code, getOrder]);
-
-  // Chờ chuyển khoản (QR hiện ở popup trang thanh toán): hỏi lại server mỗi 3 giây để cập nhật dòng trạng thái, dừng khi đã thanh toán,
-  // khi tab bị ẩn, hoặc sau 15 phút. Không gọi SePay từ trình duyệt.
-  const waiting = Boolean(data?.vietqr);
-  useEffect(() => {
-    if (!waiting) return;
-    const until = Date.now() + 15 * 60_000;
-    const t = setInterval(() => {
-      if (Date.now() > until) return clearInterval(t);
-      if (document.visibilityState !== "visible") return;
-      getOrder(code).then((d) => d && setData(d), () => {});
-    }, 3000);
-    return () => clearInterval(t);
-  }, [waiting, code, getOrder]);
   if (data === undefined && !err) return <div className="min-h-[50vh]" />;
   const o = data?.order;
+  const qr = data?.vietqr;
   if (!o) {
     return (
       <div className="flex flex-col items-center gap-4 px-4 py-24 text-center">
@@ -51,6 +38,18 @@ export default function OrderSuccess({ params }: { params: Promise<{ code: strin
             {o.payment === "COD" ? <> Bạn sẽ thanh toán <b className="text-brand">{vnd(o.total)}</b> khi nhận hàng.</> : o.paid === "Đã thanh toán" ? " Đơn hàng đã được thanh toán." : " Đơn hàng đang chờ xác nhận thanh toán."}
           </p>
         </div>
+        {qr && (
+          <div className="flex flex-col items-center gap-2 rounded-tile p-5 text-center text-sm shadow-hairline">
+            <span className="font-medium">Quét mã VietQR để thanh toán</span>
+            <img src={qr.qrUrl} alt={`Mã VietQR thanh toán đơn ${o.code}`} width={220} height={220} className="rounded-tile" />
+            <span>Số tiền: <b className="text-brand">{vnd(qr.amount)}</b></span>
+            <span className="flex items-center gap-1">
+              Nội dung: <b>{qr.addInfo}</b>
+              <button onClick={() => navigator.clipboard?.writeText(qr.addInfo)} aria-label="Sao chép nội dung chuyển khoản"><Copy size={14} /></button>
+            </span>
+            <span className="text-xs text-gray-500">{qr.accountName} · {qr.account}. Hệ thống tự xác nhận khi nhận được tiền.</span>
+          </div>
+        )}
         <div className="grid gap-4 rounded-tile p-5 text-sm shadow-hairline md:grid-cols-2">
           {[
             ["Người nhận", `${o.customer.name} · ${o.customer.phone}`],

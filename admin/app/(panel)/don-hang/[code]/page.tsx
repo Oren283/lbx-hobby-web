@@ -162,18 +162,10 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
           </Card>
           <Card title="Thanh toán">
             <div className="flex flex-col gap-1.5 text-sm"><span>{PAYMENT_LABEL[o.payment]}</span><span><Badge>{o.paid}</Badge></span></div>
-            {o.transfer && (
-              <div className="flex flex-col gap-0.5 rounded-md border border-t-ok/40 bg-t-ok/10 px-3 py-2 text-[13px]">
-                <span className="font-semibold">SePay đã nhận {vnd(o.transfer.amount)}</span>
-                <span className="text-a-muted">Giao dịch #{o.transfer.transactionId}{o.transfer.referenceCode ? ` · Mã tham chiếu ${o.transfer.referenceCode}` : ""}</span>
-                <span className="text-a-muted">Lúc {o.transfer.at}</span>
-                {o.paid === "Đã thanh toán" && <span>Đúng mã đơn và đúng số tiền: hệ thống đã tự xác nhận thanh toán.</span>}
-              </div>
-            )}
             {canPay && o.paid === "Chờ thanh toán" && o.ship !== "Đã hủy" && (
               <Btn icon={Banknote} disabled={busy} onClick={() => act(() => setOrderPayment(o.code, "Đã thanh toán"))}>Xác nhận đã thanh toán</Btn>
             )}
-            {canPay && o.ship === "Đã hủy" && (o.paid === "Đã thanh toán" || (o.paid === "Chờ thanh toán" && o.transfer)) && (
+            {canPay && o.paid === "Đã thanh toán" && o.ship === "Đã hủy" && (
               <Btn kind="danger" icon={Undo2} disabled={busy} onClick={() => act(() => setOrderPayment(o.code, "Hoàn tiền"))}>Hoàn tiền cho khách</Btn>
             )}
           </Card>
@@ -188,7 +180,7 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
       >
         <span className="text-sm text-a-muted">
           {o.stockOut ? "Hàng đã xuất kho sẽ được nhập lại (phiếu Khách trả hàng). " : ""}
-          {o.paid === "Đã thanh toán" || o.transfer ? "Đơn đã nhận tiền, bạn có thể hoàn tiền sau khi hủy." : ""}
+          {o.paid === "Đã thanh toán" ? "Đơn đã thanh toán, bạn có thể hoàn tiền sau khi hủy." : ""}
         </span>
         <Field label="Lý do hủy (không bắt buộc)">
           <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="vd. Khách đổi ý" className={inputCls} />

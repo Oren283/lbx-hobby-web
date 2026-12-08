@@ -278,15 +278,6 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(t);
   }, [user, reloadSome]);
 
-  // Chuông có chuyển khoản SePay mới (khớp đơn hoặc không khớp) → tải lại đơn để trang đơn hiện giao dịch, nút xác nhận
-  const paymentKeys = notifications.filter((n) => n.kind === "payment").map((n) => n.key).join(",");
-  const lastPaymentKeys = useRef<string | null>(null);
-  useEffect(() => {
-    const prev = lastPaymentKeys.current;
-    lastPaymentKeys.current = paymentKeys;
-    if (prev !== null && prev !== paymentKeys) reloadSome(["orders"]).catch(() => {});
-  }, [paymentKeys, reloadSome]);
-
   /** Sau khi ghi: làm mới số liệu tổng hợp, lỗi thì bỏ qua (không làm hỏng thao tác chính). */
   const refreshDerived = useCallback(() => {
     reloadSome(DERIVED).catch(() => {});
@@ -543,7 +534,7 @@ export function useAdmin() {
 }
 
 export const PAGE_PATH: Record<AdminPage, string> = {
-  dashboard: "/", orders: "/don-hang", payments: "/giao-dich", products: "/san-pham", categories: "/danh-muc", inventory: "/kho-hang",
+  dashboard: "/", orders: "/don-hang", products: "/san-pham", categories: "/danh-muc", inventory: "/kho-hang",
   suppliers: "/nha-cung-cap", news: "/tin-tuc", customers: "/khach-hang", reviews: "/danh-gia", stores: "/cua-hang",
   promos: "/khuyen-mai", staff: "/nhan-vien", audit: "/nhat-ky", chatbot: "/chatbot", profile: "/ho-so",
 };

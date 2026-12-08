@@ -137,7 +137,6 @@ export default function ProductsPage() {
         isNew: d.isNew,
         featured: d.featured,
         images: d.images,
-        description: d.description?.trim() ?? "",
         stock: orig ? undefined : +d.stock || 0, // sửa: tồn chỉ đổi qua Kho hàng
       },
       orig,
@@ -255,9 +254,6 @@ export default function ProductsPage() {
                 ? <Field label="Tồn kho (đổi qua Kho hàng)"><input value={edit.stock} disabled className={inputCls} /></Field>
                 : f("stock", "Tồn đầu kỳ", "number")}
             </div>
-            <Field label="Mô tả chi tiết (LBX Bot dùng để tư vấn khách)">
-              <textarea value={edit.description ?? ""} onChange={(e) => setEdit({ ...edit, description: e.target.value })} rows={9} maxLength={50000} className={`${inputCls} h-auto py-2`} />
-            </Field>
             {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
           </>
         )}
@@ -292,10 +288,6 @@ export default function ProductsPage() {
                 ))}
               </div>
               <Field label="Cập nhật trạng thái"><div className="w-[200px]">{statusSel(v)}</div></Field>
-              <div className="flex flex-col gap-1 text-sm">
-                <span className="text-a-muted">Mô tả chi tiết</span>
-                <div className="max-h-60 overflow-y-auto whitespace-pre-line break-words">{v.description?.trim() || <span className="text-a-muted">Chưa có mô tả.</span>}</div>
-              </div>
             </div>
           </div>
         </Modal>

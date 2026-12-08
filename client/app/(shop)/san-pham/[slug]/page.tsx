@@ -84,13 +84,6 @@ export default async function ProductPage({ params }: Props) {
           <Sidebar news={news} />
         </div>
       </div>
-      {p.description.trim() && (
-        <section className="flex flex-col gap-2.5 px-4 pt-12">
-          <h2 className="flex h-[76px] items-center justify-center bg-white text-[26px] font-medium text-accent md:text-[36px]">Thông tin sản phẩm</h2>
-          {/* Chữ thuần: giữ xuống dòng, không render HTML từ dữ liệu */}
-          <div className="whitespace-pre-line break-words bg-white px-4 py-6 text-[15px] leading-7 text-ink-800 md:px-8">{p.description.trim()}</div>
-        </section>
-      )}
       <Related title="Sản phẩm liên quan" items={rel} />
       <Related title="Sản phẩm cùng phân khúc" items={same} />
     </div>

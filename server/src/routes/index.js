@@ -19,7 +19,6 @@ import * as promos from "../modules/promos/promo.routes.js";
 import * as customerAdmin from "../modules/customers/customerAdmin.routes.js";
 import * as dashboard from "../modules/dashboard/dashboard.routes.js";
 import * as chat from "../modules/chat/chat.routes.js";
-import * as payments from "../modules/payments/payment.routes.js";
 import * as chatbot from "../modules/chat/chatbot.routes.js";
 
 const router = Router();
@@ -51,13 +50,12 @@ router.use("/orders", orders.publicRouter);
 router.use("/chat", chat.publicRouter);
 
 /* ───── Webhook (server-to-server) ───── */
-router.use("/webhooks", payments.webhookRouter);
+router.use("/webhooks", orders.webhookRouter);
 
 /* ───── Admin ───── */
 router.use("/admin/categories", categories.adminRouter);
 router.use("/admin/products", products.adminRouter);
 router.use("/admin/orders", orders.adminRouter);
-router.use("/admin/payments", payments.adminRouter);
 router.use("/admin/suppliers", suppliers.adminRouter);
 router.use("/admin/audit-logs", auditRoutes.adminRouter);
 router.use("/admin/reviews", reviews.adminRouter);

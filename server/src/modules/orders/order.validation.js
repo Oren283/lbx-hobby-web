@@ -74,3 +74,10 @@ export const paymentBody = z.object({ paid: z.enum(PAY_STATUS.filter((s) => s !=
 export const staffCancelBody = z.object({ reason: z.string().trim().max(200).optional() });
 export const noteBody = z.object({ note: z.string().trim().min(1, { error: "Vui lòng nhập ghi chú." }).max(500) });
 
+/* ───── Webhook, API.md §6.7 ───── */
+
+export const webhookBody = z.object({
+  transactionId: z.string().trim().min(1).max(100),
+  amount: z.number().int().min(0),
+  addInfo: z.string().max(500),
+});
