@@ -88,11 +88,6 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             </button>
           </>
         )}
-        {!reg && process.env.NODE_ENV !== "production" && (
-          <p className="rounded-tile bg-page px-3 py-2 text-center text-xs text-gray-500">
-            Tài khoản demo: <b>khach@lbxhobby.vn</b> / <b>12345678</b>
-          </p>
-        )}
       </form>
     </div>
   );
