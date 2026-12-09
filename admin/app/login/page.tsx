@@ -42,11 +42,6 @@ export default function AdminLogin() {
         </Field>
         {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
         <Btn kind="primary" type="submit" icon={LogIn} disabled={busy || !ready}>{busy ? "Đang đăng nhập…" : "Đăng nhập"}</Btn>
-        {process.env.NODE_ENV !== "production" && (
-          <span className="rounded-md bg-a-hover px-3 py-2 text-xs text-a-muted">
-            Dữ liệu seed (<code>npm run seed</code> trong server/): <b>owner@</b>, quanly@, banhang@, kho@, bientap@lbxhobby.vn · mật khẩu <b>admin123</b>
-          </span>
-        )}
       </form>
     </div>
   );
