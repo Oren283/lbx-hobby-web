@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import type { Product } from "@/lib/data";
 import { cx } from "@/lib/format";
@@ -31,7 +31,7 @@ function Chk({ on, label, onClick }: { on: boolean; label: string; onClick: () =
   );
 }
 
-export function CategoryView({ title, products }: { title: string; products: Product[] }) {
+export function CategoryView({ title, products, intro }: { title: string; products: Product[]; intro?: ReactNode }) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [price, setPrice] = useState<number[]>([]);
   const [brands, setBrands] = useState<string[]>([]);
@@ -96,6 +96,7 @@ export function CategoryView({ title, products }: { title: string; products: Pro
           </div>
         </div>
       )}
+      {intro}
       {nActive > 0 && <span className="px-2.5 text-sm text-gray-500">{items.length} / {products.length} sản phẩm</span>}
       {items.length ? (
         <div className="grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-2.5 tab:grid-cols-4">

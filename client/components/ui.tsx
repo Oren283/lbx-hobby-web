@@ -4,7 +4,7 @@ import { ChevronRight, ImageIcon, Star } from "lucide-react";
 import { cx } from "@/lib/format";
 
 /** Cloudinary (CDN) thì để next/image tối ưu; ảnh khác (ảnh local khi dev) hiển thị nguyên bản. */
-const optimizable = (src: string) => src.startsWith("https://res.cloudinary.com/");
+export const optimizable =(src: string) => src.startsWith("https://res.cloudinary.com/");
 
 /**
  * Khung ảnh: nền placeholder (#E9EDF3 + glyph xám) luôn ở dưới, có `src` thì ảnh phủ lên (next/image, object-cover).

@@ -13,6 +13,7 @@ export const createBody = z.object({
   visible: z.boolean().default(true),
   showInMenu: z.boolean().default(true),
   sortOrder: z.number().int().optional(),
+  description: z.string().trim().max(5000, { error: "Mô tả tối đa 5000 ký tự." }).optional(), // "" = bỏ mô tả
   image: z.union([z.literal(""), z.url({ error: "Ảnh danh mục không hợp lệ." })]).optional(), // "" = bỏ ảnh
 });
 

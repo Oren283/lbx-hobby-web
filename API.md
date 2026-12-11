@@ -163,7 +163,7 @@ Each model shows its MongoDB collection and the JSON shape the API returns. Fiel
 ### 2.2 Category: `categories`
 
 ```ts
-{ id: string; slug: string; name: string; parent?: string /* category id */; image?: string /* absolute URL, from POST /admin/uploads */; visible: boolean; showInMenu: boolean; sortOrder: number; productCount?: number /* admin list */ }
+{ id: string; slug: string; name: string; parent?: string /* category id */; image?: string /* absolute URL, from POST /admin/uploads */; description?: string /* plain text, up to 5000 chars; shown at the top of the category page; `**bold**` and line breaks are rendered */; visible: boolean; showInMenu: boolean; sortOrder: number; productCount?: number /* admin list */ }
 ```
 Categories form a tree of up to 5 levels (`parent` absent = root). The storefront only receives `visible: true` categories, and a category is effectively hidden when any ancestor is hidden (its products leave the storefront too).
 
@@ -733,7 +733,7 @@ Validation: `price > 0`, `oldPrice` null or greater than `price`, `cost ≥ 0`, 
 | Method | Path | Perm | Notes |
 |---|---|---|---|
 | `GET` | `/admin/categories` | categories | all categories, including hidden, each with `productCount` |
-| `POST` | `/admin/categories` | categories | `{ name, slug?, parent?, image?, visible, showInMenu, sortOrder? }`. `image` is an absolute URL from `POST /admin/uploads`, or `""` to remove it |
+| `POST` | `/admin/categories` | categories | `{ name, slug?, parent?, image?, description?, visible, showInMenu, sortOrder? }`. `description` is up to 5000 chars, `""` removes it. `image` is an absolute URL from `POST /admin/uploads`, or `""` to remove it |
 | `PATCH` | `/admin/categories/:id` | categories | partial. This is also how `visible` / `showInMenu` are toggled |
 | `DELETE` | `/admin/categories/:id` | categories | `409 IN_USE` if the category has products or child categories |
 

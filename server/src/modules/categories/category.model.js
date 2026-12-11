@@ -10,6 +10,7 @@ const categorySchema = new mongoose.Schema(
     visible: { type: Boolean, default: true },
     showInMenu: { type: Boolean, default: true },
     image: { type: String, default: "" }, // URL tuyệt đối (POST /admin/uploads); "" = chưa có ảnh
+    description: { type: String, default: "", trim: true, maxlength: 5000 }, // mô tả hiện đầu trang danh mục; "" = không có
     sortOrder: { type: Number, default: 0 },
   },
   { timestamps: true, collection: "categories" },

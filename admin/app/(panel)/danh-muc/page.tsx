@@ -29,7 +29,7 @@ export default function CategoriesPage() {
     if (!edit) return;
     setBusy(true);
     const e = await saveCategory(
-      { name: edit.name.trim(), slug: edit.slug || undefined, parent: edit.parent ?? null, image: edit.image ?? "", visible: edit.visible, showInMenu: edit.showInMenu },
+      { name: edit.name.trim(), slug: edit.slug || undefined, parent: edit.parent ?? null, image: edit.image ?? "", description: (edit.description ?? "").trim(), visible: edit.visible, showInMenu: edit.showInMenu },
       edit.isNew ? null : edit.id,
     );
     setBusy(false);
@@ -78,6 +78,9 @@ export default function CategoriesPage() {
             <Field label="Đường dẫn (để trống sẽ tự tạo)"><input value={edit.slug} onChange={(e) => { setEdit({ ...edit, slug: slugify(e.target.value) }); setErr(""); }} placeholder={slugify(edit.name)} className={inputCls} /></Field>
             <Field label="Ảnh danh mục (hiện ở ô danh mục và ô thương hiệu trên website)">
               <ImagePicker value={edit.image ?? ""} onChange={(image) => setEdit((e) => (e ? { ...e, image } : e))} label="ảnh danh mục" />
+            </Field>
+            <Field label="Mô tả danh mục (hiện đầu trang danh mục; **chữ đậm**, xuống dòng được giữ nguyên)">
+              <textarea value={edit.description ?? ""} onChange={(e) => setEdit({ ...edit, description: e.target.value })} rows={6} maxLength={5000} className={inputCls} />
             </Field>
             <Field label="Danh mục cha">
               <select value={edit.parent ?? ""} onChange={(e) => setEdit({ ...edit, parent: e.target.value || undefined })} className={inputCls}>

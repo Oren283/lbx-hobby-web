@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Product } from "@/lib/data";
 import { discountPct, vnd, cx } from "@/lib/format";
-import { Img } from "./ui";
+import { ProductCardImage } from "./ProductCardImage";
 
 /** Product Card (figma node 2:57): 6px radius, card shadow, ảnh vuông, padding 16/20/20, gap 14. */
 export function ProductCard({ p, className }: { p: Product; className?: string }) {
@@ -16,7 +16,7 @@ export function ProductCard({ p, className }: { p: Product; className?: string }
         className,
       )}
     >
-      <Img className="aspect-square w-full" icon={40} src={p.images[0]} alt={p.name} sizes="(max-width: 768px) 50vw, (max-width: 1100px) 33vw, 25vw" />
+      <ProductCardImage images={p.images} alt={p.name} />
       {out && <span className="absolute right-2.5 top-2.5 rounded-tile bg-ink-900 px-2.5 py-1 text-xs font-medium text-white">Hết hàng</span>}
       <div className="flex flex-1 flex-col gap-3.5 px-3 pb-4 pt-3 sm:px-5 sm:pb-5 sm:pt-4">
         <span className="line-clamp-3 text-[13px] font-medium leading-[21px] text-ink-800 group-hover:text-brand sm:text-sm">{p.name}</span>

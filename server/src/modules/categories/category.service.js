@@ -7,8 +7,8 @@ import { slugify } from "../../utils/slugify.js";
 export async function listPublic() {
   const cats = await Category.find({ visible: true }).sort({ sortOrder: 1, name: 1 });
   return cats.map((c) => {
-    const { id, slug, name, parent, showInMenu, image } = c.toApi();
-    return { id, slug, name, ...(parent ? { parent } : {}), ...(image ? { image } : {}), showInMenu };
+    const { id, slug, name, parent, showInMenu, image, description } = c.toApi();
+    return { id, slug, name, ...(parent ? { parent } : {}), ...(image ? { image } : {}), ...(description ? { description } : {}), showInMenu };
   });
 }
 

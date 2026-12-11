@@ -39,7 +39,20 @@ export default async function CategoryPage({ params, searchParams }: Props) {
           </Link>
         ))}
       </div>
-      <CategoryView key={slug + (q ?? "")} title={title} products={products} />
+      <CategoryView
+        key={slug + (q ?? "")}
+        title={title}
+        products={products}
+        intro={
+          !q && cat?.description ? (
+            <div className="whitespace-pre-line px-1 text-[15px] leading-[1.7] text-ink-900">
+              {cat.description.split(/(\*\*[^*]+\*\*)/).map((part, i) =>
+                part.startsWith("**") && part.endsWith("**") && part.length > 4 ? <strong key={i}>{part.slice(2, -2)}</strong> : part,
+              )}
+            </div>
+          ) : null
+        }
+      />
     </div>
   );
 }
