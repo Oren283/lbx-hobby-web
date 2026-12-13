@@ -9,6 +9,7 @@ Stack: Node.js + Express 5, MongoDB + Mongoose, JWT + bcryptjs, Multer + Cloudin
 cp .env.example .env     # rồi sửa giá trị (secret JWT, Cloudinary, SMTP)
 npm install
 npm run seed             # XÓA rồi nạp dữ liệu mẫu: danh mục, sản phẩm, nhân viên, khách demo
+npm run create-owner     # DB sạch (không seed): tạo tài khoản Chủ shop, hỏi email + mật khẩu trong terminal
 npm run dev              # nodemon, http://localhost:4000/api/v1
 npm test                 # node:test + supertest
 ```
