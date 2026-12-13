@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  Bell, ExternalLink, FolderTree, LayoutDashboard, LogOut, Menu, Moon, Newspaper, Package, Receipt, ScrollText,
+  Bell, ExternalLink, FolderTree, LayoutDashboard, LogOut, Menu, Moon, Newspaper, Package, PanelLeftClose, PanelLeftOpen, Receipt, ScrollText,
   RefreshCw, Search, ShieldCheck, Star, Store, Sun, TicketPercent, Truck, Users, Warehouse, type LucideIcon, Bot,
 } from "lucide-react";
 import { ROLES, type AdminPage } from "@/lib/data";
@@ -74,6 +74,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [side, setSide] = useState(false);
   useEffect(() => setSide(false), [path]);
+  // Thu gọn sidebar thành cột icon (chỉ trên desktop), ghi nhớ cho lần mở sau
+  const [mini, setMini] = useState(() => typeof window !== "undefined" && localStorage.getItem("lbx-adm-sidebar") === "mini");
+  const toggleMini = () => {
+    localStorage.setItem("lbx-adm-sidebar", mini ? "full" : "mini");
+    setMini(!mini);
+  };
   useEffect(() => {
     if (ready && !user) router.replace("/login");
   }, [ready, user, router]);
@@ -93,39 +99,44 @@ export function Shell({ children }: { children: React.ReactNode }) {
       {side && <div onClick={() => setSide(false)} className="fixed inset-0 z-[39] bg-black/40 lg:hidden" />}
       <aside
         className={cx(
-          "fixed inset-y-0 left-0 z-40 flex w-[248px] shrink-0 -translate-x-full flex-col border-r border-a-line bg-a-surface transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0",
+          "fixed inset-y-0 left-0 z-40 flex w-[248px] shrink-0 -translate-x-full flex-col border-r border-a-line bg-a-surface transition-[width,translate] lg:sticky lg:top-0 lg:h-screen lg:translate-x-0",
           side && "translate-x-0",
+          mini && "lg:w-[68px]",
         )}
       >
-        <div className="flex items-center gap-2.5 border-b border-a-line px-5 py-[18px]">
-          <Link href="/" className="inline-flex rounded-md bg-white px-2 py-1"><Logo /></Link>
+        <div className={cx("flex items-center gap-2.5 border-b border-a-line px-5 py-[18px]", mini && "lg:justify-center lg:px-0")}>
+          <Link href="/" className={cx("inline-flex rounded-md bg-white px-2 py-1", mini && "lg:px-1")}><Logo textClassName={mini ? "lg:hidden" : ""} /></Link>
         </div>
         <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-3">
           {NAV.filter(([k]) => can(k)).map(([k, l, I]) => {
             const on = cur === k;
             return (
-              <Link key={k} href={PAGE_PATH[k]} className={cx("flex items-center gap-3 rounded-md px-3 py-2.5 text-sm", on ? "bg-t-bad/13 font-semibold text-t-bad" : "text-a-ink hover:bg-a-hover")}>
-                <I size={18} />
-                <span className="flex-1">{l}</span>
-                {k === "orders" && pending > 0 && <span className="min-w-5 rounded-[10px] bg-brand px-1.5 text-center text-xs font-semibold leading-5 text-white">{pending}</span>}
+              <Link key={k} href={PAGE_PATH[k]} title={mini ? l : undefined} className={cx("relative flex shrink-0 items-center gap-3 rounded-md px-3 py-2.5 text-sm", mini && "lg:justify-center", on ? "bg-t-bad/13 font-semibold text-t-bad" : "text-a-ink hover:bg-a-hover")}>
+                <I size={18} className="shrink-0" />
+                <span className={cx("flex-1", mini && "lg:sr-only")}>{l}</span>
+                {k === "orders" && pending > 0 && <span className={cx("min-w-5 rounded-[10px] bg-brand px-1.5 text-center text-xs font-semibold leading-5 text-white", mini && "lg:absolute lg:right-0 lg:top-0 lg:min-w-4 lg:px-1 lg:text-[10px] lg:leading-4")}>{pending}</span>}
               </Link>
             );
           })}
         </nav>
-        <div className="flex items-center gap-2.5 border-t border-a-line p-3">
-          <span className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-a-hover text-[13px] font-semibold">{user.name[0]}</span>
-          <Link href="/ho-so" title="Hồ sơ của tôi" className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm font-medium">{user.name}</span>
-            <span className="text-xs text-a-muted">{ROLES[role].label}</span>
+        <div className={cx("flex items-center gap-2.5 border-t border-a-line p-3", mini && "lg:flex-col")}>
+          <Link href="/ho-so" title="Hồ sơ của tôi" className={cx("flex min-w-0 flex-1 items-center gap-2.5", mini && "lg:flex-none")}>
+            <span className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-a-hover text-[13px] font-semibold">{user.name[0]}</span>
+            <span className={cx("flex min-w-0 flex-col", mini && "lg:sr-only")}>
+              <span className="truncate text-sm font-medium">{user.name}</span>
+              <span className="text-xs text-a-muted">{ROLES[role].label}</span>
+            </span>
           </Link>
           <Btn kind="quiet" icon={LogOut} title="Đăng xuất" onClick={async () => { await logout(); router.replace("/login"); }} />
+        </div>
+        <div className={cx("hidden border-t border-a-line px-3 py-2 lg:flex", mini ? "justify-center" : "justify-end")}>
+          <Btn kind="quiet" icon={mini ? PanelLeftOpen : PanelLeftClose} onClick={toggleMini} title={mini ? "Mở rộng thanh bên" : "Thu gọn thanh bên"} />
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-[60px] items-center gap-2.5 border-b border-a-line bg-a-surface px-3 md:px-5">
-          <span className="-ml-1 lg:hidden"><Btn kind="quiet" icon={Menu} onClick={() => setSide(true)} title="Mở menu" /></span>
-          <form
+          <span className="-ml-1 lg:hidden"><Btn kind="quiet" icon={Menu} onClick={() => setSide(true)} title="Mở menu" /></span>          <form
             className="relative hidden max-w-[420px] flex-1 sm:block"
             onSubmit={(e) => {
               e.preventDefault();

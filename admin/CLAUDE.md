@@ -77,7 +77,7 @@ Path alias: `@/*` resolves to `admin/*`.
 ### State: all data from the backend
 
 - All panel pages are **Client Components** (`"use client"`) that read and write through `useAdmin()`. Pages never call `fetch`.
-- **Everything comes from the backend** (`lib/remote.ts` → `lib/api.ts` → `/admin/*`): session (`login`, `logout`, restore on load via the `lbx_adm_rt` refresh cookie), profile (`updateProfile`, `myActivity`), orders, products, categories, inventory (`moves`, `importStock`, `stocktake`), suppliers, reviews, posts, stores, promos, staff and the audit log. Only the light/dark theme is kept in localStorage. `lib/data.ts` has types and constants only.
+- **Everything comes from the backend** (`lib/remote.ts` → `lib/api.ts` → `/admin/*`): session (`login`, `logout`, restore on load via the `lbx_adm_rt` refresh cookie), profile (`updateProfile`, `myActivity`), orders, products, categories, inventory (`moves`, `importStock`, `stocktake`), suppliers, reviews, posts, stores, promos, staff and the audit log. Only the light/dark theme and the collapsed sidebar are kept in localStorage. `lib/data.ts` has types and constants only.
   - After login the store loads every collection the role may read (`NEEDS` in `lib/store.tsx`; reading others gives 403). Example: `sales` has no `products`, so its dashboard low-stock card is empty.
   - Mutations are named async actions (`setOrderStatus`, `saveProduct`, `deleteCategory`, …) returning `null` on success or the server's Vietnamese error message, which the page shows inline. After a mutation the store refetches what changed (an order status change also reloads products and stock moves).
   - `lib/remote.ts` is the only place that converts server shapes (English enum codes, ISO dates) to UI shapes (Vietnamese labels, `dd/mm/yyyy hh:mm`). Keep pages on the UI types in `lib/data.ts`.
@@ -158,7 +158,7 @@ Path alias: `@/*` resolves to `admin/*`.
 
   Use `dark:` (custom variant) only when a variable can't express the style.
 - **Brand colors** come from `app/theme.css`. `bg-brand` is the primary action and notification count color, used sparingly. Don't introduce new hex colors. Add a token instead.
-- **Layout.** Each page starts with `PageHead`, followed by content in `Card`s. Lists use `Table` with a `minWidth` and scroll horizontally on small screens. List pages put `Search` and `Tabs` or filters at the top of the card. The sidebar collapses to a menu button on mobile. Check every page at mobile width and at desktop width.
+- **Layout.** Each page starts with `PageHead`, followed by content in `Card`s. Lists use `Table` with a `minWidth` and scroll horizontally on small screens. List pages put `Search` and `Tabs` or filters at the top of the card. The sidebar collapses to a menu button on mobile, and on desktop the toggle at the bottom of the sidebar shrinks it to an icon rail (`lbx-adm-sidebar` in localStorage). Check every page at mobile width and at desktop width.
 - **Statuses** always render as `Badge`, and the tone comes from `TONE`. When you add a new status label, add its tone to `TONE` (and the API enum mapping in `lib/api.ts`).
 - **Destructive actions** (delete, cancel order, refund) always confirm through `Modal` with a `danger` button. Show the fallback ("đã có đơn → ngừng bán") in the confirmation text.
 - **Feedback.** Show inline Vietnamese messages (saved, validation) next to the action. Avoid new `alert()` calls. Some old ones remain, so replace them with inline messages when you touch the code.

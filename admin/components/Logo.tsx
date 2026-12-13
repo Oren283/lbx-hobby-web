@@ -1,5 +1,5 @@
 /** Logo LBX HOBBY — dựng lại từ components/brand/Logo.jsx (figma node 2:3). */
-export function Logo({ className = "", text1 = "LBX", text2 = "HOBBY" }: { className?: string; text1?: string; text2?: string }) {
+export function Logo({ className = "", text1 = "LBX", text2 = "HOBBY", textClassName = "" }: { className?: string; text1?: string; text2?: string; textClassName?: string }) {
   return (
     <div className={`flex w-fit shrink-0 items-center gap-0.5 ${className}`} aria-label="LBX HOBBY">
       <div className="relative h-10 w-12 shrink-0 overflow-hidden">
@@ -13,7 +13,7 @@ export function Logo({ className = "", text1 = "LBX", text2 = "HOBBY" }: { class
           <path d="M14 0L7 0L0 16L0 27Z" fill="currentColor" />
         </svg>
       </div>
-      <div className="flex flex-col items-start self-stretch">
+      <div className={`flex flex-col items-start self-stretch ${textClassName}`}>
         <span className="whitespace-nowrap text-[22px] font-black leading-none text-ink-900">{text1}</span>
         <span className="rounded-[3px] bg-ink-900 px-1.5 text-[15px] font-black leading-none text-hobby">{text2}</span>
       </div>
