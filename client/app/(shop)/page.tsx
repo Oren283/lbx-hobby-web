@@ -90,7 +90,7 @@ async function Brands() {
       {rows.map((r, i) => (
         <div key={i} className="no-scrollbar flex gap-3 overflow-x-auto">
           {r.map(({ label, href, image }) => (
-            <Link key={href} href={href} className="group flex min-w-[110px] flex-1 flex-col items-center gap-2.5">
+            <Link key={`${label}|${href}`} href={href} className="group flex min-w-[110px] flex-1 flex-col items-center gap-2.5">
               <Img className="size-24 rounded-lg transition-shadow group-hover:shadow-ring-brand" icon={32} src={image} alt={label} sizes="96px" />
               <span className="text-center text-[13px] leading-[18px] text-gray-700 group-hover:text-brand">{label}</span>
             </Link>
