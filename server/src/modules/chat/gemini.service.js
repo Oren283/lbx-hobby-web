@@ -45,12 +45,12 @@ export async function embed(texts, taskType) {
 
 /**
  * `usage` (tùy chọn, { in, out }) được cộng dồn số token Gemini đã dùng.
- * @param {{ system: string, messages: {role: "user"|"assistant", content: string}[], tools: {name, description, parameters?, run}[], usage?: {in: number, out: number}, maxOutputTokens?: number }} input
+ * @param {{ system: string, messages: {role: "user"|"assistant", content: string, image?: {mimeType: string, data: string}}[], tools: {name, description, parameters?, run}[], usage?: {in: number, out: number}, maxOutputTokens?: number }} input
  * @returns {Promise<string>} câu trả lời cuối cùng
  */
 export async function converse({ system, messages, tools, usage, maxOutputTokens }) {
   if (!env.GEMINI_API_KEY) throw new ApiError("AI_UNAVAILABLE");
-  const contents = messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
+  const contents = messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [...(m.image ? [{ inlineData: m.image }] : []), { text: m.content }] }));
   const declarations = tools.map(({ run: _run, ...d }) => d);
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {

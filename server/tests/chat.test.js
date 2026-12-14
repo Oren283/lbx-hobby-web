@@ -346,3 +346,17 @@ test("tìm theo từ khóa không khớp → gợi ý mẫu khác cùng tầm gi
   await Product.deleteMany({ sku: "BOTFB1" });
   await Category.deleteMany({ slug: "bot-fb" });
 });
+
+test("gửi ảnh: chuyển cho Gemini kèm danh sách hàng, không lưu ảnh", async () => {
+  const sent = gemini([{ text: "Trong ảnh là Odin" }]);
+  const data = Buffer.from("anh-gia").toString("base64");
+  const res = await request(app).post("/api/v1/chat").send({ messages: [{ role: "user", content: "mẫu này có không" }], image: { mimeType: "image/jpeg", data } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(sent[0].contents[0].parts[0], { inlineData: { mimeType: "image/jpeg", data } });
+  assert.match(sent[0].systemInstruction.parts[0].text, /HÀNG ĐANG BÁN/);
+  const saved = await Conversation.findOne({ id: res.body.data.conversationId }).lean();
+  assert.ok(JSON.stringify(saved).includes("[Ảnh] mẫu này có không"));
+  assert.ok(!JSON.stringify(saved).includes(data));
+  const bad = await request(app).post("/api/v1/chat").send({ messages: hello, image: { mimeType: "image/svg+xml", data } });
+  assert.equal(bad.status, 400);
+});

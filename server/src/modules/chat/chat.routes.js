@@ -13,7 +13,8 @@ const messages = z
   .max(12)
   .refine((m) => m.at(-1)?.role === "user", "Tin nhắn cuối phải là câu hỏi.");
 const body = z.object({ messages });
-const publicBody = z.object({ messages, conversationId: z.uuid().optional() });
+const image = z.object({ mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]), data: z.base64().max(900_000, { error: "Ảnh quá lớn." }) });
+const publicBody = z.object({ messages, conversationId: z.uuid().optional(), image: image.optional() });
 
 /**
  * @openapi
@@ -21,13 +22,13 @@ const publicBody = z.object({ messages, conversationId: z.uuid().optional() });
  *   post:
  *     tags: [Chat AI]
  *     summary: LBX Bot tư vấn khách (Gemini)
- *     requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { messages: { type: array, items: { type: object } }, conversationId: { type: string, format: uuid } } } } } }
+ *     requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { messages: { type: array, items: { type: object } }, conversationId: { type: string, format: uuid }, image: { type: object, properties: { mimeType: { type: string }, data: { type: string, format: byte } } } } } } } }
  *     responses:
  *       200: { description: "{ data: { reply, products, conversationId } }" }
  *       503: { description: AI_UNAVAILABLE }
  */
 export const publicRouter = Router();
-publicRouter.post("/", chatLimiter, validate({ body: publicBody }), async (req, res) => ok(res, await chat.reply(req.body.messages, req.body.conversationId, { ip: req.ip })));
+publicRouter.post("/", chatLimiter, validate({ body: publicBody }), async (req, res) => ok(res, await chat.reply(req.body.messages, req.body.conversationId, { ip: req.ip, image: req.body.image })));
 
 /**
  * @openapi

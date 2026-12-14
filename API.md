@@ -619,6 +619,8 @@ On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ ·
 { "messages": [ { "role": "user", "content": "Gợi ý Gundam dưới 1 triệu" } ], "conversationId": "3f1c…(optional uuid)" }
 ```
 `role` is `user` or `assistant`. 1–12 messages, each up to 8000 characters, and the last one from `user`. The client still sends the context it wants the model to see; the server never reads stored history back into the prompt.
+**Image search.** The body may carry `image: { mimeType: "image/jpeg" | "image/png" | "image/webp", data: base64 }` (at most 900,000 base64 characters; the storefront resizes to 768 px first). It belongs to the last user message, which still needs `content`. The model identifies the kit in the picture and searches the catalog with its tools; it also receives the names of up to 100 products on sale to match against. Matching is by name, not by visual similarity to product photos. The image is sent to Gemini and **not stored**: the conversation log only prefixes the question with `[Ảnh]`.
+
 `conversationId` is optional (uuid). Omit it to start a conversation; send back the one the server returned to continue it.
 ```json
 { "data": { "reply": "…", "products": [ /* up to 5 ProductPublic */ ], "conversationId": "3f1c…" } }

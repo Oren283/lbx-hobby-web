@@ -1,14 +1,32 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Bot, ChevronRight, MessageCircle, Minus, Send } from "lucide-react";
+import { Bot, ChevronRight, ImagePlus, MessageCircle, Minus, Send, X } from "lucide-react";
 import type { Product } from "@/lib/data";
 import { vnd, cx } from "@/lib/format";
 import { ApiError } from "@/lib/api";
 import { chat } from "@/lib/remote";
 import { Img } from "./ui";
 
-type Msg = { role: "user" | "assistant"; content: string; cards?: Product[] };
+type Msg = { role: "user" | "assistant"; content: string; cards?: Product[]; image?: string /* data URL */ };
+
+const IMAGE_QUESTION = "Shop có mẫu nào giống ảnh này không?";
+
+/** Thu ảnh về tối đa 768px, JPEG, để gửi nhẹ (API.md §6.8). */
+async function shrink(file: File): Promise<string> {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 768 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("canvas");
+  g.fillStyle = "white"; // PNG trong suốt không bị thành nền đen
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
 
 const GREETING: Msg = { role: "assistant", content: "Xin chào! Mình là LBX Bot 👋 Bạn đang tìm mô hình nào? Mình có thể tư vấn sản phẩm, giá, hàng order hay chính sách giao hàng." };
 const QUICK = ["Gợi ý Gundam dưới 1 triệu", "Hàng order bao lâu về?", "Cửa hàng ở đâu?", "Có trả góp không?"];
@@ -16,7 +34,12 @@ const QUICK = ["Gợi ý Gundam dưới 1 triệu", "Hàng order bao lâu về?"
 /** Hỏi LBX Bot qua POST /chat; gửi kèm tối đa 12 tin gần nhất (bỏ lời chào). */
 async function ask(history: Msg[], conversationId?: string): Promise<Msg & { conversationId?: string }> {
   try {
-    const { reply, products, conversationId: id } = await chat(history.slice(1).slice(-12).map(({ role, content }) => ({ role, content })), conversationId);
+    const image = history.at(-1)?.image; // chỉ gửi ảnh của tin mới nhất
+    const { reply, products, conversationId: id } = await chat(
+      history.slice(1).slice(-12).map(({ role, content }) => ({ role, content })),
+      conversationId,
+      image ? { mimeType: "image/jpeg", data: image.slice(image.indexOf(",") + 1) } : undefined,
+    );
     return { role: "assistant", content: reply, cards: products, conversationId: id };
   } catch (e) {
     const reason = e instanceof ApiError ? e.message : "Không kết nối được máy chủ.";
@@ -29,17 +52,31 @@ export function ChatBot() {
   const [msgs, setMsgs] = useState<Msg[]>([GREETING]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [image, setImage] = useState<string>();
+  const [imageError, setImageError] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
   const convId = useRef<string>(undefined); // conversationId của POST /chat, giữ suốt phiên mở trang
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [msgs, busy, open]);
 
+  const pick = async (file?: File) => {
+    if (!file) return;
+    setImageError("");
+    try {
+      setImage(await shrink(file));
+    } catch {
+      setImageError("Không đọc được ảnh này. Bạn thử ảnh JPG, PNG hoặc WEBP nhé.");
+    }
+  };
+
   const send = async (value = input) => {
-    const text = value.trim();
+    const text = value.trim() || (image ? IMAGE_QUESTION : "");
     if (!text || busy) return;
-    const history: Msg[] = [...msgs, { role: "user", content: text }];
+    const history: Msg[] = [...msgs, { role: "user", content: text, image }];
     setInput("");
+    setImage(undefined);
+    setImageError("");
     setMsgs(history);
     setBusy(true);
     const { conversationId: id, ...reply } = await ask(history, convId.current);
@@ -72,6 +109,8 @@ export function ChatBot() {
       <div ref={listRef} aria-live="polite" className="flex flex-1 flex-col gap-2.5 overflow-y-auto p-3.5">
         {msgs.map((m, i) => (
           <div key={i} className="flex flex-col gap-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element -- ảnh data URL của khách, không tối ưu được */}
+            {m.image && <img src={m.image} alt="Ảnh bạn đã gửi" className="max-h-40 max-w-[70%] self-end rounded-2xl object-cover shadow-hairline" />}
             <div className={cx(bubble, m.role === "user" ? "self-end rounded-2xl rounded-br-sm bg-brand text-white" : botBubble)}>{m.content}</div>
             {m.cards?.map((p) => (
               <Link key={p.sku} href={`/san-pham/${p.slug}`} onClick={() => setOpen(false)} className="flex items-center gap-2.5 rounded-lg bg-white p-2 shadow-hairline">
@@ -95,9 +134,28 @@ export function ChatBot() {
         )}
       </div>
 
+      {(image || imageError) && (
+        <div className="flex shrink-0 items-center gap-2 border-t border-line bg-white px-2.5 pt-2.5 text-[13px]">
+          {image ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={image} alt="Ảnh sắp gửi" className="size-12 rounded-tile object-cover shadow-hairline" />
+              <span className="flex-1 text-gray-500">Bấm gửi để tìm mẫu theo ảnh</span>
+              <button type="button" onClick={() => setImage(undefined)} aria-label="Bỏ ảnh" className="p-1.5 text-gray-500"><X size={16} /></button>
+            </>
+          ) : (
+            <span role="alert" className="text-brand">{imageError}</span>
+          )}
+        </div>
+      )}
+
       <form onSubmit={(e) => { e.preventDefault(); send(); }} className="flex shrink-0 gap-2 border-t border-line bg-white p-2.5">
+        <label title="Tìm theo ảnh" className="flex size-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full text-brand shadow-hairline focus-within:shadow-ring-brand">
+          <ImagePlus size={18} />
+          <input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Gửi ảnh để tìm sản phẩm" className="sr-only" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} />
+        </label>
         <input value={input} maxLength={1000} onChange={(e) => setInput(e.target.value)} placeholder="Nhập câu hỏi của bạn…" aria-label="Câu hỏi của bạn" className="h-[42px] min-w-0 flex-1 rounded-full px-4 text-sm text-ink-800 shadow-hairline outline-none focus:shadow-ring-brand" />
-        <button type="submit" disabled={!input.trim() || busy} aria-label="Gửi" className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-brand text-white disabled:bg-gray-400"><Send size={18} /></button>
+        <button type="submit" disabled={(!input.trim() && !image) || busy} aria-label="Gửi" className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-brand text-white disabled:bg-gray-400"><Send size={18} /></button>
       </form>
     </div>
   );
