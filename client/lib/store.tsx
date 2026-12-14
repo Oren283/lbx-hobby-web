@@ -74,6 +74,8 @@ type Shop = {
   changePassword: (current: string, next: string) => Promise<Result>;
   orders: Order[];
   findOrder: (code: string) => Order | undefined;
+  /** accessKey của đơn khách vãng lai đặt trên trình duyệt này (5 đơn mới nhất), cho LBX Bot. */
+  guestOrderKeys: () => { code: string; key: string }[];
   /** Đơn bất kỳ người xem được: của tài khoản, hoặc đơn khách vãng lai đặt trên trình duyệt này (accessKey). */
   getOrder: (code: string) => Promise<{ order: Order; vietqr?: VietQR } | null>;
   placeOrder: (input: remote.OrderInput) => Promise<PlaceResult>;
@@ -325,6 +327,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
       },
       orders,
+      guestOrderKeys: () => Object.entries(orderKeysRef.current).slice(-5).map(([code, key]) => ({ code, key })),
       findOrder: (code) => orders.find((o) => o.code === code),
       getOrder,
       placeOrder: async (input) => {

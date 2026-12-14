@@ -6,6 +6,7 @@ import type { Product } from "@/lib/data";
 import { vnd, cx } from "@/lib/format";
 import { ApiError } from "@/lib/api";
 import { chat } from "@/lib/remote";
+import { useShop } from "@/lib/store";
 import { Img } from "./ui";
 
 type Msg = { role: "user" | "assistant"; content: string; cards?: Product[]; image?: string /* data URL */ };
@@ -29,16 +30,17 @@ async function shrink(file: File): Promise<string> {
 }
 
 const GREETING: Msg = { role: "assistant", content: "Xin chào! Mình là LBX Bot 👋 Bạn đang tìm mô hình nào? Mình có thể tư vấn sản phẩm, giá, hàng order hay chính sách giao hàng." };
-const QUICK = ["Gợi ý Gundam dưới 1 triệu", "Hàng order bao lâu về?", "Cửa hàng ở đâu?", "Có trả góp không?"];
+const QUICK = ["Đơn hàng của tôi đến đâu rồi?", "Gợi ý Gundam dưới 1 triệu", "Hàng order bao lâu về?", "Cửa hàng ở đâu?", "Có trả góp không?"];
 
 /** Hỏi LBX Bot qua POST /chat; gửi kèm tối đa 12 tin gần nhất (bỏ lời chào). */
-async function ask(history: Msg[], conversationId?: string): Promise<Msg & { conversationId?: string }> {
+async function ask(history: Msg[], conversationId?: string, orderKeys?: { code: string; key: string }[]): Promise<Msg & { conversationId?: string }> {
   try {
     const image = history.at(-1)?.image; // chỉ gửi ảnh của tin mới nhất
     const { reply, products, conversationId: id } = await chat(
       history.slice(1).slice(-12).map(({ role, content }) => ({ role, content })),
       conversationId,
       image ? { mimeType: "image/jpeg", data: image.slice(image.indexOf(",") + 1) } : undefined,
+      orderKeys,
     );
     return { role: "assistant", content: reply, cards: products, conversationId: id };
   } catch (e) {
@@ -48,6 +50,7 @@ async function ask(history: Msg[], conversationId?: string): Promise<Msg & { con
 }
 
 export function ChatBot() {
+  const { user, guestOrderKeys } = useShop();
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([GREETING]);
   const [input, setInput] = useState("");
@@ -70,6 +73,17 @@ export function ChatBot() {
     }
   };
 
+  // Đổi tài khoản / đăng xuất → xóa khung chat để người sau không thấy đơn của người trước
+  const owner = user?.email ?? "";
+  const lastOwner = useRef(owner);
+  useEffect(() => {
+    if (lastOwner.current && lastOwner.current !== owner) {
+      setMsgs([GREETING]);
+      convId.current = undefined;
+    }
+    lastOwner.current = owner;
+  }, [owner]);
+
   const send = async (value = input) => {
     const text = value.trim() || (image ? IMAGE_QUESTION : "");
     if (!text || busy) return;
@@ -79,7 +93,7 @@ export function ChatBot() {
     setImageError("");
     setMsgs(history);
     setBusy(true);
-    const { conversationId: id, ...reply } = await ask(history, convId.current);
+    const { conversationId: id, ...reply } = await ask(history, convId.current, guestOrderKeys());
     if (id) convId.current = id;
     setMsgs((m) => [...m, reply]);
     setBusy(false);

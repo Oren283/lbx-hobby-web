@@ -360,3 +360,22 @@ test("gửi ảnh: chuyển cho Gemini kèm danh sách hàng, không lưu ảnh"
   const bad = await request(app).post("/api/v1/chat").send({ messages: hello, image: { mimeType: "image/svg+xml", data } });
   assert.equal(bad.status, 400);
 });
+
+test("tra đơn: chỉ đơn của mình (đúng accessKey), không gửi dữ liệu cá nhân, không lưu câu trả lời", async () => {
+  const { Order } = await import("../src/modules/orders/order.model.js");
+  const { sha256 } = await import("../src/utils/tokens.js");
+  await Order.deleteMany({ code: { $in: ["WEB901", "WEB902"] } });
+  const base = { customer: { name: "Tên Bí Mật", phone: "0911222333", email: "bimat@t.vn" }, method: "PICKUP", payment: "COD", items: [{ sku: "X1", name: "Kit đặt trước", price: 10, qty: 1, deposit: 5 }], subtotal: 10, total: 10 };
+  await Order.create([{ ...base, code: "WEB901", accessKeyHash: sha256("khoa-dung") }, { ...base, code: "WEB902", accessKeyHash: sha256("khoa-khac") }]);
+  const sent = gemini([{ functionCall: { id: "1", name: "don_hang_cua_toi", args: {} } }], [{ text: "Đơn WEB901 đang chờ xác nhận" }]);
+  const res = await request(app).post("/api/v1/chat").send({ messages: hello, orderKeys: [{ code: "WEB901", key: "khoa-dung" }, { code: "WEB902", key: "sai" }] });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const out = JSON.stringify(sent[1].contents[2].parts[0].functionResponse.response);
+  assert.ok(out.includes("WEB901") && out.includes('"hangOrder":true'), out);
+  assert.ok(!out.includes("WEB902") && !out.includes("Bí Mật") && !out.includes("0911222333"), out);
+  const saved = JSON.stringify(await Conversation.findOne({ id: res.body.data.conversationId }).lean());
+  assert.ok(!saved.includes("WEB901"), saved);
+  const expired = await request(app).post("/api/v1/chat").set("Authorization", "Bearer sai").send({ messages: hello });
+  assert.equal(expired.status, 401);
+  await Order.deleteMany({ code: { $in: ["WEB901", "WEB902"] } });
+});

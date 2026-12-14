@@ -618,12 +618,14 @@ On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ ·
 
 ### 6.8 AI chat (LBX Bot)
 
-#### `POST /chat`. Auth: —
+#### `POST /chat`. Auth: optional
 ```json
 { "messages": [ { "role": "user", "content": "Gợi ý Gundam dưới 1 triệu" } ], "conversationId": "3f1c…(optional uuid)" }
 ```
 `role` is `user` or `assistant`. 1–12 messages, each up to 8000 characters, and the last one from `user`. The client still sends the context it wants the model to see; the server never reads stored history back into the prompt.
 **Image search.** The body may carry `image: { mimeType: "image/jpeg" | "image/png" | "image/webp", data: base64 }` (at most 900,000 base64 characters; the storefront resizes to 768 px first). It belongs to the last user message, which still needs `content`. The model identifies the kit in the picture and searches the catalog with its tools; it also receives the names of up to 100 products on sale to match against. Matching is by name, not by visual similarity to product photos. The image is sent to Gemini and **not stored**: the conversation log only prefixes the question with `[Ảnh]`.
+
+**Own orders.** The bot can answer about the caller's own orders, including pre-order items. Send the customer access token when logged in (an expired token gives `401 TOKEN_EXPIRED` so the client can refresh). Guests may send `orderKeys: [{ code, key }]` (at most 5), the access keys kept by the browser; each is checked like `GET /orders/:code`, and wrong ones are ignored. The tool returns at most 5 orders: code, date, shipping and payment status, items (with pre-order flag and expected date), totals, deposit and tracking number. It never sends names, phones, emails, addresses or notes to Gemini. A reply about orders is **not stored** in the conversation log.
 
 `conversationId` is optional (uuid). Omit it to start a conversation; send back the one the server returned to continue it.
 ```json
@@ -640,7 +642,7 @@ The server calls Gemini (`GEMINI_API_KEY`, `GEMINI_MODEL`) with read-only tools 
 
 **Limits:** 15 requests per minute per IP (`429 RATE_LIMITED`); per IP per day `dailyPerIp` (100) and for the whole shop per day `dailyTokens` (1,000,000 Gemini tokens in + out), both from the settings, `0` = unlimited; over either → `429 CHAT_QUOTA` before Gemini is called. The per-IP daily count lives in server memory (reset on restart); the token total is read from `chat_usage`. Each answer is capped at `maxOutputTokens`. Days are Vietnam time (UTC+7).
 
-**Prompt-injection defence (§8.14):** the reply is a normal `200` with a fixed refusal and `products: []`, no Gemini call, when any message looks like an attempt to override or reveal the instructions. Messages are cleaned of control / zero-width characters; `assistant` messages from the browser are cut to 2000 characters and scanned too, because they can be forged. The system prompt marks all customer text, documents and tool results as data, contains a private canary code, and the reply is replaced by the refusal if it leaks that code. The bot has no tool that pays, creates, changes or cancels an order, and none that reads internal or other customers' data.
+**Prompt-injection defence (§8.14):** the reply is a normal `200` with a fixed refusal and `products: []`, no Gemini call, when any message looks like an attempt to override or reveal the instructions. Messages are cleaned of control / zero-width characters; `assistant` messages from the browser are cut to 2000 characters and scanned too, because they can be forged. The system prompt marks all customer text, documents and tool results as data, contains a private canary code, and the reply is replaced by the refusal if it leaks that code. The bot has no tool that pays, creates, changes or cancels an order, and none that reads internal or other customers' data (the order tool is limited to the caller's own orders).
 
 ---
 
