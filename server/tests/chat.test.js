@@ -330,3 +330,19 @@ test("LBX Bot biết sản phẩm đang flash sale", async () => {
   assert.doesNotMatch(json, /hết sale/);
   assert.deepEqual(res.body.data.products.map((p) => p.sku), ["FS1"]);
 });
+
+test("tìm theo từ khóa không khớp → gợi ý mẫu khác cùng tầm giá", async () => {
+  const { Product } = await import("../src/modules/products/product.model.js");
+  const { Category } = await import("../src/modules/categories/category.model.js");
+  await Category.deleteMany({ slug: "bot-fb" });
+  await Product.deleteMany({ sku: "BOTFB1" });
+  await Category.create({ slug: "bot-fb", name: "Bot" });
+  await Product.create({ sku: "BOTFB1", slug: "bot-fb1", name: "LBX Zenon", brand: "Bandai", category: "bot-fb", price: 690000, cost: 1, stock: 2 });
+  const sent = gemini([{ functionCall: { id: "1", name: "tim_san_pham", args: { q: "gundam", maxPrice: 1000000, inStock: true } } }], [{ text: "Gợi ý" }]);
+  const res = await ask(hello);
+  const out = sent[1].contents[2].parts[0].functionResponse.response;
+  assert.equal(JSON.stringify(out).includes('"khongKhopTuKhoa":true'), true, JSON.stringify(out));
+  assert.ok(res.body.data.products.some((p) => p.sku === "BOTFB1"));
+  await Product.deleteMany({ sku: "BOTFB1" });
+  await Category.deleteMany({ slug: "bot-fb" });
+});
