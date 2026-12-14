@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { ClipboardCheck, Download, PackagePlus } from "lucide-react";
 import { vnd, cx } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
@@ -64,6 +65,11 @@ export default function InventoryPage() {
           </>
         }
       />
+      {!activeSup.length && (
+        <span className="text-sm text-t-warn">
+          Chưa có nhà cung cấp đang hợp tác nên chưa nhập hàng được. <Link href="/nha-cung-cap" className="text-a-link underline">Thêm nhà cung cấp</Link>
+        </span>
+      )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Stat label="Giá trị tồn kho (giá vốn)" value={vnd(value)} sub={`${products.reduce((s, p) => s + p.stock, 0)} sản phẩm`} />
         <Stat label="Sắp hết" value={products.filter((p) => p.stock > 0 && p.stock <= p.minStock).length} sub="≤ tồn tối thiểu" />
