@@ -11,12 +11,12 @@ export const optimizable =(src: string) => src.startsWith("https://res.cloudinar
  * `sizes`: bề rộng hiển thị để trình duyệt tải đúng cỡ ảnh — đặt theo chỗ dùng.
  */
 export function Img({
-  className, icon = 36, src, alt = "", sizes = "(max-width: 768px) 50vw, 25vw", priority = false,
-}: { className?: string; icon?: number; src?: string; alt?: string; sizes?: string; priority?: boolean }) {
+  className, icon = 36, src, alt = "", sizes = "(max-width: 768px) 50vw, 25vw", priority = false, contain = false,
+}: { className?: string; icon?: number; src?: string; alt?: string; sizes?: string; priority?: boolean; /** hiện trọn ảnh (không cắt), chừa nền trắng */ contain?: boolean }) {
   return (
-    <div className={cx("relative flex shrink-0 items-center justify-center overflow-hidden bg-ph", className)}>
-      <ImageIcon size={icon} strokeWidth={1.5} className="text-slate-ph" />
-      {src && <Image src={src} alt={alt} fill sizes={sizes} preload={priority} unoptimized={!optimizable(src)} className="object-cover" />}
+    <div className={cx("relative flex shrink-0 items-center justify-center overflow-hidden", contain && src ? "bg-white" : "bg-ph", className)}>
+      {!(contain && src) && <ImageIcon size={icon} strokeWidth={1.5} className="text-slate-ph" />}
+      {src && <Image src={src} alt={alt} fill sizes={sizes} preload={priority} unoptimized={!optimizable(src)} className={contain ? "object-contain" : "object-cover"} />}
     </div>
   );
 }

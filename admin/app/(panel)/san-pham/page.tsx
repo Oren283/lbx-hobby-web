@@ -7,7 +7,15 @@ import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, CheckBox, Field, Modal, PageHead, Search, Table, Thumb, inputCls } from "@/components/ui";
 
 const PSTATUS: ProductStatus[] = ["Đang bán", "Ẩn", "Ngừng bán"];
-type Draft = Omit<Product, "price" | "oldPrice" | "stock" | "cost"> & { price: string; oldPrice: string; stock: string; cost: string; orig: string | null };
+type Draft = Omit<Product, "price" | "oldPrice" | "flashPrice" | "stock" | "cost"> & { price: string; oldPrice: string; flashPrice: string; stock: string; cost: string; orig: string | null };
+
+/** ISO → giá trị của <input type="datetime-local"> (giờ máy đang dùng). */
+const toLocalInput = (iso?: string) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+const flashRunning = (p: Product) => Boolean(p.flashSale && p.flashPrice && p.flashPrice < p.price && p.flashEndsAt && new Date(p.flashEndsAt) > new Date());
 const STORE_URL = process.env.NEXT_PUBLIC_STORE_URL ?? "http://localhost:3000";
 const MAX_IMAGES = 20; // giới hạn của server (API.md §7.5)
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -122,6 +130,11 @@ export default function ProductsPage() {
     if (!(+d.price > 0)) return setErr("Giá bán phải lớn hơn 0.");
     if (+d.oldPrice && +d.oldPrice <= +d.price) return setErr(`Giá gốc (${vnd(+d.oldPrice)}) phải lớn hơn giá bán (${vnd(+d.price)}). Để trống nếu sản phẩm không giảm giá.`);
     if (+d.cost < 0) return setErr("Giá vốn không được âm.");
+    if (d.flashSale) {
+      if (!(+d.flashPrice > 0)) return setErr("Vui lòng nhập giá flash sale.");
+      if (!d.flashEndsAt) return setErr("Vui lòng chọn giờ kết thúc flash sale.");
+      if (new Date(d.flashEndsAt) > new Date() && +d.flashPrice >= +d.price) return setErr("Giá flash sale phải nhỏ hơn giá bán.");
+    }
     setBusy(true);
     const e = await saveProduct(
       {
@@ -131,6 +144,9 @@ export default function ProductsPage() {
         category: d.category,
         price: +d.price || 0,
         oldPrice: +d.oldPrice || null,
+        flashSale: Boolean(d.flashSale),
+        flashPrice: +d.flashPrice || null,
+        flashEndsAt: d.flashEndsAt ? new Date(d.flashEndsAt).toISOString() : null,
         cost: +d.cost || 0,
         minStock: d.minStock,
         status: d.status,
@@ -145,8 +161,8 @@ export default function ProductsPage() {
     setErr(e ?? "");
     if (!e) setEdit(null);
   };
-  const toDraft = (p: Product): Draft => ({ ...p, price: String(p.price), oldPrice: String(p.oldPrice ?? ""), stock: String(p.stock), cost: String(p.cost), orig: p.sku });
-  const f = (k: "name" | "sku" | "price" | "oldPrice" | "stock" | "cost" | "brand", l: string, type = "text") =>
+  const toDraft = (p: Product): Draft => ({ ...p, price: String(p.price), oldPrice: String(p.oldPrice ?? ""), flashPrice: String(p.flashPrice ?? ""), flashEndsAt: toLocalInput(p.flashEndsAt), stock: String(p.stock), cost: String(p.cost), orig: p.sku });
+  const f = (k: "name" | "sku" | "price" | "oldPrice" | "flashPrice" | "stock" | "cost" | "brand", l: string, type = "text") =>
     edit && <Field label={l}><input type={type} value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} className={inputCls} /></Field>;
   const statusSel = (p: Product) => (
     <select value={p.status} onClick={(e) => e.stopPropagation()} onChange={(e) => setStatus([p.sku], e.target.value as ProductStatus)} className={`${inputCls} h-8 px-2`} disabled={!writable || busy}>
@@ -161,7 +177,7 @@ export default function ProductsPage() {
         title="Sản phẩm"
         sub={`${products.length} sản phẩm`}
         right={writable && (
-          <Btn kind="primary" icon={Plus} onClick={() => open({ orig: null, sku: "", slug: "", name: "", brand: "Bandai", category: categories[0]?.slug ?? "", price: "", oldPrice: "", stock: "0", cost: "", minStock: 3, status: "Đang bán", sold: 0, images: [] })}>
+          <Btn kind="primary" icon={Plus} onClick={() => open({ orig: null, sku: "", slug: "", name: "", brand: "Bandai", category: categories[0]?.slug ?? "", price: "", oldPrice: "", flashPrice: "", stock: "0", cost: "", minStock: 3, status: "Đang bán", sold: 0, images: [] })}>
             Thêm sản phẩm
           </Btn>
         )}
@@ -203,7 +219,7 @@ export default function ProductsPage() {
             },
             { h: "Sản phẩm", r: (p) => <div className="flex items-center gap-3"><Thumb src={p.images[0]} /><div className="flex min-w-0 flex-col"><span className="font-medium">{p.name}</span><span className="text-[13px] text-a-muted">{p.sku}</span></div></div> },
             { h: "Danh mục", w: "120px", r: (p) => <span className="text-[13px]">{catName(p.category)}</span> },
-            { h: "Giá", w: "120px", align: "right", r: (p) => <div className="flex flex-col"><span className="font-semibold text-brand">{vnd(p.price)}</span>{p.oldPrice && <span className="text-xs text-a-muted line-through">{vnd(p.oldPrice)}</span>}</div> },
+            { h: "Giá", w: "120px", align: "right", r: (p) => <div className="flex flex-col"><span className="font-semibold text-brand">{vnd(p.price)}</span>{p.oldPrice && <span className="text-xs text-a-muted line-through">{vnd(p.oldPrice)}</span>}{flashRunning(p) && <span className="text-xs font-medium text-t-bad">⚡ {vnd(p.flashPrice ?? 0)}</span>}</div> },
             { h: "Tồn kho", w: "80px", align: "center", r: (p) => <span className={p.stock <= p.minStock ? "font-semibold text-t-warn" : "font-semibold"}>{p.stock}</span> },
             { h: "Trạng thái", w: "110px", r: (p) => <Badge>{stockLabel(p)}</Badge> },
             { h: "Cập nhật", w: "130px", r: statusSel },
@@ -253,6 +269,19 @@ export default function ProductsPage() {
               {edit.orig
                 ? <Field label="Tồn kho (đổi qua Kho hàng)"><input value={edit.stock} disabled className={inputCls} /></Field>
                 : f("stock", "Tồn đầu kỳ", "number")}
+            </div>
+            <div className="flex flex-col gap-3 rounded-md border border-a-line p-3">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={Boolean(edit.flashSale)} onChange={(e) => { setEdit({ ...edit, flashSale: e.target.checked }); setErr(""); }} className="size-4 accent-brand" />
+                Bật flash sale (đồng hồ đếm ngược trên trang sản phẩm)
+              </label>
+              {edit.flashSale && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {f("flashPrice", "Giá flash sale (₫)", "number")}
+                  <Field label="Kết thúc lúc"><input type="datetime-local" value={edit.flashEndsAt ?? ""} onChange={(e) => { setEdit({ ...edit, flashEndsAt: e.target.value }); setErr(""); }} className={inputCls} /></Field>
+                  <span className="text-xs text-a-muted sm:col-span-2">Hết giờ, giá tự về giá bán. Đơn hàng luôn tính theo giá tại lúc đặt.</span>
+                </div>
+              )}
             </div>
             {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
           </>

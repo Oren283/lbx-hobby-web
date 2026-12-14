@@ -81,7 +81,9 @@ describe("kho + nhà cung cấp (cần MongoDB)", { skip: !dbOk && "không kết
       assert.ok(u.body.data.updatedAt > u.body.data.createdAt, `${sku} phải cập nhật updatedAt`);
     }
     const pub = await request(app).get("/api/v1/products?category=hang-moi-ve");
-    assert.ok(pub.body.data.some((p) => p.sku === "NEWB") && !pub.body.data.some((p) => p.sku === "NEWA"));
+    // "Hàng mới về" không phụ thuộc cờ isNew: sản phẩm đăng sau đứng trước
+    const skus = pub.body.data.map((p) => p.sku).filter((s) => s.startsWith("NEW"));
+    assert.deepEqual(skus, ["NEWB", "NEWA"]);
 
     // Dữ liệu tạo trước khi sửa lỗi: còn trường isNew, thiếu createdAt
     const col = mongoose.connection.collection("products");

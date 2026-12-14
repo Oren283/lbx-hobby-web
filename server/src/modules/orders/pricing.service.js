@@ -1,5 +1,5 @@
 // Tính tiền giỏ hàng, dùng chung cho POST /checkout/quote và POST /orders (API.md §6.5, §8.3–8.5).
-import { Product } from "../products/product.model.js";
+import { Product, currentPrice } from "../products/product.model.js";
 import { heldBySku } from "../inventory/inventory.service.js";
 import { evaluatePromo } from "../promos/promo.service.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -34,10 +34,9 @@ function mergeLines(items) {
 export async function priceCart(input, { session = null, checkPrices = false } = {}) {
   const lines = mergeLines(input.items);
   const skus = lines.map((l) => l.sku);
-  const [products, held] = await Promise.all([
-    Product.find({ sku: { $in: skus }, status: "ACTIVE" }, null, opts(session)),
-    heldBySku(skus, session),
-  ]);
+  // Chạy lần lượt: MongoDB không cho truy vấn song song trong cùng một transaction (đặt hàng lỗi 500 trên Atlas).
+  const products = await Product.find({ sku: { $in: skus }, status: "ACTIVE" }, null, opts(session));
+  const held = await heldBySku(skus, session);
   const bySku = new Map(products.map((p) => [p.sku, p]));
 
   const outOfStock = [];
@@ -46,8 +45,9 @@ export async function priceCart(input, { session = null, checkPrices = false } =
     const p = bySku.get(l.sku);
     const available = p ? Math.max(0, p.stock - (held.get(l.sku) ?? 0)) : 0;
     if (l.qty > available) outOfStock.push({ sku: l.sku, available });
-    if (p && checkPrices && l.price != null && l.price !== p.price) priceChanged.push({ sku: l.sku, price: p.price });
-    return { sku: l.sku, name: p?.name ?? l.sku, price: p?.price ?? 0, qty: l.qty, available, lineTotal: (p?.price ?? 0) * l.qty };
+    const price = p ? currentPrice(p) : 0; // tính cả flash sale đang chạy
+    if (p && checkPrices && l.price != null && l.price !== price) priceChanged.push({ sku: l.sku, price });
+    return { sku: l.sku, name: p?.name ?? l.sku, price, qty: l.qty, available, lineTotal: price * l.qty };
   });
 
   // Báo giá đổi trước để UI làm mới giá, rồi mới tới hết hàng.

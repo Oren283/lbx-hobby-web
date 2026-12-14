@@ -134,7 +134,7 @@ export const SHIP_FROM_API: Record<string, ShipStatus> = {
 };
 export const PAY_FROM_API: Record<string, PayStatus> = { UNPAID: "Chờ thanh toán", PAID: "Đã thanh toán", REFUNDED: "Hoàn tiền" };
 export const PRODUCT_STATUS_FROM_API: Record<string, ProductStatus> = { ACTIVE: "Đang bán", HIDDEN: "Ẩn", DISCONTINUED: "Ngừng bán" };
-export const REVIEW_FROM_API = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", HIDDEN: "Ẩn" } as const;
+export const REVIEW_FROM_API = { APPROVED: "Đang hiện", HIDDEN: "Ẩn" } as const;
 export const POST_FROM_API = { PUBLISHED: "Đã đăng", DRAFT: "Nháp", SCHEDULED: "Lên lịch" } as const;
 export const PROMO_FROM_API = { ACTIVE: "Hoạt động", PAUSED: "Tạm dừng", EXPIRED: "Hết hạn" } as const;
 export const STORE_FROM_API = { OPEN: "Mở cửa", CLOSED: "Đóng cửa" } as const;

@@ -103,7 +103,7 @@ The API uses **English uppercase codes**, and the UI shows Vietnamese labels. Th
 | `PaymentMethod` | `VIETQR` Thanh toán qua Techcombank VietQR Pro · `VNPAY` Thanh toán qua VNPay · `COD` Thanh toán khi nhận hàng (COD) |
 | `DeliveryMethod` | `SHIP` Ship tận nơi · `PICKUP` Nhận tại cửa hàng |
 | `ProductStatus` | `ACTIVE` Đang bán · `HIDDEN` Ẩn · `DISCONTINUED` Ngừng bán |
-| `ReviewStatus` | `PENDING` Chờ duyệt · `APPROVED` Đã duyệt · `HIDDEN` Ẩn |
+| `ReviewStatus` | `APPROVED` Đang hiện · `HIDDEN` Ẩn |
 | `PostStatus` | `PUBLISHED` Đã đăng · `DRAFT` Nháp · `SCHEDULED` Lên lịch |
 | `PromoType` | `PERCENT` · `AMOUNT` · `FREESHIP` |
 | `PromoStatus` | `ACTIVE` Hoạt động · `PAUSED` Tạm dừng · `EXPIRED` Hết hạn |
@@ -140,6 +140,8 @@ Each model shows its MongoDB collection and the JSON shape the API returns. Fiel
   category: string;         // slug of a category (usually a leaf)
   price: number;            // VND
   oldPrice?: number;        // strike-through price, > price
+  flash?: { startsAt: string; endsAt: string; price: number; oldPrice?: number }; // public, only while a flash sale runs (§8.16)
+  flashSale?: boolean; flashPrice?: number; flashStartsAt?: string; flashEndsAt?: string; // admin only
   images: string[];         // absolute URLs; [] → UI shows placeholder
   description?: string;     // HTML or markdown
   isNew: boolean;           // "Hàng mới về"
@@ -219,15 +221,18 @@ The storefront receives the same shape without `stockOut`. `log` entries authore
 
 ```ts
 { id: string; code: string /* unique, uppercase */; type: "PERCENT"|"AMOUNT"|"FREESHIP"; value: number /* % or VND, 0 for FREESHIP */;
-  minOrder: number; used: number; limit: number /* 0 = unlimited */; expiresAt: string; status: PromoStatus }
+  minOrder: number; used: number; limit: number /* 0 = unlimited */; expiresAt: string; status: PromoStatus;
+  showOnSite: boolean /* default true; false = private code, not listed by GET /promos */ }
 ```
 
 ### 2.7 Post (news): `posts`
 
 ```ts
-{ id: string; slug: string; title: string; excerpt: string; body: string[] /* paragraphs */; cover?: string;
+{ id: string; slug: string; title: string; excerpt: string; body: string[] /* blocks, see below */; cover?: string /* absolute URL from POST /admin/uploads, "" removes it */;
   status: PostStatus; publishAt: string /* UI "date"; SCHEDULED posts go live at this time */; author: string }
 ```
+
+`body` blocks are plain text with a small markup, rendered by the storefront (never as HTML). Per line: `## Heading`, `### Sub-heading` (both listed in the article's table of contents), `- list item`, `![caption](url)` (image), `---` (divider); any other line is paragraph text. Inline: `**bold**`, `[text](url)`. Only `http(s)` and site-relative URLs are used.
 
 ### 2.8 Store (branch): `stores`
 
@@ -441,7 +446,7 @@ Validation: `name` 1–100 chars, valid `email` (lowercased), `phone` optional (
 ### 6.2 Catalog
 
 #### `GET /categories`. Auth: —
-Returns all `visible` categories sorted by `sortOrder`, as a flat list. The UI builds the tree from `parent`.
+Returns all `visible` categories whose ancestors are all `visible`, sorted by `sortOrder`, as a flat list. The UI builds the tree from `parent`.
 ```json
 { "data": [ { "id": "c1", "slug": "bandai-hobby", "name": "BANDAI HOBBY", "image": "https://res.cloudinary.com/…", "showInMenu": true }, { "id": "c2", "slug": "hg", "name": "HG ( High Grade ) Bandai", "parent": "c1", "showInMenu": true } ] }
 ```
@@ -451,7 +456,7 @@ Lists only products with `status: ACTIVE` whose category is visible.
 
 | Query | Meaning |
 |---|---|
-| `category` | category slug, **includes child categories**. Special values: `tat-ca` (all), `hang-moi-ve` (`isNew`), `hang-order` (`isPreorder`) |
+| `category` | category slug, **includes child categories**. Special values: `tat-ca` (all), `hang-moi-ve` (all products; with the default `newest` sort the latest added come first), `hang-order` (`isPreorder`) |
 | `q` | search in name, brand and sku |
 | `brand` | comma list |
 | `minPrice`, `maxPrice` | VND |
@@ -487,13 +492,13 @@ Response: `Paged<ProductPublic>` plus filter facets for the category page sideba
 ### 6.3 Reviews
 
 #### `GET /products/:slug/reviews`. Auth: optional
-→ `Paged<ReviewPublic>` with `APPROVED` reviews, newest first. `ReviewPublic` = `{ id, sku, user, star, text, status, reply, createdAt }`: this endpoint is public, so it **never** returns the reviewer's `email` or `customerId`. When a customer token is sent, the response also includes that customer's own `PENDING` reviews (the UI shows them with a "chờ duyệt" label). Also returns `meta.summary: { avg, count, byStar: {5: n, …} }`.
+→ `Paged<ReviewPublic>` with `APPROVED` reviews, newest first. `ReviewPublic` = `{ id, sku, user, star, text, status, reply, createdAt }`: this endpoint is public, so it **never** returns the reviewer's `email` or `customerId`. Also returns `meta.summary: { avg, count, byStar: {5: n, …} }`.
 
 #### `POST /products/:slug/reviews`. Auth: optional
 ```json
 { "star": 5, "text": "Khớp chắc, nhựa đẹp.", "name": "Hoàng Long" }
 ```
-`name` is required only for guests (`400 VALIDATION_ERROR` with `fields.name` otherwise). For logged-in customers the server takes the name and email from the account. → `201 { data: ReviewPublic }` with `status: "PENDING"`. Validation: `star` is 1–5, `text` 1–2000 chars.
+`name` is required only for guests (`400 VALIDATION_ERROR` with `fields.name` otherwise). For logged-in customers the server takes the name and email from the account. → `201 { data: ReviewPublic }` with `status: "APPROVED"`: the review is public at once (no moderation step; staff can hide it) and counts towards the rating. Validation: `star` is 1–5, `text` 1–2000 chars.
 
 ### 6.4 Content
 
@@ -504,6 +509,9 @@ Response: `Paged<ProductPublic>` plus filter facets for the category page sideba
 | `GET` | `/stores` | all stores (UI shows the status). Sorted by `province`, then `name` |
 
 ### 6.5 Checkout
+
+#### `GET /promos`. Auth: —
+Codes a customer can pick: `ACTIVE`, not past `expiresAt`, uses left, `showOnSite`. Returns `{ code, type, value, minOrder, limited, expiresAt }[]` (never `used` / `limit`). Picking a code only remembers it in the browser (`lbx-promo`); checkout still validates it (§8.5).
 
 The cart stays **in the browser** (localStorage `lbx-cart`, lines `{sku, qty}`). The server never stores carts. It validates them at quote and order time.
 
@@ -671,10 +679,10 @@ Revenue counts orders with `ship ≠ CANCELLED`, grouped by the VN calendar day 
 ### 7.3 Notifications
 
 #### `GET /admin/notifications`. Perm: profile
-This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), pending reviews (`reviews`), `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`), and customer accounts created in the last 7 days (`customers`, kind `customer`, href `/khach-hang?tab=new`). Up to 20 of each:
+This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), shown reviews with no reply yet (`reviews`), `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`), and customer accounts created in the last 7 days (`customers`, kind `customer`, href `/khach-hang?tab=new`). Up to 20 of each:
 ```json
 { "data": [ { "kind": "order", "key": "WEB13531", "msg": "Đơn mới WEB13531 · Hoàng Long", "href": "/don-hang/WEB13531" },
-            { "kind": "review", "key": "r3", "msg": "Đánh giá 5★ chờ duyệt của Đỗ Nam", "href": "/danh-gia" },
+            { "kind": "review", "key": "r3", "msg": "Đánh giá 5★ chưa phản hồi của Đỗ Nam", "href": "/danh-gia" },
             { "kind": "stock", "key": "MB0341", "msg": "Sắp hết (2): …", "href": "/kho-hang" } ] }
 ```
 
@@ -722,7 +730,7 @@ Payment rules: `UNPAID → PAID` only while `ship ≠ CANCELLED`. `PAID → REFU
 `ProductInput`:
 ```ts
 { sku: string; name: string; slug?: string /* auto from name+sku when omitted */; brand: string; category: string;
-  price: number; oldPrice?: number | null; cost: number; minStock?: number; status: ProductStatus;
+  price: number; oldPrice?: number | null; flashSale?: boolean; flashPrice?: number | null; flashEndsAt?: string | null; cost: number; minStock?: number; status: ProductStatus;
   isNew?: boolean; featured?: boolean; isPreorder?: boolean; images?: string[]; description?: string;
   stock?: number /* only on create, as opening stock; it records an ADJ move "Tồn đầu kỳ" */ }
 ```
@@ -789,8 +797,8 @@ Tier: `spent ≥ 5.000.000` → `VIP`, `≥ 1.000.000` → `Thân thiết`, othe
 
 | Method | Path | Perm | Notes |
 |---|---|---|---|
-| `GET` | `/admin/reviews` | reviews | `?status&star&sku&q&page&limit`, includes `productName` and `email`. `meta.counts: { PENDING, APPROVED, HIDDEN }` feeds the tabs |
-| `PATCH` | `/admin/reviews/:id` | reviews | `{ status?, reply? }`. Audit "Duyệt đánh giá" / "Ẩn đánh giá" / "Phản hồi đánh giá" (the string the admin UI already uses; one entry per change) |
+| `GET` | `/admin/reviews` | reviews | `?status&star&sku&q&page&limit`, includes `productName` and `email`. `meta.counts: { APPROVED, HIDDEN }` feeds the tabs |
+| `PATCH` | `/admin/reviews/:id` | reviews | `{ status?, reply? }`. Audit "Hiện đánh giá" / "Ẩn đánh giá" / "Phản hồi đánh giá" (the string the admin UI already uses; one entry per change) |
 | `DELETE` | `/admin/reviews/:id` | reviews | `204`. Audit "Xóa đánh giá" |
 
 Recompute the product's `ratingAvg` and `ratingCount` whenever a review's status changes or the review is deleted.
@@ -986,6 +994,10 @@ The storefront caches catalog reads for 60s (ISR), tagged `products`, `categorie
 - Money that arrives for a `CANCELLED` order still sets `PAID` (log says "đơn đã hủy, cần hoàn tiền"), so staff can refund it with the existing `PAID → REFUNDED` action.
 - Stock is not touched by payment (§8.2, §8.3).
 
+### 8.16 Flash sale
+A product with `flashSale: true`, `flashPrice < price` and `flashEndsAt` in the future is on flash sale. The server decides the price: `GET` product endpoints return `price = flashPrice`, `oldPrice = oldPrice ?? price` and `flash` (the regular prices, for the countdown to switch back), and `POST /checkout/quote` / `POST /orders` charge `flashPrice`. When it ends everything falls back to the regular price with no job or write. Listing price filters and price sorting on the server use the regular `price`. Turning a sale on requires `flashPrice` and a future `flashEndsAt` (`400` otherwise); `flashStartsAt` is set by the server when the sale is turned on or its end changes.
+
+
 ## 9. Frontend integration map
 
 Use this to replace the mock store actions one by one. The context interfaces stay the same.
@@ -1053,7 +1065,7 @@ Suggested indexes:
 
 | Collection | Indexes |
 |---|---|
-| `products` | `{sku:1}` unique, `{slug:1}` unique, `{category:1,status:1}`, `{status:1,featured:1}`, `{status:1,isNew:1}`, text/accent-folded `{searchText:1}` (store a lowercased, accent-stripped `searchText` = name + brand + sku) |
+| `products` | `{sku:1}` unique, `{slug:1}` unique, `{category:1,status:1}`, `{status:1,featured:1}`, `{status:1,isNew:1}`, text/accent-folded `{searchText:1}` (store a lowercased, accent-stripped `searchText` = name + brand + sku). Search (`q`, and the chat bot tools) is a substring match; from 4 characters on it also ignores spaces and hyphens from the start of a word (`ao bing` = `aobing`) |
 | `categories` | `{slug:1}` unique, `{parent:1}` |
 | `orders` | `{code:1}` unique, `{createdAt:-1}`, `{ship:1,createdAt:-1}`, `{"customer.phone":1}`, `{"customer.email":1}`, `{"customer.customerId":1}`, `{"items.sku":1}` |
 | `customers` | `{email:1}` unique |

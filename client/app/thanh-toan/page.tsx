@@ -7,7 +7,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Copy, ImageIcon, X } from "lucide-react";
+import { Copy, ImageIcon, X, Ticket } from "lucide-react";
+import { PromoDrawer, usePromos } from "@/components/PromoPicker";
 import { METHOD_LABEL, PAYMENT_LABEL, type Store, type VietQR } from "@/lib/data";
 import { vnd, cx } from "@/lib/format";
 import { ApiError } from "@/lib/api";
@@ -47,6 +48,8 @@ export default function CheckoutPage() {
   const [applied, setApplied] = useState(""); // mã đang áp dụng, server kiểm tra ở mỗi lần báo giá
   const [q, setQ] = useState<Quote | null>(null);
   const [promoMsg, setPromoMsg] = useState("");
+  const promoList = usePromos();
+  const [picking, setPicking] = useState(false);
   const [warn, setWarn] = useState("");
   const [busy, setBusy] = useState(false);
   const [qrOrder, setQrOrder] = useState<{ code: string; total: number; vietqr: VietQR } | null>(null);
@@ -57,6 +60,14 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (vnpayUrl) window.location.assign(vnpayUrl);
   }, [vnpayUrl]);
+
+  // Mã đã chọn ở trang sản phẩm (đọc từ localStorage sau khi mount) → tự áp dụng
+  useEffect(() => {
+    if (shop.promoCode) {
+      setCode(shop.promoCode);
+      setApplied(shop.promoCode);
+    }
+  }, [shop.promoCode]);
 
   useEffect(() => {
     loadStores()
@@ -85,6 +96,7 @@ export default function CheckoutPage() {
         if (e instanceof ApiError && e.code.startsWith("PROMO_")) {
           // Mã không còn hợp lệ (vd. giỏ giảm dưới mức tối thiểu): bỏ mã, báo lý do
           setApplied("");
+          shop.setPromoCode("");
           setPromoMsg(e.message);
         } else if (e instanceof ApiError && e.code === "OUT_OF_STOCK") {
           setWarn(`${e.message} Vui lòng giảm số lượng trong giỏ hàng.`);
@@ -118,6 +130,7 @@ export default function CheckoutPage() {
 
   const applyPromo = () => {
     setPromoMsg("");
+    shop.setPromoCode(""); // mã gõ tay thay cho mã đã chọn
     setApplied(code.trim().toUpperCase());
   };
 
@@ -148,6 +161,7 @@ export default function CheckoutPage() {
       return setWarn(field ? `${r.error} ${field}` : (r.error ?? ""));
     }
     shop.clearCart();
+    shop.setPromoCode("");
     const { order, vietqr, vnpayUrl: payUrl } = r.placed;
     if (pay === "VNPAY" && payUrl) {
       setBusy(true);
@@ -244,6 +258,12 @@ export default function CheckoutPage() {
             <input className={field} placeholder="Nhập mã giảm giá" value={code} onChange={(e) => { setCode(e.target.value); setPromoMsg(""); if (applied) setApplied(""); }} onKeyDown={(e) => e.key === "Enter" && code.trim() && applyPromo()} />
             <button onClick={applyPromo} disabled={!code.trim()} className="h-11 shrink-0 rounded bg-co-btn px-4 text-sm text-white disabled:bg-co-btn-disabled">Áp dụng</button>
           </div>
+          {promoList.length > 0 && (
+            <button onClick={() => setPicking(true)} className="-mt-2 mb-4 flex items-center gap-1.5 text-sm text-co-blue">
+              <Ticket size={15} /> Chọn mã giảm giá ({promoList.length})
+            </button>
+          )}
+          {picking && <PromoDrawer list={promoList} onClose={() => setPicking(false)} onPick={(c) => { setCode(c); setPromoMsg(""); setApplied(c); }} />}
           {promoMsg && <p className={cx("-mt-3 mb-4 text-sm", promo ? "text-ok" : "text-brand")}>{promoMsg}</p>}
           <dl className="flex flex-col gap-3 border-b border-co-divider pb-5 text-sm text-co-ink-2">
             <div className="flex justify-between"><dt>Tạm tính</dt><dd>{vnd(sub)}</dd></div>

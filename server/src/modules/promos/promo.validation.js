@@ -12,6 +12,7 @@ const fields = {
   limit: z.number().int().min(0, { error: "Giới hạn lượt không được âm." }),
   expiresAt: z.iso.date({ error: "Hạn dùng không hợp lệ (YYYY-MM-DD)." }), // hiệu lực tới 23:59:59 giờ VN ngày này
   status: z.enum(PROMO_STATUS),
+  showOnSite: z.boolean().optional(),
 };
 
 export const createBody = z.object({

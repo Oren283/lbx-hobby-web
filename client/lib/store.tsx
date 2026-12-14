@@ -47,6 +47,9 @@ type Shop = {
   setQty: (sku: string, qty: number) => void;
   removeFromCart: (sku: string) => void;
   clearCart: () => void;
+  /** Mã khách đã chọn, trang thanh toán tự áp dụng. "" = chưa chọn. */
+  promoCode: string;
+  setPromoCode: (code: string) => void;
   drawerOpen: boolean;
   setDrawerOpen: (v: boolean) => void;
   /** Số lượng có thể bán mới nhất đã biết; `fallback` khi chưa tải (vd. giá trị server-render). */
@@ -94,6 +97,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = usePersisted<CartLine[]>("lbx-cart", []);
   const [guestWish, setGuestWish] = usePersisted<string[]>("lbx-wish", []);
   const [orderKeys, setOrderKeys] = usePersisted<Record<string, string>>("lbx-order-keys", {});
+  const [promoCode, setPromoCode] = usePersisted<string>("lbx-promo", "");
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
   const [info, setInfo] = useState<Record<string, Product>>({});
@@ -243,6 +247,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setQty: (sku, qty) => setCart((list) => list.map((l) => (l.sku === sku ? { ...l, qty: Math.max(1, Math.min(qty, stockOf(sku) || 1)) } : l))),
       removeFromCart: (sku) => setCart((list) => list.filter((l) => l.sku !== sku)),
       clearCart: () => setCart([]),
+      promoCode,
+      setPromoCode,
       drawerOpen,
       setDrawerOpen,
       stockOf,

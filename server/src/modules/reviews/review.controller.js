@@ -7,7 +7,7 @@ const T = "Đánh giá";
 const detail = (r) => `${r.user} · ${r.star}★ · ${r.sku}`;
 
 export async function listForProduct(req, res) {
-  const { items, total, summary } = await service.listForProduct(req.params.slug, req.customer, req.query);
+  const { items, total, summary } = await service.listForProduct(req.params.slug, req.query);
   paged(res, items, { ...req.query, total }, { summary });
 }
 

@@ -100,8 +100,8 @@ const POSTS = [
 const REVIEWS = [
   ["SN0008", "Hoàng Long", "hoanglong@gmail.com", 5, "Khớp chắc, nhựa đẹp, giao nhanh. Sẽ ủng hộ shop tiếp.", "20/11/2026 21:04", "APPROVED", "Cảm ơn bạn đã ủng hộ LBX HOBBY!"],
   ["SN0008", "Lê Phương", "phuongle@yahoo.com", 4, "Đẹp, nhưng decal hơi khó dán.", "21/11/2026 10:30", "APPROVED", ""],
-  ["MB0355", "Đỗ Nam", "donam@gmail.com", 5, "Hàng order về đúng hẹn, hộp nguyên seal.", "22/11/2026 08:12", "PENDING", ""],
-  ["BDI2318", "Trần Khoa", "khoa.tran@gmail.com", 3, "Kit ổn trong tầm giá, hộp hơi móp khi nhận.", "18/11/2026 19:40", "PENDING", ""],
+  ["MB0355", "Đỗ Nam", "donam@gmail.com", 5, "Hàng order về đúng hẹn, hộp nguyên seal.", "22/11/2026 08:12", "APPROVED", ""],
+  ["BDI2318", "Trần Khoa", "khoa.tran@gmail.com", 3, "Kit ổn trong tầm giá, hộp hơi móp khi nhận.", "18/11/2026 19:40", "APPROVED", ""],
 ];
 
 const STORES = [

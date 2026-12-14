@@ -16,6 +16,8 @@ export type Product = {
   category: string; // slug của danh mục lá
   price: number;
   oldPrice?: number;
+  /** Flash sale đang chạy: price là giá sale; flash.price / flash.oldPrice là giá thường khi hết giờ. */
+  flash?: { startsAt: string; endsAt: string; price: number; oldPrice?: number };
   status: ProductStatus;
   sold: number;
   isNew?: boolean;
@@ -81,12 +83,12 @@ export type Review = {
   star: number;
   text: string;
   t: string;
-  status: "Chờ duyệt" | "Đã duyệt" | "Ẩn";
+  status: "Đang hiện" | "Ẩn";
   reply: string;
 };
 
 export type Store = { id: string; name: string; province: string; address: string; phone: string; mapQuery: string; status: "Mở cửa" | "Đóng cửa" };
-export type Post = { slug: string; title: string; excerpt: string; date: string; body: string[]; status: "Đã đăng" | "Nháp" | "Lên lịch"; author: string };
+export type Post = { slug: string; title: string; excerpt: string; date: string; body: string[]; cover?: string; status: "Đã đăng" | "Nháp" | "Lên lịch"; author: string };
 
 /** Số cấp danh mục tối đa (server kiểm tra lại, API.md §7.6). */
 export const MAX_CATEGORY_DEPTH = 5;
@@ -149,7 +151,7 @@ export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
   "Đang bán": "ok", "Sắp hết": "warn", "Hết hàng": "bad", "Ẩn": "muted", "Ngừng bán": "bad",
   "Đã đăng": "ok", "Nháp": "muted", "Lên lịch": "info",
   "Hoạt động": "ok", "Hết hạn": "muted", "Tạm dừng": "warn", "Tạm khóa": "bad",
-  "Mở cửa": "ok", "Đóng cửa": "muted", "Chờ duyệt": "warn", "Đã duyệt": "ok",
+  "Mở cửa": "ok", "Đóng cửa": "muted", "Đang hiện": "ok",
   "Đang hợp tác": "ok", "Ngừng hợp tác": "muted",
 };
 

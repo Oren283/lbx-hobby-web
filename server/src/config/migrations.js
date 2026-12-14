@@ -1,7 +1,24 @@
 // Sửa dữ liệu cũ khi server khởi động. Mỗi bước an toàn khi chạy lại nhiều lần.
 import mongoose from "mongoose";
+import { slugify } from "../utils/slugify.js";
+import { recomputeRating } from "../modules/reviews/review.service.js";
 
 export async function runMigrations() {
+  // Đường dẫn bài viết tự tạo từng bị dư "-" ở cuối (không lưu lại được khi sửa bài).
+  const posts = mongoose.connection.db.collection("posts");
+  for (const p of await posts.find({ slug: /-$/ }, { projection: { slug: 1 } }).toArray()) {
+    const slug = slugify(p.slug);
+    if (slug && !(await posts.findOne({ slug }))) await posts.updateOne({ _id: p._id }, { $set: { slug } });
+  }
+  // Bỏ bước duyệt đánh giá: đánh giá cũ còn PENDING được hiện luôn, rồi tính lại điểm sản phẩm.
+  const reviews = mongoose.connection.db.collection("reviews");
+  const skus = await reviews.distinct("sku", { status: "PENDING" });
+  if (skus.length) {
+    const shown = await reviews.updateMany({ status: "PENDING" }, { $set: { status: "APPROVED" } });
+    for (const sku of skus) await recomputeRating(sku);
+    console.log(`🛠  Migration đánh giá: hiện ${shown.modifiedCount} đánh giá đang chờ duyệt`);
+  }
+
   const products = mongoose.connection.db.collection("products");
 
   // 1. Trường "isNew" trùng thuộc tính nội bộ của Mongoose → đổi thành "newArrival" (API vẫn trả isNew).

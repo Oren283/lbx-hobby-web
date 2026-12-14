@@ -2,12 +2,13 @@ import mongoose from "mongoose";
 import { Product, toDbInput } from "./product.model.js";
 import { Category } from "../categories/category.model.js";
 import { slugWithChildren, pathOf, visibleSlugs } from "../categories/category.service.js";
+import { textFilter } from "../../utils/search.js";
 import { heldBySku, recordOpeningStock } from "../inventory/inventory.service.js";
 import { withTransaction, opts } from "../../utils/transaction.js";
 import { Store } from "../stores/store.model.js";
 import { ApiError } from "../../utils/ApiError.js";
-import { slugify, foldText } from "../../utils/slugify.js";
-import { csv, skipOf, parseSort, escapeRegex } from "../../utils/query.js";
+import { slugify } from "../../utils/slugify.js";
+import { csv, skipOf, parseSort } from "../../utils/query.js";
 
 const SORTS = {
   newest: { createdAt: -1 },
@@ -20,7 +21,7 @@ const SORTS = {
 /** Slug của các danh mục storefront thấy được (bản thân và mọi danh mục tổ tiên đều visible). */
 const visibleCategorySlugs = visibleSlugs;
 
-const searchFilter = (q) => ({ searchText: { $regex: escapeRegex(foldText(q)) } });
+const searchFilter = (q) => ({ $and: [textFilter(q)] });
 
 /** ProductPublic[] với available = stock − held (API.md §8.3). */
 async function toPublicList(products) {
@@ -52,9 +53,9 @@ export async function listPublic(query) {
 
   // category: slug (gồm danh mục con) hoặc giá trị đặc biệt
   const c = query.category;
-  if (c === "hang-moi-ve") base.newArrival = true;
-  else if (c === "hang-order") base.isPreorder = true;
-  else if (c && c !== "tat-ca") {
+  // hang-moi-ve = mọi sản phẩm, mới đăng trước (sort mặc định newest), không cần đánh dấu tay
+  if (c === "hang-order") base.isPreorder = true;
+  else if (c && c !== "tat-ca" && c !== "hang-moi-ve") {
     const slugs = await slugWithChildren(c, { visibleOnly: true });
     if (!slugs) throw new ApiError("NOT_FOUND", "Không tìm thấy danh mục.");
     base.category = { $in: slugs.filter((s) => base.category.$in.includes(s)) };
@@ -193,18 +194,37 @@ async function assertCategory(slug) {
   }
 }
 
+/**
+ * Kiểm tra flash sale trên giá trị đã gộp (API.md §8.16) và trả về flashStartsAt mới nếu đợt sale vừa bật / đổi giờ.
+ * Đợt đã hết giờ để nguyên thì không báo lỗi, để còn sửa được các thông tin khác.
+ * @param {object} patch input @param {object} [old] sản phẩm trước khi sửa
+ */
+function flashStart(patch, old = {}) {
+  const pick = (k) => (patch[k] !== undefined ? patch[k] : old[k]);
+  if (!pick("flashSale")) return {};
+  const endsAt = pick("flashEndsAt") ? new Date(pick("flashEndsAt")) : null;
+  const restarted = !old.flashSale || endsAt?.getTime() !== old.flashEndsAt?.getTime();
+  const bad = (field, message) => new ApiError("VALIDATION_ERROR", message, { fields: { [field]: message } });
+  if (!pick("flashPrice")) throw bad("flashPrice", "Vui lòng nhập giá flash sale.");
+  if (!endsAt) throw bad("flashEndsAt", "Vui lòng chọn giờ kết thúc flash sale.");
+  if (restarted && endsAt <= new Date()) throw bad("flashEndsAt", "Giờ kết thúc flash sale phải ở tương lai.");
+  if (endsAt > new Date() && pick("flashPrice") >= pick("price")) throw bad("flashPrice", "Giá flash sale phải nhỏ hơn giá bán.");
+  return restarted ? { flashStartsAt: new Date() } : {};
+}
+
 /** @param {string} by tên nhân viên, ghi vào phiếu tồn đầu kỳ */
 export async function create(input, by) {
   await assertCategory(input.category);
   if (await Product.exists({ sku: input.sku })) throw new ApiError("CONFLICT", "Mã SKU đã tồn tại.", { fields: { sku: "Đã tồn tại." } });
 
   // API.md §2.1: slug = slugify(name).slice(0,80) + "-" + sku
-  const slug = input.slug || `${slugify(input.name).slice(0, 80)}-${input.sku.toLowerCase()}`;
+  const slug = input.slug || slugify(`${slugify(input.name).slice(0, 80)}-${input.sku}`);
   if (await Product.exists({ slug })) throw new ApiError("CONFLICT", "Slug đã tồn tại.", { fields: { slug: "Đã tồn tại." } });
 
+  const flash = flashStart(input);
   // Tồn đầu kỳ ghi thành phiếu KK để thẻ kho khớp với tồn (§7.5)
   return withTransaction(async (session) => {
-    const [p] = await Product.create([{ ...toDbInput(input), slug, stock: input.stock ?? 0 }], opts(session));
+    const [p] = await Product.create([{ ...toDbInput(input), ...flash, slug, stock: input.stock ?? 0 }], opts(session));
     await recordOpeningStock(p, by, session);
     return p;
   });
@@ -223,7 +243,7 @@ export async function update(sku, patch) {
   if (oldPrice != null && oldPrice <= price) {
     throw new ApiError("VALIDATION_ERROR", undefined, { fields: { oldPrice: "Giá gốc phải lớn hơn giá bán (để trống nếu không giảm giá)." } });
   }
-  p.set(toDbInput(patch));
+  p.set({ ...toDbInput(patch), ...flashStart(patch, p.toObject()) });
   await p.save();
   return p;
 }

@@ -62,6 +62,7 @@ router.use("/admin/reviews", reviews.adminRouter);
 router.use("/admin/posts", posts.adminRouter);
 router.use("/admin/stores", stores.adminRouter);
 router.use("/admin/promos", promos.adminRouter);
+router.use("/promos", promos.publicRouter);
 router.use("/admin/staff", staffManageRouter);
 router.use("/admin/customers", customerAdmin.adminRouter);
 router.use("/admin/uploads", uploadRoutes);

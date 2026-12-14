@@ -15,6 +15,9 @@ export type Product = {
   category: string; // slug của danh mục lá
   price: number;
   oldPrice?: number;
+  flashSale?: boolean;
+  flashPrice?: number;
+  flashEndsAt?: string; // ISO
   cost: number;
   stock: number;
   minStock: number;
@@ -54,7 +57,7 @@ export type Order = {
   cancelReason?: string;
 };
 
-export type Promo = {
+export type Promo = { showOnSite?: boolean;
   code: string;
   type: "PERCENT" | "AMOUNT" | "FREESHIP";
   value: number;
@@ -74,12 +77,12 @@ export type Review = {
   star: number;
   text: string;
   t: string;
-  status: "Chờ duyệt" | "Đã duyệt" | "Ẩn";
+  status: "Đang hiện" | "Ẩn";
   reply: string;
 };
 
 export type Store = { id: string; name: string; province: string; address: string; phone: string; mapQuery: string; status: "Mở cửa" | "Đóng cửa" };
-export type Post = { slug: string; title: string; excerpt: string; date: string; body: string[]; status: "Đã đăng" | "Nháp" | "Lên lịch"; author: string };
+export type Post = { slug: string; title: string; excerpt: string; date: string; body: string[]; cover?: string; status: "Đã đăng" | "Nháp" | "Lên lịch"; author: string };
 export type Supplier = { id: string; code: string; name: string; contact: string; phone: string; email: string; address: string; status: "Đang hợp tác" | "Ngừng hợp tác"; importCount?: number };
 export type StockMove = { id: string; slip: string; t: string; dir: "IN" | "OUT" | "ADJ"; type: string; sku: string; qty: number; unitCost: number; note: string; by: string };
 
@@ -160,7 +163,7 @@ export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
   "Đang bán": "ok", "Sắp hết": "warn", "Hết hàng": "bad", "Ẩn": "muted", "Ngừng bán": "bad",
   "Đã đăng": "ok", "Nháp": "muted", "Lên lịch": "info",
   "Hoạt động": "ok", "Hết hạn": "muted", "Tạm dừng": "warn", "Tạm khóa": "bad",
-  "Mở cửa": "ok", "Đóng cửa": "muted", "Chờ duyệt": "warn", "Đã duyệt": "ok",
+  "Mở cửa": "ok", "Đóng cửa": "muted", "Đang hiện": "ok",
   "Đang hợp tác": "ok", "Ngừng hợp tác": "muted",
 };
 

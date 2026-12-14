@@ -46,7 +46,7 @@ async function documents() {
     add(`product:${p.sku}`, `Sản phẩm: ${p.name}`, [`Hãng: ${p.brand}. Danh mục: ${p.category}.${p.isPreorder ? " Hàng đặt trước." : ""}`, p.description], p.sku);
   }
   for (const d of await KnowledgeDoc.find({ enabled: true }).lean()) add(`custom:${d._id}`, d.title, d.body.split(/\r?\n+/));
-  for (const p of await Post.find(visibleFilter()).lean()) add(`post:${p.slug}`, `Tin tức: ${p.title}`, [p.excerpt, ...p.body]);
+  for (const p of await Post.find(visibleFilter()).lean()) add(`post:${p.slug}`, `Tin tức: ${p.title}`, [p.excerpt, ...p.body.map((t) => t.replace(/!\[[^\]]*\]\([^)]*\)/g, ""))]);
   for (const s of await Store.find({ status: "OPEN" }).lean()) {
     add(`store:${s._id}`, `Cửa hàng: ${s.name}`, [`Địa chỉ: ${s.address}, ${s.province}.${s.phone ? ` Điện thoại: ${s.phone}.` : ""}`]);
   }

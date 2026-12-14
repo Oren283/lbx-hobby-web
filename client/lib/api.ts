@@ -91,7 +91,7 @@ export const SHIP_FROM_API: Record<string, ShipStatus> = {
   PENDING: "Chờ xác nhận", PROCESSING: "Đang xử lý", SHIPPING: "Đang giao", DELIVERED: "Đã giao hàng", CANCELLED: "Đã hủy",
 };
 export const PAY_FROM_API: Record<string, PayStatus> = { UNPAID: "Chờ thanh toán", PAID: "Đã thanh toán", REFUNDED: "Hoàn tiền" };
-export const REVIEW_FROM_API = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", HIDDEN: "Ẩn" } as const;
+export const REVIEW_FROM_API = { APPROVED: "Đang hiện", HIDDEN: "Ẩn" } as const;
 export const PRODUCT_STATUS_FROM_API = { ACTIVE: "Đang bán", HIDDEN: "Ẩn", DISCONTINUED: "Ngừng bán" } as const;
 export const STORE_FROM_API = { OPEN: "Mở cửa", CLOSED: "Đóng cửa" } as const;
 export const invert = <K extends string, V extends string>(m: Record<K, V>) =>

@@ -54,6 +54,16 @@ export async function remove(code) {
   return { promo: p, result: "deleted" };
 }
 
+/* ───────────── Storefront (§6.5) ───────────── */
+
+/** Mã khách chọn được lúc này: đang hoạt động, còn hạn, còn lượt, được phép hiện. Không lộ số lượt. */
+export async function listPublic() {
+  const items = await Promo.find({ status: "ACTIVE", showOnSite: { $ne: false } }).sort({ expiresAt: 1, code: 1 });
+  return items
+    .filter((p) => effectiveStatus(p) === "ACTIVE" && (p.limit === 0 || p.used < p.limit))
+    .map((p) => ({ code: p.code, type: p.type, value: p.value, minOrder: p.minOrder, limited: p.limit > 0, expiresAt: p.expiresAt.toISOString().slice(0, 10) }));
+}
+
 /* ───────────── Checkout ───────────── */
 
 /**

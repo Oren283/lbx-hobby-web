@@ -6,6 +6,20 @@ import { audit } from "../audit/audit.service.js";
 import * as v from "./promo.validation.js";
 import * as service from "./promo.service.js";
 
+/* ───── Storefront: mount tại /promos (API.md §6.5) ───── */
+export const publicRouter = Router();
+
+/**
+ * @openapi
+ * /promos:
+ *   get:
+ *     tags: [Khuyến mãi]
+ *     summary: Mã giảm giá khách chọn được (đang hoạt động, còn hạn, còn lượt, được phép hiện)
+ *     responses:
+ *       200: { description: OK }
+ */
+publicRouter.get("/", async (req, res) => ok(res, await service.listPublic()));
+
 /* ───── Admin: mount tại /admin/promos (API.md §7.13). Sales chỉ xem. ───── */
 export const adminRouter = Router();
 adminRouter.use(requireStaff, requirePage("promos"));

@@ -11,7 +11,7 @@ const reviewSchema = new mongoose.Schema(
     customerId: { type: mongoose.Schema.Types.ObjectId, ref: "Customer" },
     star: { type: Number, required: true, min: 1, max: 5 },
     text: { type: String, required: true, maxlength: 2000 },
-    status: { type: String, enum: REVIEW_STATUS, default: "PENDING" },
+    status: { type: String, enum: REVIEW_STATUS, default: "APPROVED" },
     reply: { type: String, default: "" },
   },
   { timestamps: true, collection: "reviews" },

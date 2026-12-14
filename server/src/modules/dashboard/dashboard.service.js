@@ -71,7 +71,7 @@ const NEW_SIGNUP_DAYS = 7;
 export async function notifications(role) {
   const [orders, reviews, stock, signups] = await Promise.all([
     canAccess(role, "orders") ? Order.find({ ship: "PENDING" }).sort({ createdAt: -1 }).limit(20).select("code customer.name").lean() : [],
-    canAccess(role, "reviews") ? Review.find({ status: "PENDING" }).sort({ createdAt: -1 }).limit(20).select("user star").lean() : [],
+    canAccess(role, "reviews") ? Review.find({ status: "APPROVED", reply: "" }).sort({ createdAt: -1 }).limit(20).select("user star").lean() : [],
     canAccess(role, "products") || canAccess(role, "inventory")
       ? Product.find({ status: "ACTIVE", $expr: { $lte: ["$stock", "$minStock"] } }).sort({ stock: 1 }).limit(20).select("sku name stock").lean()
       : [],
@@ -82,7 +82,7 @@ export async function notifications(role) {
   ]);
   return [
     ...orders.map((o) => ({ kind: "order", key: o.code, msg: `Đơn mới ${o.code} · ${o.customer.name}`, href: `/don-hang/${o.code}` })),
-    ...reviews.map((r) => ({ kind: "review", key: `r${r._id}`, msg: `Đánh giá ${r.star}★ chờ duyệt của ${r.user}`, href: "/danh-gia" })),
+    ...reviews.map((r) => ({ kind: "review", key: `r${r._id}`, msg: `Đánh giá ${r.star}★ chưa phản hồi của ${r.user}`, href: "/danh-gia" })),
     ...signups.map((c) => ({ kind: "customer", key: `c${c._id}`, msg: `Khách mới đăng ký: ${c.name}`, href: "/khach-hang?tab=new" })),
     ...stock.map((p) => ({ kind: "stock", key: p.sku, msg: `${p.stock > 0 ? `Sắp hết (${p.stock})` : "Hết hàng"}: ${p.name}`, href: "/kho-hang" })),
   ];

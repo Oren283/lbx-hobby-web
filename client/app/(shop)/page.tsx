@@ -117,6 +117,14 @@ async function ProductSection({ title, sub, slug }: { title: string; sub?: strin
   );
 }
 
+/** Mỗi danh mục gốc "hiện trên menu" trong admin là một mục sản phẩm (gồm cả sản phẩm của danh mục con). */
+async function CategorySections() {
+  const cats = (await getCategories()).filter((c) => c.showInMenu);
+  return flattenCategories(cats)
+    .filter((t) => t.depth === 0)
+    .map(({ c }) => <ProductSection key={c.id} title={c.name} slug={c.slug} />);
+}
+
 function Marketplaces() {
   const m = [
     ["♪", "bg-ink-900", "TikTok Shop", "Mua sản phẩm chính hãng trên TikTok Shop LBX HOBBY"],
@@ -151,9 +159,8 @@ export default async function HomePage() {
       <section className="grid grid-cols-2 gap-2 px-4 md:grid-cols-3 md:gap-3">
         {featured.map((p) => <ProductCard key={p.sku} p={p} />)}
       </section>
-      <ProductSection title="Hàng mới về" sub="Bandai" slug="hang-moi-ve" />
-      <ProductSection title="CANGDAO" sub="CANGDAO" slug="cangdao" />
-      <ProductSection title="MG ( Master Grade ) Bandai" slug="mg" />
+      <ProductSection title="Hàng mới về" slug="hang-moi-ve" />
+      <CategorySections />
       <section className="flex flex-col gap-[22px] bg-white px-4 py-[30px]">
         <SectionHead title="Hobby News" href="/tin-tuc" />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 tab:grid-cols-4">

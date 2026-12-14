@@ -40,7 +40,7 @@ function Specs({ p }: { p: Product }) {
   );
 }
 
-/** Đánh giá: server trả đánh giá đã duyệt (+ đánh giá chờ duyệt của chính khách khi đăng nhập) và tóm tắt sao (API.md §6.3). */
+/** Đánh giá: server trả đánh giá đang hiển thị và tóm tắt sao (API.md §6.3). */
 function Reviews({ p }: { p: Product }) {
   const { user } = useShop();
   const [shown, setShown] = useState<Review[]>([]);
@@ -77,7 +77,11 @@ function Reviews({ p }: { p: Product }) {
     setBusy(true);
     try {
       const r = await addReview(p.slug, { star, text: text.trim(), name: user ? undefined : name.trim() });
-      setShown((l) => [r, ...l]); // hiện kèm nhãn "Chờ duyệt" cho người vừa viết
+      setShown((l) => [r, ...l]);
+      setSummary((s) => {
+        const count = s.count + 1;
+        return { avg: Math.round(((s.avg * s.count + r.star) / count) * 10) / 10, count, byStar: { ...s.byStar, [r.star]: (s.byStar[r.star] ?? 0) + 1 } };
+      });
       setOpen(false); setStar(0); setText(""); setErr(""); setSent(true);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Không gửi được đánh giá, vui lòng thử lại.");
@@ -139,7 +143,6 @@ function Reviews({ p }: { p: Product }) {
             <span className="flex size-8 items-center justify-center rounded-full bg-page text-[13px] font-semibold">{r.user[0].toUpperCase()}</span>
             <span className="text-sm font-semibold text-ink-900">{r.user}</span>
             <Stars n={r.star} size={13} />
-            {r.status === "Chờ duyệt" && <span className="rounded-full bg-[rgb(255,243,224)] px-2 py-px text-xs font-medium text-[rgb(180,100,0)]">Chờ duyệt</span>}
           </div>
           <span className="text-sm leading-6">{r.text}</span>
           <span className="text-xs text-gray-500">{r.t}</span>

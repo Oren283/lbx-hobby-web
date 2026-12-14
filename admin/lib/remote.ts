@@ -23,7 +23,7 @@ type ApiOrder = {
   discount: number; fee: number; total: number; stockOut?: boolean; log: { t: string; msg: string; by: string }[]; cancelReason?: string;
 };
 type ApiProduct = {
-  sku: string; slug: string; name: string; brand: string; category: string; price: number; oldPrice?: number | null;
+  sku: string; slug: string; name: string; brand: string; category: string; price: number; oldPrice?: number | null; flashSale?: boolean; flashPrice?: number | null; flashEndsAt?: string | null;
   cost: number; stock: number; minStock: number; status: string; sold: number; isNew?: boolean; featured?: boolean; images?: string[];
 };
 type ApiCategory = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean };
@@ -62,7 +62,7 @@ const toOrder = (o: ApiOrder): Order => ({
 
 const toProduct = (p: ApiProduct): Product => ({
   sku: p.sku, slug: p.slug, name: p.name, brand: p.brand, category: p.category,
-  price: p.price, oldPrice: p.oldPrice ?? undefined, cost: p.cost, stock: p.stock, minStock: p.minStock,
+  price: p.price, oldPrice: p.oldPrice ?? undefined, flashSale: p.flashSale, flashPrice: p.flashPrice ?? undefined, flashEndsAt: p.flashEndsAt ?? undefined, cost: p.cost, stock: p.stock, minStock: p.minStock,
   status: PRODUCT_STATUS_FROM_API[p.status], sold: p.sold, isNew: p.isNew, featured: p.featured, images: p.images ?? [],
 });
 
@@ -139,6 +139,7 @@ export const exportOrders = (filters: { ship?: ShipStatus; paid?: PayStatus; q?:
 
 export type ProductInput = {
   sku: string; name: string; brand: string; category: string; price: number; oldPrice: number | null;
+  flashSale: boolean; flashPrice: number | null; flashEndsAt: string | null;
   cost: number; minStock: number; status: ProductStatus; isNew?: boolean; featured?: boolean; stock?: number; images: string[];
 };
 export async function saveProduct(input: ProductInput, origSku: string | null) {
@@ -188,14 +189,13 @@ export const REVIEW_TO_API = invert(REVIEW_FROM_API);
 export const loadReviews = async () => (await fetchAll<ApiReview>("/admin/reviews")).map(toReview);
 export const patchReview = async (id: string, body: { status?: Review["status"]; reply?: string }) =>
   toReview(await request<ApiReview>(`/admin/reviews/${id}`, { method: "PATCH", body: { ...body, status: body.status ? REVIEW_TO_API[body.status] : undefined } }));
-export const deleteReview = (id: string) => request<void>(`/admin/reviews/${id}`, { method: "DELETE" });
 
 /* ───────────── Tin tức (§7.11) ───────────── */
 
 type ApiPost = Omit<Post, "status" | "date"> & { status: keyof typeof POST_FROM_API; publishAt: string };
-const toPost = (p: ApiPost): Post => ({ slug: p.slug, title: p.title, excerpt: p.excerpt, body: p.body ?? [], status: POST_FROM_API[p.status], author: p.author, date: fromIso(p.publishAt) });
+const toPost = (p: ApiPost): Post => ({ slug: p.slug, title: p.title, excerpt: p.excerpt, body: p.body ?? [], cover: p.cover, status: POST_FROM_API[p.status], author: p.author, date: fromIso(p.publishAt) });
 export const POST_TO_API = invert(POST_FROM_API);
-export type PostInput = { title: string; slug?: string; excerpt: string; body: string[]; status: Post["status"]; publishAt?: string };
+export type PostInput = { title: string; slug?: string; excerpt: string; body: string[]; cover: string; status: Post["status"]; publishAt?: string };
 export const loadPosts = async () => (await fetchAll<ApiPost>("/admin/posts")).map(toPost);
 export async function savePost(input: PostInput, origSlug: string | null) {
   const body = { ...input, slug: input.slug || undefined, status: POST_TO_API[input.status] };
@@ -223,7 +223,7 @@ export const deleteStore = (id: string) => request<void>(`/admin/stores/${id}`, 
 type ApiPromo = Omit<Promo, "status" | "expires"> & { status: keyof typeof PROMO_FROM_API; effectiveStatus: keyof typeof PROMO_FROM_API; expiresAt: string };
 /** Hiển thị trạng thái thực tế (ACTIVE quá hạn → "Hết hạn"). expiresAt "YYYY-MM-DD" ↔ expires "dd/mm/yyyy". */
 const toPromo = (p: ApiPromo): Promo => ({
-  code: p.code, type: p.type, value: p.value, minOrder: p.minOrder, used: p.used, limit: p.limit,
+  code: p.code, type: p.type, value: p.value, minOrder: p.minOrder, used: p.used, limit: p.limit, showOnSite: p.showOnSite !== false,
   expires: p.expiresAt.split("-").reverse().join("/"), status: PROMO_FROM_API[p.effectiveStatus],
 });
 export const PROMO_TO_API = invert(PROMO_FROM_API);
@@ -232,7 +232,7 @@ export const loadPromos = async () => (await request<ApiPromo[]>("/admin/promos"
 export async function savePromo(p: PromoInput, isNew: boolean) {
   const [d, m, y] = p.expires.trim().split("/");
   const body = {
-    type: p.type, value: p.value, minOrder: p.minOrder, limit: p.limit, status: PROMO_TO_API[p.status],
+    type: p.type, value: p.value, minOrder: p.minOrder, limit: p.limit, status: PROMO_TO_API[p.status], showOnSite: p.showOnSite !== false,
     expiresAt: `${y}-${(m ?? "").padStart(2, "0")}-${(d ?? "").padStart(2, "0")}`,
   };
   return toPromo(isNew

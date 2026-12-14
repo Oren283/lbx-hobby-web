@@ -16,7 +16,7 @@ export const createBody = z.object({
 
 export const adminListQuery = z.object({
   ...paginationSchema,
-  status: z.string().optional(), // PENDING,APPROVED
+  status: z.string().optional(), // APPROVED,HIDDEN
   star: z.coerce.number().int().min(1).max(5).optional(),
   sku: z.string().trim().toUpperCase().optional(),
   q: z.string().trim().max(100).optional(),

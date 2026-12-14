@@ -3,10 +3,11 @@ import { Product } from "../products/product.model.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { slugify } from "../../utils/slugify.js";
 
-/** Storefront: danh mục visible, sắp theo sortOrder (API.md §6.2). */
+/** Storefront: danh mục thấy được (bản thân và mọi tổ tiên visible), sắp theo sortOrder (API.md §6.2). */
 export async function listPublic() {
-  const cats = await Category.find({ visible: true }).sort({ sortOrder: 1, name: 1 });
-  return cats.map((c) => {
+  const [cats, shown] = await Promise.all([Category.find({ visible: true }).sort({ sortOrder: 1, name: 1 }), visibleSlugs()]);
+  const allowed = new Set(shown);
+  return cats.filter((c) => allowed.has(c.slug)).map((c) => {
     const { id, slug, name, parent, showInMenu, image, description } = c.toApi();
     return { id, slug, name, ...(parent ? { parent } : {}), ...(image ? { image } : {}), ...(description ? { description } : {}), showInMenu };
   });

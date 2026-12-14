@@ -98,8 +98,8 @@ type Admin = {
   stocktake: (body: { sku: string; actual: number; note?: string }) => Promise<{ error: Result; slip?: string | null }>;
 
   reviews: Review[];
+  refreshReviews: () => Promise<Result>;
   updateReview: (id: string, patch: { status?: Review["status"]; reply?: string }) => Promise<Result>;
-  deleteReview: (id: string) => Promise<Result>;
 
   posts: Post[];
   savePost: (input: remote.PostInput, origSlug: string | null) => Promise<Result>;
@@ -286,6 +286,8 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   // useCallback: trang Tổng quan gọi trong useEffect khi mở trang
   const refreshDashboard = useCallback((date?: string) => run(async () => setDashboard(await remote.loadDashboard(date))), [run]);
   const refreshCustomers = useCallback(() => run(async () => setCustomers(await remote.loadCustomers())), [run]);
+
+  const refreshReviews = useCallback(() => run(() => reloadSome(["reviews"])), [run, reloadSome]);
 
   /* ───── Nhật ký ───── */
 
@@ -474,19 +476,13 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       },
 
       reviews,
+      refreshReviews,
       updateReview: (id, patch) =>
         run(async () => {
           const r = await remote.patchReview(id, patch);
           setReviews((l) => l.map((x) => (x.id === id ? r : x)));
           refreshDerived();
         }),
-      deleteReview: (id) =>
-        run(async () => {
-          await remote.deleteReview(id);
-          setReviews((l) => l.filter((x) => x.id !== id));
-          refreshDerived();
-        }),
-
       posts,
       savePost: (input, origSlug) => mutate(() => remote.savePost(input, origSlug), ["posts"]),
       deletePost: (slug) =>

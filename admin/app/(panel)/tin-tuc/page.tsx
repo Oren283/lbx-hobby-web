@@ -4,6 +4,8 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { Post } from "@/lib/data";
 import { nowVN, slugify, vnToIso } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
+import { ImagePicker } from "@/components/ImagePicker";
+import { PostEditor } from "@/components/PostEditor";
 import { Badge, Btn, Card, Field, Modal, PageHead, Search, Table, Thumb, inputCls } from "@/components/ui";
 
 type Draft = Post & { orig: string | null; bodyText: string };
@@ -33,6 +35,7 @@ export default function NewsPage() {
         title: edit.title.trim(),
         slug: edit.slug || undefined, // trống → server tạo từ tiêu đề
         excerpt: edit.excerpt.trim(),
+        cover: edit.cover ?? "",
         body: edit.bodyText.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean),
         status: edit.status,
         publishAt: sendDate ? publishAt : undefined,
@@ -65,7 +68,7 @@ export default function NewsPage() {
           rows={rows}
           onRow={(p) => open({ ...p, orig: p.slug, bodyText: p.body.join("\n\n") })}
           cols={[
-            { h: "Bài viết", r: (p) => <div className="flex items-center gap-3"><Thumb s={52} /><div className="flex min-w-0 flex-col"><span className="line-clamp-2 font-medium">{p.title}</span><span className="truncate text-[13px] text-a-muted">{p.excerpt}</span></div></div> },
+            { h: "Bài viết", r: (p) => <div className="flex items-center gap-3"><Thumb s={52} src={p.cover} /><div className="flex min-w-0 flex-col"><span className="line-clamp-2 font-medium">{p.title}</span><span className="truncate text-[13px] text-a-muted">{p.excerpt}</span></div></div> },
             { h: "Tác giả", w: "120px", r: (p) => p.author },
             { h: "Ngày", w: "110px", r: (p) => <span className="text-[13px] text-a-muted">{p.date.slice(0, 10)}</span> },
             { h: "Trạng thái", w: "110px", r: (p) => <Badge>{p.status}</Badge> },
@@ -81,12 +84,16 @@ export default function NewsPage() {
           ]}
         />
       </Card>
-      <Modal open={!!edit} title={edit?.orig ? "Sửa bài viết" : "Viết bài mới"} onClose={() => setEdit(null)} width={760} footer={<><Btn onClick={() => setEdit(null)}>Hủy</Btn><Btn kind="primary" disabled={busy || !edit?.title.trim()} onClick={save}>Lưu</Btn></>}>
+      <Modal open={!!edit} title={edit?.orig ? "Sửa bài viết" : "Viết bài mới"} onClose={() => setEdit(null)} width={860} footer={<><Btn onClick={() => setEdit(null)}>Hủy</Btn><Btn kind="primary" disabled={busy || !edit?.title.trim()} onClick={save}>Lưu</Btn></>}>
         {edit && (
           <>
             <Field label="Tiêu đề"><input value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} className={inputCls} /></Field>
             <Field label="Tóm tắt"><input value={edit.excerpt} onChange={(e) => setEdit({ ...edit, excerpt: e.target.value })} className={inputCls} /></Field>
-            <Field label="Nội dung (cách đoạn bằng một dòng trống)"><textarea rows={8} value={edit.bodyText} onChange={(e) => setEdit({ ...edit, bodyText: e.target.value })} className={`${inputCls} h-auto py-2 leading-6`} /></Field>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[13px] font-medium text-a-muted">Ảnh bìa</span>
+              <ImagePicker value={edit.cover ?? ""} onChange={(cover) => setEdit((d) => d && { ...d, cover })} label="ảnh bìa" />
+            </div>
+            <PostEditor value={edit.bodyText} onChange={(bodyText) => setEdit((d) => d && { ...d, bodyText })} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Field label={edit.status === "Lên lịch" ? "Đăng lúc (dd/mm/yyyy hh:mm)" : "Ngày đăng"}><input value={edit.date} onChange={(e) => { setEdit({ ...edit, date: e.target.value }); setErr(""); }} className={inputCls} /></Field>
               <Field label="Trạng thái">
@@ -94,7 +101,7 @@ export default function NewsPage() {
                   <option>Nháp</option><option>Lên lịch</option><option>Đã đăng</option>
                 </select>
               </Field>
-              <Field label="Đường dẫn"><input value={edit.slug} placeholder={slugify(edit.title).slice(0, 60)} onChange={(e) => { setEdit({ ...edit, slug: slugify(e.target.value) }); setErr(""); }} className={inputCls} /></Field>
+              <Field label="Đường dẫn"><input value={edit.slug} placeholder={slugify(slugify(edit.title).slice(0, 60))} onChange={(e) => { setEdit({ ...edit, slug: slugify(e.target.value) }); setErr(""); }} className={inputCls} /></Field>
             </div>
             {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
           </>

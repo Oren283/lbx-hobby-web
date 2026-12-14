@@ -13,6 +13,11 @@ const productSchema = new mongoose.Schema(
     category: { type: String, required: true, lowercase: true }, // slug danh mục
     price: { type: Number, required: true, min: 1 },
     oldPrice: { type: Number, default: null },
+    // Flash sale (API.md §8.16): khi bật và chưa hết giờ thì flashPrice là giá bán
+    flashSale: { type: Boolean, default: false },
+    flashPrice: { type: Number, default: null },
+    flashStartsAt: { type: Date, default: null }, // server tự ghi khi bật / đổi giờ kết thúc (thanh tiến độ)
+    flashEndsAt: { type: Date, default: null },
     images: { type: [String], default: [] },
     description: { type: String, default: "" },
     // "Hàng mới về". API gọi là `isNew`, nhưng trong DB KHÔNG được đặt tên isNew: trùng thuộc tính nội bộ của
@@ -66,11 +71,27 @@ export function toDbInput(input) {
   return isNew === undefined ? rest : { ...rest, newArrival: isNew };
 }
 
+const FLASH_FIELDS = ["flashSale", "flashPrice", "flashStartsAt", "flashEndsAt"];
+
+/** Flash sale đang chạy? Server là nơi quyết định giá, đồng hồ ở trình duyệt chỉ để hiển thị. */
+export const flashActive = (p, now = new Date()) =>
+  Boolean(p.flashSale && p.flashPrice > 0 && p.flashPrice < p.price && p.flashEndsAt && p.flashEndsAt > now);
+
+/** Giá khách phải trả lúc này (đặt hàng, báo giá). */
+export const currentPrice = (p) => (flashActive(p) ? p.flashPrice : p.price);
+
 /** ProductPublic: bỏ field admin, thêm available = stock − held (API.md §8.3). */
 productSchema.methods.toPublic = function (held = 0) {
   const o = apiShape(this);
   for (const k of ADMIN_ONLY) delete o[k];
   if (o.oldPrice == null) delete o.oldPrice;
+  for (const k of FLASH_FIELDS) delete o[k];
+  if (flashActive(this)) {
+    // price/oldPrice ở trong flash = giá thường, để website đổi lại ngay khi đồng hồ về 0
+    o.flash = { startsAt: this.flashStartsAt ?? this.updatedAt, endsAt: this.flashEndsAt, price: o.price, ...(o.oldPrice ? { oldPrice: o.oldPrice } : {}) };
+    o.oldPrice ??= o.price;
+    o.price = this.flashPrice;
+  }
   o.available = Math.max(0, (this.stock ?? 0) - held);
   return o;
 };

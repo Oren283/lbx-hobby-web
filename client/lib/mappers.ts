@@ -6,7 +6,7 @@ import { PAY_FROM_API, PRODUCT_STATUS_FROM_API, REVIEW_FROM_API, SHIP_FROM_API, 
 import type { Category, Order, Post, Product, ProductDetail, Review, Store, VietQR } from "./data";
 
 export type ApiProduct = {
-  sku: string; slug: string; name: string; brand: string; category: string; price: number; oldPrice?: number | null;
+  sku: string; slug: string; name: string; brand: string; category: string; price: number; oldPrice?: number | null; flash?: Product["flash"];
   status: keyof typeof PRODUCT_STATUS_FROM_API; sold: number; isNew?: boolean; featured?: boolean; isPreorder?: boolean;
   available: number; images?: string[]; ratingAvg?: number; ratingCount?: number;
   description?: string; categoryPath?: { slug: string; name: string }[];
@@ -27,8 +27,10 @@ export const toProduct = (p: ApiProduct): Product => ({
   name: p.name,
   brand: p.brand,
   category: p.category,
-  price: p.price,
-  oldPrice: p.oldPrice ?? undefined,
+  // Trang được cache: đợt sale đã hết giờ thì hiện lại giá thường
+  ...(p.flash && new Date(p.flash.endsAt) > new Date()
+    ? { price: p.price, oldPrice: p.oldPrice ?? undefined, flash: p.flash }
+    : { price: p.flash?.price ?? p.price, oldPrice: (p.flash ? p.flash.oldPrice : p.oldPrice) ?? undefined }),
   status: PRODUCT_STATUS_FROM_API[p.status] ?? "Đang bán",
   sold: p.sold,
   isNew: p.isNew,
@@ -76,7 +78,7 @@ export type ApiPost = { slug: string; title: string; excerpt: string; body?: str
 const POST_FROM_API = { PUBLISHED: "Đã đăng", DRAFT: "Nháp", SCHEDULED: "Lên lịch" } as const;
 /** Danh sách tin không có body (API.md §6.4). Ngày hiển thị "dd/mm/yyyy". */
 export const toPost = (p: ApiPost): Post => ({
-  slug: p.slug, title: p.title, excerpt: p.excerpt, body: p.body ?? [], status: POST_FROM_API[p.status], author: p.author,
+  slug: p.slug, title: p.title, excerpt: p.excerpt, body: p.body ?? [], cover: p.cover || undefined, status: POST_FROM_API[p.status], author: p.author,
   date: fromIso(p.publishAt).slice(0, 10),
 });
 

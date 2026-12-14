@@ -43,7 +43,7 @@ client/
 │  ├─ (shop)/               route group WITH Header + NavBar + Footer + CartDrawer + floating buttons
 │  │  ├─ layout.tsx
 │  │  ├─ page.tsx                     /                    home
-│  │  ├─ danh-muc/[slug]/             /danh-muc/:slug      listing (server page + CategoryView client filters)
+│  │  ├─ danh-muc/[slug]/             /danh-muc/:slug      listing (server page + CategoryView client sort)
 │  │  ├─ san-pham/[slug]/             /san-pham/:slug      product (server page + Gallery/BuyBox client parts)
 │  │  ├─ dat-hang-thanh-cong/[code]/  order success
 │  │  ├─ dang-nhap/, dang-ky/         login / register (AuthForm, with Google button)
@@ -83,7 +83,7 @@ Path alias: `@/*` resolves to `client/*`. Always import via `@/…`.
 - `usePersisted` reads localStorage **after mount**, and the session restores asynchronously. Guard auth redirects with `ready` (`if (ready && !user) router.replace("/dang-nhap")`).
 - **Admin changes show up immediately.** Every catalog fetch is tagged (`products`, `categories`, `stores`, `posts`; see `tagsFor` in `lib/catalog.ts`). After each admin mutation the server calls `POST /api/revalidate` (`app/api/revalidate/route.ts`, guarded by `REVALIDATE_SECRET`, which must match `server/.env`). The route calls `revalidateTag(tag, { expire: 0 })`, so the next page view is fresh. The 60s ISR remains as a fallback when the server can't reach the storefront. When you add a cached fetch, give it a tag, and map the matching audit target in `server/src/utils/storefront.js`.
 - **News** pages, the home "Hobby News" block and the product sidebar read `getPosts` / `getPost` (ISR 60s). Scheduled posts appear once their time passes (on the next revalidation).
-- **Reviews** live in the `Reviews` island in `san-pham/[slug]/Gallery.tsx`, which calls `productReviews` / `addReview` from `lib/remote.ts` directly. The server returns approved reviews plus the logged-in customer's own pending ones, and never returns reviewer emails. New reviews are `Chờ duyệt` until staff approve them in the admin.
+- **Reviews** live in the `Reviews` island in `san-pham/[slug]/Gallery.tsx`, which calls `productReviews` / `addReview` from `lib/remote.ts` directly. The server returns the shown reviews and never returns reviewer emails. New reviews are public at once; staff can only reply or hide them in the admin.
 
 ## Coding conventions
 
@@ -140,7 +140,7 @@ The design follows the LBX Hobby design system. **Keep the existing look exactly
 
 ## Development rules
 
-- Don't break existing flows. After any change, manually check: home → category filters and sort → product page (gallery, reviews, wishlist, add to cart) → cart drawer → checkout (promo `FREESHIP` or `NEWMEMBER50`; `BLACKFRIDAY` must show "Mã giảm giá đã hết hạn."; ship vs pickup, VietQR, VNPay sandbox and COD) → success page → account orders (timeline, cancelling a "Chờ xác nhận" order) → wishlist → login and register (demo `khach@lbxhobby.vn` / `12345678`).
+- Don't break existing flows. After any change, manually check: home → category sort → product page (gallery, reviews, wishlist, add to cart) → cart drawer → checkout (promo `FREESHIP` or `NEWMEMBER50`; `BLACKFRIDAY` must show "Mã giảm giá đã hết hạn."; ship vs pickup, VietQR, VNPay sandbox and COD) → success page → account orders (timeline, cancelling a "Chờ xác nhận" order) → wishlist → login and register (demo `khach@lbxhobby.vn` / `12345678`).
 - `npm run build` must pass before you finish. It type-checks and prerenders every static route.
 - When adding a page, put it under `app/(shop)/` unless it must be full-screen like checkout. Give it `metadata` or `generateMetadata`, add a link from NavBar, Footer or the account menu if users need to reach it, and use the existing tokens and components.
 - When adding persisted state, add it to `lib/store.tsx` with a `lbx-` prefixed key, expose it through the `Shop` interface, and note which `API.md` endpoint will replace it.

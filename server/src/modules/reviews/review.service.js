@@ -19,10 +19,10 @@ export async function recomputeRating(sku) {
 
 /* ───────────── Storefront (§6.3) ───────────── */
 
-/** Đánh giá APPROVED (+ đánh giá PENDING của chính khách đang đăng nhập) và meta.summary. */
-export async function listForProduct(slug, customer, query) {
+/** Đánh giá đang hiển thị (APPROVED) và meta.summary. */
+export async function listForProduct(slug, query) {
   const p = await activeProduct(slug);
-  const filter = { sku: p.sku, $or: [{ status: "APPROVED" }, ...(customer ? [{ status: "PENDING", customerId: customer._id }] : [])] };
+  const filter = { sku: p.sku, status: "APPROVED" };
   const [items, total, stars] = await Promise.all([
     Review.find(filter).sort({ createdAt: -1 }).skip(skipOf(query)).limit(query.limit),
     Review.countDocuments(filter),
@@ -35,7 +35,7 @@ export async function listForProduct(slug, customer, query) {
   return { items: items.map((r) => r.toPublic()), total, summary: { avg, count, byStar } };
 }
 
-/** Khách đăng nhập: tên + email lấy từ tài khoản. Khách vãng lai: bắt buộc `name`. Luôn PENDING chờ duyệt. */
+/** Khách đăng nhập: tên + email lấy từ tài khoản. Khách vãng lai: bắt buộc `name`. Hiện ngay (APPROVED), nhân viên ẩn sau nếu cần. */
 export async function create(slug, body, customer) {
   const p = await activeProduct(slug);
   if (!customer && !body.name) throw new ApiError("VALIDATION_ERROR", undefined, { fields: { name: "Vui lòng nhập tên của bạn." } });
@@ -47,6 +47,7 @@ export async function create(slug, body, customer) {
     star: body.star,
     text: body.text,
   });
+  await recomputeRating(r.sku);
   return r.toPublic();
 }
 
@@ -85,7 +86,7 @@ export async function patch(id, { status, reply }) {
   const actions = [];
   if (status !== undefined && status !== r.status) {
     r.status = status;
-    actions.push(status === "APPROVED" ? "Duyệt đánh giá" : status === "HIDDEN" ? "Ẩn đánh giá" : "Chuyển về chờ duyệt");
+    actions.push(status === "HIDDEN" ? "Ẩn đánh giá" : "Hiện đánh giá");
   }
   if (reply !== undefined && reply !== r.reply) {
     r.reply = reply;

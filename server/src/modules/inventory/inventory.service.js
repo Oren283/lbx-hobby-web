@@ -7,8 +7,8 @@ import { slipCode } from "../counters/counter.service.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { withTransaction, opts } from "../../utils/transaction.js";
 import { csv, skipOf, parseSort, escapeRegex } from "../../utils/query.js";
-import { foldText } from "../../utils/slugify.js";
 import { dateRange } from "../../utils/format.js";
+import { textFilter } from "../../utils/search.js";
 
 export const HOLD_STATES = ["PENDING", "PROCESSING"];
 
@@ -84,7 +84,7 @@ export async function restockForOrder(order, session) {
 /** GET /admin/inventory: { sku, name, stock, held, available, cost, value, minStock, status } + tổng giá trị tồn. */
 export async function listInventory(query) {
   const filter = {};
-  if (query.q) filter.searchText = { $regex: escapeRegex(foldText(query.q)) };
+  if (query.q) Object.assign(filter, { $and: [textFilter(query.q)] });
   const sort = parseSort(query.sort, ["sku", "name", "stock", "cost", "updatedAt"], { sku: 1 });
 
   const [products, total, valueRows] = await Promise.all([

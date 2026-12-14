@@ -59,31 +59,86 @@ describe("đánh giá / tin tức / cửa hàng / khuyến mãi / nhân viên (c
     await mongoose.disconnect();
   });
 
-  test("đánh giá: gửi → chờ duyệt (chỉ người viết thấy) → duyệt → tính điểm; công khai không lộ email", async () => {
+  test("danh mục con của danh mục bị ẩn không trả về cho storefront", async () => {
+    const parent = await Category.create({ slug: "an", name: "Ẩn", visible: false });
+    await Category.create({ slug: "con", name: "Con", parent: parent._id });
+    const slugs = (await as("guest").get("/categories")).body.data.map((c) => c.slug);
+    assert.deepEqual(slugs, ["hg"]);
+  });
+
+  test("tìm sản phẩm: viết liền hay viết rời đều ra", async () => {
+    await Product.create({ sku: "MNP-XH03", slug: "aobing", name: "MNP-XH03 AoBing Model Kit", brand: "Motor Nuclear", category: "hg", price: 1, cost: 1, stock: 1 });
+    const found = async (q) => (await as("guest").get(`/products?q=${encodeURIComponent(q)}`)).body.data.map((p) => p.sku);
+    for (const q of ["aobing", "ao bing", "Ao-Bing", "mnpxh03", "motornuclear"]) assert.deepEqual(await found(q), ["MNP-XH03"], q);
+    assert.deepEqual(await found("obing model x"), []);
+    await Product.deleteOne({ sku: "MNP-XH03" });
+  });
+
+  test("flash sale: giá sale áp dụng tới hết giờ rồi tự về giá thường", async () => {
+    await Product.create({ sku: "FS1", slug: "fs1", name: "Flash", brand: "B", category: "hg", price: 200000, cost: 1, stock: 5 });
+    const get = async () => (await as("guest").get("/products/fs1")).body.data;
+    const set = (patch) => as("owner").patch("/admin/products/FS1", patch);
+    const later = new Date(Date.now() + 3600_000).toISOString();
+
+    assert.equal((await set({ flashSale: true, flashPrice: 250000, flashEndsAt: later })).status, 400);
+    assert.equal((await set({ flashSale: true, flashPrice: 150000, flashEndsAt: "2020-01-01T00:00:00Z" })).status, 400);
+    assert.equal((await set({ flashSale: true, flashPrice: 150000, flashEndsAt: later })).status, 200);
+    let p = await get();
+    assert.deepEqual([p.price, p.oldPrice, p.flash.price, p.flashPrice], [150000, 200000, 200000, undefined]);
+    const quote = () => as("guest").post("/checkout/quote", { items: [{ sku: "FS1", qty: 2 }], method: "PICKUP" });
+    assert.equal((await quote()).body.data.subtotal, 300000);
+
+    await Product.updateOne({ sku: "FS1" }, { $set: { flashEndsAt: new Date(Date.now() - 1000) } });
+    p = await get();
+    assert.deepEqual([p.price, p.oldPrice, p.flash], [200000, undefined, undefined]);
+    assert.equal((await quote()).body.data.subtotal, 400000);
+    // Đợt đã hết vẫn sửa được thông tin khác
+    assert.equal((await set({ name: "Flash 2", flashSale: true })).status, 200);
+    await Product.deleteOne({ sku: "FS1" });
+  });
+
+  test("tin tức: tiêu đề dài không tạo đường dẫn dư dấu gạch cuối", async () => {
+    const title = "Mobile Suit Gundam G Frame FA 09 ra mat vao ngay 16 thang 3 xuat hien";
+    const r = await as("editor").post("/admin/posts", { title, excerpt: "", status: "DRAFT" });
+    assert.equal(r.status, 201);
+    assert.doesNotMatch(r.body.data.slug, /-$/);
+    assert.equal((await as("editor").patch(`/admin/posts/${r.body.data.slug}`, { slug: r.body.data.slug })).status, 200);
+    await as("editor").del(`/admin/posts/${r.body.data.slug}`);
+  });
+
+  test("mã giảm giá công khai: chỉ mã dùng được và được phép hiện, không lộ số lượt", async () => {
+    const make = (code, extra) => as("owner").post("/admin/promos", { code, type: "AMOUNT", value: 1000, expiresAt: "2099-01-01", ...extra });
+    for (const [code, extra] of [["HIEN", { limit: 5 }], ["RIENG", { showOnSite: false }], ["CUHET", { expiresAt: "2020-01-01" }], ["DUNG", { status: "PAUSED" }]]) assert.equal((await make(code, extra)).status, 201);
+    const data = (await as("guest").get("/promos")).body.data;
+    assert.deepEqual(data.map((x) => x.code), ["HIEN"]);
+    assert.deepEqual([data[0].limited, data[0].used, data[0].limit], [true, undefined, undefined]);
+    for (const code of ["HIEN", "RIENG", "CUHET", "DUNG"]) await as("owner").del(`/admin/promos/${code}`);
+  });
+
+  test("đánh giá: gửi → hiện ngay, tính điểm → phản hồi / ẩn / hiện lại; công khai không lộ email", async () => {
     assert.equal((await as("guest").post("/products/kit-1/reviews", { star: 5, text: "Đẹp" })).body.error.details.fields.name, "Vui lòng nhập tên của bạn.");
     const g = await as("guest").post("/products/kit-1/reviews", { star: 4, text: "Ổn", name: "Khách lẻ" });
     assert.equal(g.status, 201);
     const mine = await as("cust").post("/products/kit-1/reviews", { star: 2, text: "Hộp móp" });
     assert.equal(mine.body.data.user, "Khách A");
-    assert.equal(mine.body.data.status, "PENDING");
+    assert.equal(mine.body.data.status, "APPROVED");
 
-    assert.equal((await as("guest").get("/products/kit-1/reviews")).body.data.length, 0);
-    const own = await as("cust").get("/products/kit-1/reviews");
-    assert.deepEqual(own.body.data.map((r) => r.status), ["PENDING"]);
-    assert.equal("email" in own.body.data[0] || "customerId" in own.body.data[0], false);
+    assert.equal((await as("guest").get("/products/kit-1/reviews")).body.data.length, 2);
 
-    const list = await as("sales").get("/admin/reviews?status=PENDING");
+    const list = await as("sales").get("/admin/reviews?status=APPROVED");
     assert.equal(list.body.data.length, 2);
     assert.equal(list.body.data[0].productName, "Kit 1");
     assert.equal(list.body.data[0].email, "a@t.vn");
 
     await as("sales").patch(`/admin/reviews/${g.body.data.id}`, { status: "APPROVED", reply: "Cảm ơn bạn" });
+    await as("sales").patch(`/admin/reviews/${mine.body.data.id}`, { status: "HIDDEN" });
+    assert.equal((await as("guest").get("/products/kit-1/reviews")).body.data.length, 1);
     await as("sales").patch(`/admin/reviews/${mine.body.data.id}`, { status: "APPROVED" });
     let p = await Product.findOne({ sku: "KIT1" });
     assert.deepEqual([p.ratingAvg, p.ratingCount], [3, 2]);
     const pub = await as("guest").get("/products/kit-1/reviews");
     assert.deepEqual(pub.body.meta.summary, { avg: 3, count: 2, byStar: { 1: 0, 2: 1, 3: 0, 4: 1, 5: 0 } });
-    assert.deepEqual((await AuditLog.find({ target: "Đánh giá" })).map((a) => a.action).sort(), ["Duyệt đánh giá", "Duyệt đánh giá", "Phản hồi đánh giá"]);
+    assert.deepEqual((await AuditLog.find({ target: "Đánh giá" })).map((a) => a.action).sort(), ["Hiện đánh giá", "Phản hồi đánh giá", "Ẩn đánh giá"]);
 
     assert.equal((await as("sales").del(`/admin/reviews/${mine.body.data.id}`)).status, 204);
     p = await Product.findOne({ sku: "KIT1" });

@@ -51,7 +51,8 @@ export async function getAdmin(slug) {
 }
 
 export async function create(input, author) {
-  const slug = input.slug || slugify(input.title).slice(0, 60);
+  // slugify lần nữa: cắt 60 ký tự có thể để lại "-" ở cuối, lần sửa sau sẽ bị từ chối
+  const slug = input.slug || slugify(slugify(input.title).slice(0, 60));
   if (await Post.exists({ slug })) throw slugTaken();
   assertSchedule(input.status, input.publishAt);
   return Post.create({ ...input, slug, author, publishAt: input.publishAt ? new Date(input.publishAt) : new Date() });

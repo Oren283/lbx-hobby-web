@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Calendar } from "lucide-react";
+import { ArticleBody } from "@/components/ArticleBody";
 import { Breadcrumb, Img } from "@/components/ui";
 import { getPost, getPosts } from "@/lib/catalog";
 
@@ -27,14 +28,13 @@ export default async function ArticlePage({ params }: Props) {
         <article className="flex flex-1 flex-col gap-5 rounded-lg bg-white p-5 md:p-8">
           <h1 className="text-2xl font-medium leading-snug md:text-[30px] md:leading-[42px]">{post.title}</h1>
           <span className="flex items-center gap-1.5 text-sm text-gray-400"><Calendar size={14} /> {post.date} · {post.author}</span>
-          <Img className="h-[260px] w-full rounded-card md:h-[420px]" icon={48} />
-          {post.body.map((t, i) => <p key={i} className="text-[15px] leading-7 text-gray-700">{t}</p>)}
+          <ArticleBody body={post.body} />
         </article>
         <aside className="flex w-full shrink-0 flex-col gap-4 lg:w-[360px]">
           <span className="text-2xl font-medium">TIN MỚI NHẤT</span>
           {others.map((o) => (
             <Link key={o.slug} href={`/tin-tuc/${o.slug}`} className="flex gap-3 rounded-card bg-white p-3 shadow-hairline hover:shadow-ring-brand">
-              <Img className="size-20 rounded-tile" icon={20} />
+              <Img className="size-20 rounded-tile" icon={20} src={o.cover} alt={o.title} sizes="80px" contain />
               <span className="flex flex-col gap-1"><span className="line-clamp-2 text-sm font-medium">{o.title}</span><span className="text-xs text-gray-400">{o.date}</span></span>
             </Link>
           ))}

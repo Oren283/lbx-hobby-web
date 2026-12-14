@@ -7,6 +7,8 @@ import type { Product, Store } from "@/lib/data";
 import { discountPct, vnd, cx } from "@/lib/format";
 import { useShop } from "@/lib/store";
 import { pill } from "@/components/ui";
+import { PromoStrip } from "@/components/PromoPicker";
+import { FlashTimer } from "./FlashTimer";
 
 export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
   const { stockOf, refreshStock, addToCart, wishlist, toggleWish } = useShop();
@@ -20,7 +22,12 @@ export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
   const stock = stockOf(p.sku, p.available);
   const out = stock === 0;
   const liked = wishlist.includes(p.sku);
-  const off = discountPct(p.price, p.oldPrice);
+  // Đồng hồ về 0 thì đổi ngay sang giá thường, không cần tải lại trang
+  const [flashOver, setFlashOver] = useState(false);
+  const flash = flashOver ? undefined : p.flash;
+  const price = flashOver && p.flash ? p.flash.price : p.price;
+  const oldPrice = flashOver && p.flash ? p.flash.oldPrice : p.oldPrice;
+  const off = discountPct(price, oldPrice);
   const qb = "flex flex-1 items-center justify-center self-stretch text-lg text-gray-700";
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-3.5">
@@ -36,11 +43,15 @@ export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
         <span>Mã sản phẩm: {p.sku}</span>
       </div>
       <hr className="border-line" />
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[28px] font-medium leading-none text-brand md:text-[32px]">{vnd(p.price)}</span>
-        {p.oldPrice && <span className="text-base text-gray-400 line-through">{vnd(p.oldPrice)}</span>}
-        {off > 0 && <span className="ml-2 rounded-tile bg-brand-100 px-2 py-[7px] text-[17px] font-medium leading-none text-brand">-{off}%</span>}
+      <div className={cx(flash && "overflow-hidden rounded-card border border-brand")}>
+        {flash && <FlashTimer startsAt={flash.startsAt} endsAt={flash.endsAt} onEnd={() => setFlashOver(true)} />}
+        <div className={cx("flex flex-wrap items-center gap-1.5", flash && "px-2.5 py-4")}>
+          <span className="text-[28px] font-medium leading-none text-brand md:text-[32px]">{vnd(price)}</span>
+          {oldPrice && <span className="text-base text-gray-400 line-through">{vnd(oldPrice)}</span>}
+          {off > 0 && <span className="ml-2 rounded-tile bg-brand-100 px-2 py-[7px] text-[17px] font-medium leading-none text-brand">-{off}%</span>}
+        </div>
       </div>
+      <PromoStrip />
       <hr className="border-line" />
       <div className="flex items-center gap-3.5">
         <div className="flex h-11 w-[140px] items-center rounded-tile shadow-hairline">
@@ -62,12 +73,12 @@ export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
       ) : (
         <>
           <button
-            onClick={() => { addToCart(p.sku, q, true, { ...p, available: stock }); setAdded(true); setTimeout(() => setAdded(false), 2000); }}
+            onClick={() => { addToCart(p.sku, q, true, { ...p, price, oldPrice, available: stock }); setAdded(true); setTimeout(() => setAdded(false), 2000); }}
             className={pill("primary")}
           >
             {added && <Check size={18} />} {added ? "Đã thêm vào giỏ" : "Thêm vào giỏ hàng"}
           </button>
-          <button onClick={() => { addToCart(p.sku, q, false, { ...p, available: stock }); router.push("/thanh-toan"); }} className={pill("secondary")}>
+          <button onClick={() => { addToCart(p.sku, q, false, { ...p, price, oldPrice, available: stock }); router.push("/thanh-toan"); }} className={pill("secondary")}>
             Mua ngay
           </button>
         </>

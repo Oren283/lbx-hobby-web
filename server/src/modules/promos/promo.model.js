@@ -13,6 +13,7 @@ const promoSchema = new mongoose.Schema(
     limit: { type: Number, default: 0, min: 0 }, // 0 = không giới hạn
     expiresAt: { type: Date, required: true }, // hiệu lực tới 23:59:59 giờ VN của ngày này
     status: { type: String, enum: PROMO_STATUS, default: "ACTIVE" },
+    showOnSite: { type: Boolean, default: true }, // false = mã riêng, khách phải tự nhập
   },
   { timestamps: true, collection: "promos" },
 );

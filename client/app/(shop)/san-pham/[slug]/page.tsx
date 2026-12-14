@@ -45,7 +45,7 @@ function Sidebar({ news }: { news?: Post }) {
       </div>
       <span className={head}>TIN MỚI NHẤT</span>
       {news && <Link href={`/tin-tuc/${news.slug}`} className="flex flex-col gap-3">
-        <Img className="h-[260px] w-full rounded-tile xl:h-[360px]" icon={40} />
+        <Img className="h-[260px] w-full rounded-tile xl:h-[360px]" icon={40} src={news.cover} alt={news.title} contain />
         <span className="text-[15px] leading-6 hover:text-brand">{news.title}</span>
       </Link>}
     </aside>

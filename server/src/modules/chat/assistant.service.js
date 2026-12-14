@@ -10,7 +10,7 @@ import { Review } from "../reviews/review.model.js";
 import { ROLES, canAccess } from "../../constants/roles.js";
 import { SHIP_STATUS } from "../../constants/enums.js";
 import { escapeRegex } from "../../utils/query.js";
-import { foldText } from "../../utils/slugify.js";
+import { textFilter } from "../../utils/search.js";
 
 const productRow = ({ sku, name, price, stock, minStock, status, sold }) => ({ sku, name, price, stock, minStock, status, sold });
 const productDetail = (p) => ({ ...productRow(p), brand: p.brand, category: p.category, isPreorder: p.isPreorder, description: p.description?.slice(0, 4000) ?? "" });
@@ -69,7 +69,7 @@ const TOOLS = [
     description: "Tìm sản phẩm theo tên, hãng hoặc SKU: giá, tồn kho, số đã bán, mô tả hiện có.",
     parameters: { type: "OBJECT", properties: { q: { type: "STRING" } }, required: ["q"] },
     run: async ({ q }) =>
-      (await Product.find({ searchText: { $regex: escapeRegex(foldText(String(q ?? "").slice(0, 100))) } }).limit(10).lean()).map(productDetail),
+      (await Product.find(textFilter(String(q ?? "").slice(0, 100))).limit(10).lean()).map(productDetail),
   },
   {
     pages: ["audit"], // chỉ chủ shop và quản lý (API.md §4)
@@ -109,10 +109,10 @@ const TOOLS = [
   },
   {
     pages: ["reviews"],
-    name: "danh_gia_cho_duyet",
-    description: "Đánh giá đang chờ duyệt: số sao, nội dung, tên sản phẩm.",
+    name: "danh_gia_chua_phan_hoi",
+    description: "Đánh giá đang hiển thị mà shop chưa phản hồi: số sao, nội dung, tên sản phẩm.",
     run: async () => {
-      const reviews = await Review.find({ status: "PENDING" }).sort({ createdAt: -1 }).limit(10).lean();
+      const reviews = await Review.find({ status: "APPROVED", reply: "" }).sort({ createdAt: -1 }).limit(10).lean();
       const products = await Product.find({ sku: { $in: reviews.map((r) => r.sku) } }).select("sku name").lean();
       const names = new Map(products.map((p) => [p.sku, p.name]));
       return reviews.map((r) => ({ product: names.get(r.sku) ?? r.sku, star: r.star, text: r.text }));

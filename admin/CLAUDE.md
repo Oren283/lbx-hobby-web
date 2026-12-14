@@ -52,7 +52,7 @@ admin/
 │     ├─ nha-cung-cap/      suppliers
 │     ├─ tin-tuc/           news posts
 │     ├─ khach-hang/        customers (orders + registered accounts; tabs all / registered newest first / guests, refetched on open)
-│     ├─ danh-gia/          review moderation + replies
+│     ├─ danh-gia/          review replies + hide / show
 │     ├─ cua-hang/          branches
 │     ├─ khuyen-mai/        promo codes
 │     ├─ nhan-vien/         staff + permission matrix

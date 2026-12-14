@@ -74,7 +74,7 @@ describe("khách hàng / dashboard / thông báo / hóa đơn / đăng nhập th
       order("WEB3", "0900000001", "a@t.vn", 9_000_000, "CANCELLED", { createdAt: new Date(now - 3600e3) }),
       order("WEB4", "0900000002", "khach@t.vn", 500_000, "SHIPPING"),
     ]);
-    await Review.create({ sku: "KIT1", user: "Đỗ Nam", star: 5, text: "Tốt", status: "PENDING" });
+    await Review.create({ sku: "KIT1", user: "Đỗ Nam", star: 5, text: "Tốt" });
   });
 
   after(async () => {

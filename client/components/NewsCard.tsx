@@ -7,7 +7,7 @@ export function NewsCard({ post }: { post: Post }) {
   return (
     <article className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-card bg-white pb-4 shadow-hairline">
       <Link href={`/tin-tuc/${post.slug}`}>
-        <Img className="h-[220px] w-full" />
+        <Img className="h-[220px] w-full" src={post.cover} alt={post.title} contain />
       </Link>
       <div className="flex flex-col gap-2.5 px-3.5">
         <Link href={`/tin-tuc/${post.slug}`} className="truncate text-[15px] font-medium leading-[22px] hover:text-brand">{post.title}</Link>

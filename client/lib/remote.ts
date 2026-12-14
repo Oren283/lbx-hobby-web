@@ -64,6 +64,9 @@ export type Quote = {
 export const quote = (body: { items: CartItem[]; method: "SHIP" | "PICKUP"; province?: string; promoCode?: string }) =>
   request<Quote>("/checkout/quote", { method: "POST", body });
 
+export type PublicPromo = { code: string; type: "PERCENT" | "AMOUNT" | "FREESHIP"; value: number; minOrder: number; limited: boolean; expiresAt: string };
+export const promos = () => request<PublicPromo[]>("/promos");
+
 export type OrderInput = {
   items: (CartItem & { price: number })[];
   customer: { name: string; phone: string; email: string };
@@ -115,7 +118,7 @@ export const removeWish = (sku: string) => request<void>(`/me/wishlist/${encodeU
 
 /* ───────────── Đánh giá (§6.3) ───────────── */
 
-/** Đánh giá đã duyệt (+ đánh giá chờ duyệt của chính khách khi đăng nhập) và tóm tắt sao. */
+/** Đánh giá đang hiển thị và tóm tắt sao. */
 export async function productReviews(slug: string): Promise<{ items: Review[]; summary: ReviewSummary }> {
   const r = await request<Paged<ApiReview> & { meta: { summary: ReviewSummary } }>(`/products/${encodeURIComponent(slug)}/reviews`, { query: { limit: 100 }, raw: true });
   return { items: r.data.map(toReview), summary: r.meta.summary };

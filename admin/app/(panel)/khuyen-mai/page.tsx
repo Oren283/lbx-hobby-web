@@ -111,6 +111,10 @@ export default function PromosPage() {
                 </select>
               </Field>
             </div>
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" checked={edit.showOnSite !== false} onChange={(e) => setEdit({ ...edit, showOnSite: e.target.checked })} className="size-4 accent-brand" />
+              Hiện trên website cho khách chọn (tắt = mã riêng, khách phải tự nhập)
+            </label>
             {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
           </>
         )}

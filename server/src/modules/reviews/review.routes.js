@@ -13,14 +13,14 @@ export const publicRouter = Router({ mergeParams: true });
  * /products/{slug}/reviews:
  *   get:
  *     tags: [Đánh giá]
- *     summary: Đánh giá đã duyệt (+ đánh giá chờ duyệt của chính mình khi đăng nhập), kèm meta.summary
+ *     summary: Đánh giá đang hiển thị, kèm meta.summary
  *     security: [{}, { bearerAuth: [] }]
  *     parameters: [{ in: path, name: slug, required: true, schema: { type: string } }]
  *     responses:
  *       200: { description: "Paged<Review> + meta.summary { avg, count, byStar }" }
  *   post:
  *     tags: [Đánh giá]
- *     summary: Gửi đánh giá (chờ duyệt). Khách vãng lai cần name
+ *     summary: Gửi đánh giá (hiện ngay). Khách vãng lai cần name
  *     security: [{}, { bearerAuth: [] }]
  *     parameters: [{ in: path, name: slug, required: true, schema: { type: string } }]
  *     requestBody:
@@ -33,7 +33,7 @@ export const publicRouter = Router({ mergeParams: true });
  *               text: { type: string, example: Khớp chắc, nhựa đẹp. }
  *               name: { type: string, example: Hoàng Long }
  *     responses:
- *       201: { description: "{ data: Review } (status PENDING)" }
+ *       201: { description: "{ data: Review } (status APPROVED)" }
  */
 publicRouter.get("/", optionalCustomer, validate({ params: v.slugParams, query: v.publicListQuery }), ctrl.listForProduct);
 publicRouter.post("/", writeLimiter, optionalCustomer, validate({ params: v.slugParams, body: v.createBody }), ctrl.create);
@@ -50,7 +50,7 @@ adminRouter.use(requireStaff, requirePage("reviews"));
  *     security: [{ bearerAuth: [] }]
  *     summary: Danh sách đánh giá kèm productName và meta.counts theo trạng thái
  *     parameters:
- *       - { in: query, name: status, schema: { type: string }, description: "PENDING,APPROVED,HIDDEN" }
+ *       - { in: query, name: status, schema: { type: string }, description: "APPROVED,HIDDEN" }
  *       - { in: query, name: star, schema: { type: integer } }
  *       - { in: query, name: sku, schema: { type: string } }
  *       - { in: query, name: q, schema: { type: string } }
@@ -65,7 +65,7 @@ adminRouter.use(requireStaff, requirePage("reviews"));
  *     requestBody:
  *       content:
  *         application/json:
- *           schema: { type: object, properties: { status: { type: string, enum: [PENDING, APPROVED, HIDDEN] }, reply: { type: string } } }
+ *           schema: { type: object, properties: { status: { type: string, enum: [APPROVED, HIDDEN] }, reply: { type: string } } }
  *     responses:
  *       200: { description: OK }
  *   delete:
