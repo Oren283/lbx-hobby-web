@@ -132,7 +132,7 @@ export async function download(path: string, filename: string, query?: Opts["que
 export const SHIP_FROM_API: Record<string, ShipStatus> = {
   PENDING: "Chờ xác nhận", PROCESSING: "Đang xử lý", SHIPPING: "Đang giao", DELIVERED: "Đã giao hàng", CANCELLED: "Đã hủy",
 };
-export const PAY_FROM_API: Record<string, PayStatus> = { UNPAID: "Chờ thanh toán", PAID: "Đã thanh toán", REFUNDED: "Hoàn tiền" };
+export const PAY_FROM_API: Record<string, PayStatus> = { UNPAID: "Chờ thanh toán", DEPOSITED: "Đã đặt cọc", PAID: "Đã thanh toán", REFUNDED: "Hoàn tiền" };
 export const PRODUCT_STATUS_FROM_API: Record<string, ProductStatus> = { ACTIVE: "Đang bán", HIDDEN: "Ẩn", DISCONTINUED: "Ngừng bán" };
 export const REVIEW_FROM_API = { APPROVED: "Đang hiện", HIDDEN: "Ẩn" } as const;
 export const POST_FROM_API = { PUBLISHED: "Đã đăng", DRAFT: "Nháp", SCHEDULED: "Lên lịch" } as const;

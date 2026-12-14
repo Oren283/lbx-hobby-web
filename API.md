@@ -99,7 +99,7 @@ The API uses **English uppercase codes**, and the UI shows Vietnamese labels. Th
 | Enum | API value → UI label |
 |---|---|
 | `ShipStatus` | `PENDING` Chờ xác nhận · `PROCESSING` Đang xử lý · `SHIPPING` Đang giao · `DELIVERED` Đã giao hàng · `CANCELLED` Đã hủy |
-| `PayStatus` | `UNPAID` Chờ thanh toán · `PAID` Đã thanh toán · `REFUNDED` Hoàn tiền |
+| `PayStatus` | `UNPAID` Chờ thanh toán · `DEPOSITED` Đã đặt cọc (§8.17) · `PAID` Đã thanh toán · `REFUNDED` Hoàn tiền |
 | `PaymentMethod` | `VIETQR` Thanh toán qua Techcombank VietQR Pro · `VNPAY` Thanh toán qua VNPay · `COD` Thanh toán khi nhận hàng (COD) |
 | `DeliveryMethod` | `SHIP` Ship tận nơi · `PICKUP` Nhận tại cửa hàng |
 | `ProductStatus` | `ACTIVE` Đang bán · `HIDDEN` Ẩn · `DISCONTINUED` Ngừng bán |
@@ -147,6 +147,8 @@ Each model shows its MongoDB collection and the JSON shape the API returns. Fiel
   isNew: boolean;           // "Hàng mới về"
   featured: boolean;        // home page carousel
   isPreorder: boolean;      // "[ HÀNG ORDER ]" (today derived from the name; store it explicitly)
+  deposit?: number;         // pre-order deposit per unit, < price; public only when it applies (§8.17)
+  releaseDate?: string;     // "YYYY-MM" expected release month of a pre-order
   status: ProductStatus;
   sold: number;
   available: number;        // storefront: sellable qty = stock − held (see §8.3)
@@ -188,11 +190,12 @@ Categories form a tree of up to 5 levels (`parent` absent = root). The storefron
   track: string;            // tracking number, required when moving to SHIPPING
   note: string;             // customer note
   promoCode?: string;
-  items: { sku: string; name: string; price: number; qty: number }[];   // name/price are snapshots
+  items: { sku: string; name: string; price: number; qty: number; deposit?: number }[];   // name/price/deposit are snapshots
   subtotal: number;
   discount: number;
   fee: number;              // shipping fee
   total: number;            // max(0, subtotal − discount) + fee
+  depositDue?: number;      // only for orders with pre-order lines: amount payable up front (§8.17)
   stockOut: boolean;        // (admin) stock already deducted for this order
   log: { t: string; msg: string; by: string }[];  // timeline, append-only
   cancelReason?: string;
@@ -529,6 +532,7 @@ Recalculates the totals the checkout page shows. Call it when items, delivery me
     "promo": { "code": "BLACKFRIDAY", "type": "PERCENT", "discount": 230000, "freeShip": false },
     "discount": 230000, "shipFee": 29000, "fee": 29000, "total": 949000 } }
 ```
+Carts with deposit pre-orders also get `items[].deposit` and `depositDue` (§8.17).
 - If the promo is invalid, return the matching `422 PROMO_*` error. The UI shows the message under the code input.
 - If any qty is more than `available`, return `422 OUT_OF_STOCK` with `details.items`.
 - Rules: §8.4 (shipping fee), §8.5 (promo).
@@ -596,7 +600,7 @@ This is called by the bank or payment gateway, not by the frontends.
 ```
 Errors: `401 UNAUTHENTICATED` (missing or wrong signature, or no secret configured), `400 VALIDATION_ERROR`. Each `transactionId` is stored in `payment_events` (unique), so a repeated delivery returns `200 { ok: true }` without changing anything. The order code is the first `WEB\d+` match in `addInfo`.
 
-Verify the HMAC signature header (`X-Signature`, secret in env), then match on `addInfo` = order code and the amount. If `amount ≥ total` and the order is `UNPAID`, set it to `PAID`, append `"VietQR: nhận {amount}₫"` by `"Webhook"`, and write an audit entry. The endpoint must be idempotent on the provider's transaction id. Respond `200 { "ok": true }`.
+Verify the HMAC signature header (`X-Signature`, secret in env), then match on `addInfo` = order code and the amount. If `amount ≥ depositDue ?? total` and the order is `UNPAID`, set it to `PAID` (`DEPOSITED` when `amount < total`, §8.17), append `"VietQR: nhận {amount}₫"` by `"Webhook"`, and write an audit entry. The endpoint must be idempotent on the provider's transaction id. Respond `200 { "ok": true }`.
 
 #### `GET /webhooks/vnpay/ipn`
 VNPay's IPN call (query `vnp_*`, signed with HMAC-SHA512 over the sorted, URL-encoded params, key = env `VNPAY_HASH_SECRET`). The reply is **not** wrapped in the usual envelope; VNPay expects `200 { "RspCode", "Message" }`:
@@ -694,7 +698,7 @@ This is the bell in the top bar. It returns only the items the caller's role can
 | `GET` | `/admin/orders/export` | orders | same filters → `text/csv; charset=utf-8` with a BOM (Excel). Columns: Mã đơn, Ngày, Khách hàng, SĐT, Tổng tiền, Thanh toán, Vận chuyển |
 | `GET` | `/admin/orders/:code` | orders | full `Order` including `stockOut` and `log` |
 | `POST` | `/admin/orders/:code/status` | orders | `{ "ship": "SHIPPING", "carrier": "GHN", "track": "143373099120" }`. See §8.1 and §8.2 |
-| `POST` | `/admin/orders/:code/payment` | orders + role owner/manager/sales | `{ "paid": "PAID" }` or `{ "paid": "REFUNDED" }` |
+| `POST` | `/admin/orders/:code/payment` | orders + role owner/manager/sales | `{ "paid": "DEPOSITED" }`, `{ "paid": "PAID" }` or `{ "paid": "REFUNDED" }` |
 | `POST` | `/admin/orders/:code/cancel` | orders + role owner/manager/sales | `{ "reason"?: string }` |
 | `POST` | `/admin/orders/:code/notes` | orders | `{ "note": "Khách hẹn chiều" }`. Appends log `"Ghi chú: …"` |
 | `GET` | `/admin/orders/:code/invoice` | orders | `text/html` printable invoice (no script). Customer-entered text is HTML-escaped. The admin fetches it with its token and opens it in a print window |
@@ -709,10 +713,11 @@ Every one of these returns the updated `{ data: Order }`. Log messages, with the
 | SHIPPING → DELIVERED | `Đánh dấu đã giao` | Cập nhật vận chuyển |
 | cancel | `Đơn hàng đã bị hủy` (+ ` · {reason}`) | Hủy đơn |
 | PAID | `Xác nhận đã thu {total}₫` | Cập nhật thanh toán |
-| REFUNDED | `Hoàn tiền {total}₫` | Cập nhật thanh toán |
+| DEPOSITED | `Xác nhận đã nhận cọc {depositDue}₫` | Cập nhật thanh toán |
+| REFUNDED | `Hoàn tiền {amount received}₫` | Cập nhật thanh toán |
 | note | `Ghi chú: {note}` | Ghi chú đơn |
 
-Payment rules: `UNPAID → PAID` only while `ship ≠ CANCELLED`. `PAID → REFUNDED` only when `ship === CANCELLED`. Anything else returns `409 INVALID_TRANSITION`.
+Payment rules: `UNPAID → PAID` and `DEPOSITED → PAID` (collects the remainder) only while `ship ≠ CANCELLED`; `UNPAID → DEPOSITED` additionally needs `depositDue < total`. `PAID|DEPOSITED → REFUNDED` only when `ship === CANCELLED`. Anything else returns `409 INVALID_TRANSITION`.
 
 ### 7.5 Products
 
@@ -731,10 +736,10 @@ Payment rules: `UNPAID → PAID` only while `ship ≠ CANCELLED`. `PAID → REFU
 ```ts
 { sku?: string /* auto "SP0001" when omitted */; name: string; slug?: string /* auto from name+sku when omitted */; brand: string; category: string;
   price: number; oldPrice?: number | null; flashSale?: boolean; flashPrice?: number | null; flashEndsAt?: string | null; cost: number; minStock?: number; status: ProductStatus;
-  isNew?: boolean; featured?: boolean; isPreorder?: boolean; images?: string[]; description?: string;
+  isNew?: boolean; featured?: boolean; isPreorder?: boolean; deposit?: number | null; releaseDate?: string | null /* "YYYY-MM" */; images?: string[]; description?: string;
   stock?: number /* only on create, as opening stock; it records an ADJ move "Tồn đầu kỳ" */ }
 ```
-Validation: `price > 0`, `oldPrice` null or greater than `price`, `cost ≥ 0`, `category` must exist. After creation, `stock` can only change through inventory endpoints (§7.7).
+Validation: `price > 0`, `oldPrice` null or greater than `price`, `deposit` null or less than `price`, `cost ≥ 0`, `category` must exist. After creation, `stock` can only change through inventory endpoints (§7.7).
 
 ### 7.6 Categories
 
@@ -991,7 +996,7 @@ The storefront caches catalog reads for 60s (ISR), tagged `products`, `categorie
 - Config: `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_URL` (sandbox `https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html`), `VNPAY_RETURN_URL` (storefront `/dat-hang-thanh-cong`; the server appends `/{code}`). Empty code or secret turns VNPay off.
 - Each payment attempt gets its own `vnp_TxnRef = {code}T{epoch ms}` (VNPay rejects a reused ref). The server reads the order code back from it.
 - `vnp_Amount = total × 100`, `vnp_CreateDate` / `vnp_ExpireDate` in GMT+7 (`yyyyMMddHHmmss`, expiry +15 minutes), `vnp_Version 2.1.0`, `vnp_Locale vn`, `vnp_OrderType other`, `vnp_IpAddr` the client IP (IPv4; `::1` sent as `127.0.0.1`).
-- Paid means `vnp_ResponseCode = "00"` **and** `vnp_TransactionStatus = "00"` and the amount equals the order total. A failed payment changes nothing: the order stays `UNPAID` and can be paid again (`POST /orders/:code/vnpay`).
+- Paid means `vnp_ResponseCode = "00"` **and** `vnp_TransactionStatus = "00"` and the amount equals `depositDue ?? total`. A failed payment changes nothing: the order stays `UNPAID` and can be paid again (`POST /orders/:code/vnpay`).
 - Return URL and IPN share one handler and are idempotent: each `vnp_TransactionNo` is stored in `payment_events` (`provider: "vnpay"`, `transactionId: "vnpay:{no}"`, unique), so whichever arrives second is a no-op.
 - Money that arrives for a `CANCELLED` order still sets `PAID` (log says "đơn đã hủy, cần hoàn tiền"), so staff can refund it with the existing `PAID → REFUNDED` action.
 - Stock is not touched by payment (§8.2, §8.3).
@@ -999,6 +1004,12 @@ The storefront caches catalog reads for 60s (ISR), tagged `products`, `categorie
 ### 8.16 Flash sale
 A product with `flashSale: true`, `flashPrice < price` and `flashEndsAt` in the future is on flash sale. The server decides the price: `GET` product endpoints return `price = flashPrice`, `oldPrice = oldPrice ?? price` and `flash` (the regular prices, for the countdown to switch back), and `POST /checkout/quote` / `POST /orders` charge `flashPrice`. When it ends everything falls back to the regular price with no job or write. Listing price filters and price sorting on the server use the regular `price`. Turning a sale on requires `flashPrice` and a future `flashEndsAt` (`400` otherwise); `flashStartsAt` is set by the server when the sale is turned on or its end changes.
 
+
+### 8.17 Deposit pre-orders
+A product with `isPreorder: true` and `0 < deposit < current price` is a deposit pre-order. Pre-orders without a deposit keep the normal stock rules.
+- It is sellable without stock: public `available` is a fixed per-order cap of 10, and quote / order skip the stock check. Its quantities still count as held (§8.3), and shipping still deducts stock (§8.2), so staff import the goods first.
+- `depositDue = max(total − Σ(price − deposit) × qty over pre-order lines, min(total, Σ deposit × qty))`: in-stock lines and the shipping fee are paid up front with the deposit.
+- `COD` is rejected (`400 VALIDATION_ERROR`, field `payment`). VNPay and VietQR charge `depositDue`, and the order becomes `DEPOSITED`. The remainder is collected on delivery: `DEPOSITED → PAID`, automatic on `DELIVERED` when `COD_AUTO_PAID=true`.
 
 ## 9. Frontend integration map
 

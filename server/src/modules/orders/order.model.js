@@ -4,7 +4,7 @@ import { SHIP_STATUS, PAY_STATUS, PAYMENT_METHOD, DELIVERY_METHOD } from "../../
 
 // API.md §2.3
 const itemSchema = new mongoose.Schema(
-  { sku: { type: String, required: true }, name: { type: String, required: true }, price: { type: Number, required: true }, qty: { type: Number, required: true, min: 1 } },
+  { sku: { type: String, required: true }, name: { type: String, required: true }, price: { type: Number, required: true }, qty: { type: Number, required: true, min: 1 }, deposit: Number },
   { _id: false },
 );
 const logSchema = new mongoose.Schema({ t: { type: Date, default: Date.now }, msg: String, by: String }, { _id: false });
@@ -34,6 +34,7 @@ const orderSchema = new mongoose.Schema(
     discount: { type: Number, default: 0 },
     fee: { type: Number, default: 0 },
     total: { type: Number, required: true },
+    depositDue: Number, // đơn có hàng đặt trước: số tiền phải trả online (cọc); phần còn lại trả khi nhận
     stockOut: { type: Boolean, default: false }, // (admin) đã trừ kho
     log: { type: [logSchema], default: [] }, // append-only
     cancelReason: String,
@@ -50,6 +51,16 @@ orderSchema.index({ "customer.email": 1 });
 orderSchema.index({ "customer.customerId": 1 });
 orderSchema.index({ "items.sku": 1 });
 orderSchema.plugin(toJSONPlugin);
+
+/** Số tiền cần thanh toán trước: tiền cọc nếu là đơn đặt trước, ngược lại là cả đơn. */
+orderSchema.methods.dueNow = function () {
+  return this.depositDue ?? this.total;
+};
+
+/** Trạng thái sau khi nhận `amount`: trả đủ cả đơn là PAID, mới đủ cọc là DEPOSITED. */
+orderSchema.methods.paidStateFor = function (amount) {
+  return amount >= this.total ? "PAID" : "DEPOSITED";
+};
 
 orderSchema.methods.addLog = function (msg, by) {
   this.log.push({ t: new Date(), msg, by });

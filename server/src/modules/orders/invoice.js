@@ -46,6 +46,7 @@ export async function invoiceHtml(code) {
   <div><span>Khuyến mãi${o.promoCode ? ` (${esc(o.promoCode)})` : ""}</span><span>−${money(o.discount)}</span></div>
   <div><span>Phí vận chuyển</span><span>${money(o.fee)}</span></div>
   <div class="big"><span>Tổng cộng</span><span>${money(o.total)}</span></div>
+  ${o.depositDue != null ? `<div><span>Đặt cọc trước</span><span>${money(o.depositDue)}</span></div><div><span>Còn lại khi nhận hàng</span><span>${money(o.total - o.depositDue)}</span></div>` : ""}
 </div>
 <p><small>Cảm ơn quý khách đã mua sắm tại LBX HOBBY.</small></p>
 </body></html>`;

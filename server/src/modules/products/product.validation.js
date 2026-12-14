@@ -53,6 +53,8 @@ const productInput = z.object({
   isNew: z.boolean().optional(),
   featured: z.boolean().optional(),
   isPreorder: z.boolean().optional(),
+  deposit: z.number().int().positive({ error: "Tiền cọc phải lớn hơn 0." }).nullable().optional(),
+  releaseDate: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, { error: "Tháng phát hành có dạng YYYY-MM." }).nullable().optional(),
   images: z.array(z.url()).max(20).optional(),
   description: z.string().max(50_000).optional(),
   stock: z.number().int().min(0).optional(), // chỉ khi tạo (tồn đầu kỳ)
@@ -61,10 +63,13 @@ const productInput = z.object({
 const oldPriceRule = (d) => d.oldPrice == null || d.price == null || d.oldPrice > d.price;
 const oldPriceErr = { error: "Giá gốc phải lớn hơn giá bán (để trống nếu không giảm giá).", path: ["oldPrice"] };
 
-export const createBody = productInput.refine(oldPriceRule, oldPriceErr);
+const depositRule = (d) => d.deposit == null || d.price == null || d.deposit < d.price;
+const depositErr = { error: "Tiền cọc phải nhỏ hơn giá bán.", path: ["deposit"] };
+
+export const createBody = productInput.refine(oldPriceRule, oldPriceErr).refine(depositRule, depositErr);
 
 // PATCH: không cho đổi sku, không cho sửa stock (chỉ qua nghiệp vụ kho, §7.7)
-export const updateBody = productInput.omit({ sku: true, stock: true }).partial().refine(oldPriceRule, oldPriceErr);
+export const updateBody = productInput.omit({ sku: true, stock: true }).partial().refine(oldPriceRule, oldPriceErr).refine(depositRule, depositErr);
 
 export const bulkStatusBody = z.object({ skus: z.array(sku).min(1).max(500), status: z.enum(PRODUCT_STATUS) });
 export const bulkDeleteBody = z.object({ skus: z.array(sku).min(1).max(500) });

@@ -105,7 +105,7 @@ export async function reply(rawMessages, conversationId = randomUUID(), { ip = "
         return {
           ...(fallback ? { khongKhopTuKhoa: true } : {}),
           total,
-          items: items.map((p) => ({ name: p.name, brand: p.brand, price: p.price, oldPrice: p.oldPrice, available: p.available, isPreorder: p.isPreorder, ...saleOf(p) })),
+          items: items.map((p) => ({ name: p.name, brand: p.brand, price: p.price, oldPrice: p.oldPrice, available: p.available, isPreorder: p.isPreorder, deposit: p.deposit, releaseDate: p.releaseDate, ...saleOf(p) })),
         };
       },
     },
@@ -126,6 +126,8 @@ export async function reply(rawMessages, conversationId = randomUUID(), { ip = "
             price: p.price,
             status: p.available > 0 ? "Có sẵn" : "Hết hàng",
             isPreorder: p.isPreorder,
+            deposit: p.deposit,
+            releaseDate: p.releaseDate,
             ...saleOf(p),
             description: p.description?.slice(0, 4000) || "",
           })),

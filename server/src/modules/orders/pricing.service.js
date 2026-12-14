@@ -1,5 +1,5 @@
 // Tính tiền giỏ hàng, dùng chung cho POST /checkout/quote và POST /orders (API.md §6.5, §8.3–8.5).
-import { Product, currentPrice } from "../products/product.model.js";
+import { Product, currentPrice, depositOf, PREORDER_MAX_QTY } from "../products/product.model.js";
 import { heldBySku } from "../inventory/inventory.service.js";
 import { evaluatePromo } from "../promos/promo.service.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -43,11 +43,13 @@ export async function priceCart(input, { session = null, checkPrices = false } =
   const priceChanged = [];
   const items = lines.map((l) => {
     const p = bySku.get(l.sku);
-    const available = p ? Math.max(0, p.stock - (held.get(l.sku) ?? 0)) : 0;
-    if (l.qty > available) outOfStock.push({ sku: l.sku, available });
     const price = p ? currentPrice(p) : 0; // tính cả flash sale đang chạy
+    const deposit = p ? depositOf(p, price) : 0;
+    // Hàng đặt trước chưa về kho nên không kiểm tra tồn (API.md §8.17)
+    const available = deposit ? PREORDER_MAX_QTY : p ? Math.max(0, p.stock - (held.get(l.sku) ?? 0)) : 0;
+    if (l.qty > available) outOfStock.push({ sku: l.sku, available });
     if (p && checkPrices && l.price != null && l.price !== price) priceChanged.push({ sku: l.sku, price });
-    return { sku: l.sku, name: p?.name ?? l.sku, price, qty: l.qty, available, lineTotal: price * l.qty };
+    return { sku: l.sku, name: p?.name ?? l.sku, price, qty: l.qty, available, lineTotal: price * l.qty, ...(deposit ? { deposit } : {}) };
   });
 
   // Báo giá đổi trước để UI làm mới giá, rồi mới tới hết hàng.
@@ -67,5 +69,13 @@ export async function priceCart(input, { session = null, checkPrices = false } =
   }
 
   const fee = freeShip ? 0 : shipFee;
-  return { items, subtotal, promo, discount, shipFee, fee, total: Math.max(0, subtotal - discount) + fee };
+  const total = Math.max(0, subtotal - discount) + fee;
+  const out = { items, subtotal, promo, discount, shipFee, fee, total };
+  const depositSum = items.reduce((s, x) => s + (x.deposit ?? 0) * x.qty, 0);
+  if (depositSum) {
+    // Trả sau = phần chưa cọc của hàng đặt trước; hàng có sẵn và phí ship trả ngay cùng tiền cọc
+    const remaining = items.reduce((s, x) => s + (x.deposit ? (x.price - x.deposit) * x.qty : 0), 0);
+    out.depositDue = Math.max(total - remaining, Math.min(total, depositSum));
+  }
+  return out;
 }

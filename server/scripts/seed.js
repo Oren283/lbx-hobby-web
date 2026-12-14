@@ -172,6 +172,8 @@ async function main() {
       featured: flag === "featured",
       newArrival: flag === "new", // API: isNew
       isPreorder: name.includes("HÀNG ORDER"),
+      // Demo đặt cọc (API.md §8.17): ~30% giá, phát hành 3 tháng sau
+      ...(name.includes("HÀNG ORDER") ? { deposit: Math.round((price * 0.3) / 1000) * 1000, releaseDate: new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 7) } : {}),
     });
   }
 

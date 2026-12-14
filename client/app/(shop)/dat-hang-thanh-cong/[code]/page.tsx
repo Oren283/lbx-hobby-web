@@ -51,6 +51,7 @@ export default function OrderSuccess({ params, searchParams }: { params: Promise
   if (txnRef || (data === undefined && !err)) return <div className="flex min-h-[50vh] items-center justify-center text-sm text-gray-500">{txnRef ? "Đang xác nhận thanh toán VNPay…" : ""}</div>;
   const o = data?.order;
   const qr = data?.vietqr;
+  const due = o?.depositDue ?? o?.total ?? 0;
   if (!o) {
     return (
       <div className="flex flex-col items-center gap-4 px-4 py-24 text-center">
@@ -67,7 +68,7 @@ export default function OrderSuccess({ params, searchParams }: { params: Promise
           <h1 className="text-2xl font-medium md:text-[28px]">Đặt hàng thành công!</h1>
           <p className="text-sm text-gray-500">
             Mã đơn hàng: <b className="text-ink-900">{o.code}</b>. Cảm ơn bạn đã mua sắm tại LBX HOBBY.
-            {o.payment === "COD" ? <> Bạn sẽ thanh toán <b className="text-brand">{vnd(o.total)}</b> khi nhận hàng.</> : o.paid === "Đã thanh toán" ? " Đơn hàng đã được thanh toán." : " Đơn hàng đang chờ xác nhận thanh toán."}
+            {o.payment === "COD" ? <> Bạn sẽ thanh toán <b className="text-brand">{vnd(o.total)}</b> khi nhận hàng.</> : o.paid === "Đã thanh toán" ? " Đơn hàng đã được thanh toán." : o.paid === "Đã đặt cọc" ? <> Đã nhận tiền cọc. Phần còn lại <b className="text-brand">{vnd(o.total - due)}</b> thanh toán khi nhận hàng.</> : " Đơn hàng đang chờ xác nhận thanh toán."}
           </p>
         </div>
         {vnp && (
@@ -77,7 +78,7 @@ export default function OrderSuccess({ params, searchParams }: { params: Promise
         )}
         {o.payment === "VNPAY" && o.paid === "Chờ thanh toán" && o.ship !== "Đã hủy" && (
           <div className="flex flex-col items-center gap-2 rounded-tile p-5 text-center text-sm shadow-hairline">
-            <span>Đơn hàng chưa được thanh toán. Số tiền: <b className="text-brand">{vnd(o.total)}</b></span>
+            <span>Đơn hàng chưa được thanh toán. {o.depositDue != null ? "Tiền cọc" : "Số tiền"}: <b className="text-brand">{vnd(due)}</b></span>
             <button onClick={retryVnpay} disabled={paying} className={pill("primary")}>{paying ? "Đang chuyển sang VNPay…" : "Thanh toán qua VNPay"}</button>
             {payErr && <span className="text-brand">{payErr}</span>}
           </div>
@@ -117,6 +118,7 @@ export default function OrderSuccess({ params, searchParams }: { params: Promise
           {o.discount > 0 && <div className="flex justify-between py-2 text-sm text-gray-500"><span>Giảm giá</span><span>−{vnd(o.discount)}</span></div>}
           <div className="flex justify-between py-2 text-sm text-gray-500"><span>Phí vận chuyển</span><span>{o.fee ? vnd(o.fee) : "Miễn phí"}</span></div>
           <div className="flex justify-between pt-2 text-lg font-medium"><span>Tổng cộng</span><span className="text-brand">{vnd(o.total)}</span></div>
+          {o.depositDue != null && <div className="flex justify-between pt-2 text-sm text-gray-500"><span>Đặt cọc trước · còn lại khi nhận hàng</span><span>{vnd(o.depositDue)} · {vnd(o.total - o.depositDue)}</span></div>}
         </div>
         <div className="flex flex-wrap justify-center gap-3">
           <Link href="/" className={pill("secondary")}>Tiếp tục mua sắm</Link>

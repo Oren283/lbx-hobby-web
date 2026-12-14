@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowRight, Bell, Check, CreditCard, Heart, MapPin, Phone, RefreshCw, ShoppingBag, Truck } from "lucide-react";
 import type { Product, Store } from "@/lib/data";
-import { discountPct, vnd, cx } from "@/lib/format";
+import { discountPct, releaseLabel, vnd, cx } from "@/lib/format";
 import { useShop } from "@/lib/store";
 import { pill } from "@/components/ui";
 import { PromoStrip } from "@/components/PromoPicker";
@@ -28,6 +28,9 @@ export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
   const price = flashOver && p.flash ? p.flash.price : p.price;
   const oldPrice = flashOver && p.flash ? p.flash.oldPrice : p.oldPrice;
   const off = discountPct(price, oldPrice);
+  // Hàng đặt trước có cọc (server chỉ trả deposit khi áp dụng được)
+  const deposit = p.deposit && p.deposit < price ? p.deposit : 0;
+  const release = releaseLabel(p.releaseDate);
   const qb = "flex flex-1 items-center justify-center self-stretch text-lg text-gray-700";
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-3.5">
@@ -43,6 +46,14 @@ export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
         <span>Mã sản phẩm: {p.sku}</span>
       </div>
       <hr className="border-line" />
+      {p.isPreorder && (deposit > 0 || release) && (
+        <div className="flex flex-col gap-1 text-[15px] leading-6 text-gray-700">
+          <span className="w-fit rounded-tile bg-accent/10 px-2 py-0.5 text-[13px] font-medium text-accent">Hàng đặt trước</span>
+          {deposit > 0 && <span>Giá: {vnd(price)}</span>}
+          {deposit > 0 && <span>Cọc: <b className="font-medium text-ink-900">{vnd(deposit)}</b></span>}
+          {release && <span>Thời gian phát hành: {release}</span>}
+        </div>
+      )}
       <div className={cx(flash && "overflow-hidden rounded-card border border-brand")}>
         {flash && <FlashTimer startsAt={flash.startsAt} endsAt={flash.endsAt} onEnd={() => setFlashOver(true)} />}
         <div className={cx("flex flex-wrap items-center gap-1.5", flash && "px-2.5 py-4")}>
@@ -59,8 +70,8 @@ export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
           <span className={qb}>{out ? 0 : q}</span>
           <button className={qb} onClick={() => setQ(Math.min(stock || 1, q + 1))} aria-label="Tăng">+</button>
         </div>
-        <span className={cx("text-sm font-medium", out ? "text-brand" : stock <= 3 ? "text-warn" : "text-ok")}>
-          {out ? "Hết hàng" : stock <= 3 ? `Sắp hết hàng · còn ${stock}` : "Còn hàng"}
+        <span className={cx("text-sm font-medium", out ? "text-brand" : deposit ? "text-accent" : stock <= 3 ? "text-warn" : "text-ok")}>
+          {out ? "Hết hàng" : deposit ? "Nhận đặt trước" : stock <= 3 ? `Sắp hết hàng · còn ${stock}` : "Còn hàng"}
         </span>
       </div>
       {out ? (
@@ -76,10 +87,10 @@ export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
             onClick={() => { addToCart(p.sku, q, true, { ...p, price, oldPrice, available: stock }); setAdded(true); setTimeout(() => setAdded(false), 2000); }}
             className={pill("primary")}
           >
-            {added && <Check size={18} />} {added ? "Đã thêm vào giỏ" : "Thêm vào giỏ hàng"}
+            {added && <Check size={18} />} {added ? "Đã thêm vào giỏ" : deposit ? "Thêm vào giỏ (đặt trước)" : "Thêm vào giỏ hàng"}
           </button>
           <button onClick={() => { addToCart(p.sku, q, false, { ...p, price, oldPrice, available: stock }); router.push("/thanh-toan"); }} className={pill("secondary")}>
-            Mua ngay
+            {deposit ? `Đặt cọc ngay · ${vnd(deposit * q)}` : "Mua ngay"}
           </button>
         </>
       )}

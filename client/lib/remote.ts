@@ -53,13 +53,15 @@ export const loadStores = async (): Promise<Store[]> => (await request<ApiStore[
 
 export type CartItem = { sku: string; qty: number };
 export type Quote = {
-  items: { sku: string; name: string; price: number; qty: number; available: number; lineTotal: number }[];
+  items: { sku: string; name: string; price: number; qty: number; available: number; lineTotal: number; deposit?: number }[];
   subtotal: number;
   promo: { code: string; type: string; discount: number; freeShip: boolean } | null;
   discount: number;
   shipFee: number;
   fee: number;
   total: number;
+  /** Có hàng đặt trước: số tiền trả trước */
+  depositDue?: number;
 };
 export const quote = (body: { items: CartItem[]; method: "SHIP" | "PICKUP"; province?: string; promoCode?: string }) =>
   request<Quote>("/checkout/quote", { method: "POST", body });

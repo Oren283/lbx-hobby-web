@@ -59,7 +59,7 @@ export default function MyOrderDetail({ params }: { params: Promise<{ code: stri
       <div>
         {o.items.map((x) => (
           <div key={x.sku} className="flex justify-between gap-4 border-b border-line py-3 text-sm">
-            <span>{x.name} <span className="text-gray-500">× {x.qty}</span></span>
+            <span>{x.name} <span className="text-gray-500">× {x.qty}</span>{x.deposit ? <span className="block text-xs text-gray-500">Đặt trước · cọc {vnd(x.deposit)}/sp</span> : null}</span>
             <span className="whitespace-nowrap">{vnd(x.price * x.qty)}</span>
           </div>
         ))}
@@ -68,6 +68,8 @@ export default function MyOrderDetail({ params }: { params: Promise<{ code: stri
           <div className="flex justify-between text-gray-500"><span>Khuyến mãi</span><span>{o.discount ? `−${vnd(o.discount)}` : vnd(0)}</span></div>
           <div className="flex justify-between text-gray-500"><span>Phí vận chuyển</span><span>{vnd(o.fee)}</span></div>
           <div className="flex justify-between border-t border-line pt-2 text-base font-medium"><span>Tổng tiền</span><span className="text-brand">{vnd(o.total)}</span></div>
+          {o.depositDue != null && <div className="flex justify-between text-gray-500"><span>Đặt cọc trước</span><span>{vnd(o.depositDue)}</span></div>}
+          {o.depositDue != null && <div className="flex justify-between text-gray-500"><span>Còn lại khi nhận hàng</span><span>{vnd(o.total - o.depositDue)}</span></div>}
         </div>
       </div>
       <div>

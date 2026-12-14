@@ -2,12 +2,12 @@
 import { useState } from "react";
 import { Ban, Eye, EyeOff, Loader2, Pencil, Plus, Star, Trash2, X } from "lucide-react";
 import { categoryTree, flattenCategories, stockLabel, type Product, type ProductStatus } from "@/lib/data";
-import { vnd, discountPct } from "@/lib/format";
+import { vnd, discountPct, releaseLabel } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, CheckBox, Field, Modal, PageHead, Search, Table, Thumb, inputCls } from "@/components/ui";
 
 const PSTATUS: ProductStatus[] = ["Đang bán", "Ẩn", "Ngừng bán"];
-type Draft = Omit<Product, "price" | "oldPrice" | "flashPrice" | "stock" | "cost"> & { price: string; oldPrice: string; flashPrice: string; stock: string; cost: string; orig: string | null };
+type Draft = Omit<Product, "price" | "oldPrice" | "flashPrice" | "stock" | "cost" | "deposit"> & { price: string; oldPrice: string; flashPrice: string; deposit: string; stock: string; cost: string; orig: string | null };
 
 /** ISO → giá trị của <input type="datetime-local"> (giờ máy đang dùng). */
 const toLocalInput = (iso?: string) => {
@@ -135,6 +135,7 @@ export default function ProductsPage() {
       if (!d.flashEndsAt) return setErr("Vui lòng chọn giờ kết thúc flash sale.");
       if (new Date(d.flashEndsAt) > new Date() && +d.flashPrice >= +d.price) return setErr("Giá flash sale phải nhỏ hơn giá bán.");
     }
+    if (d.isPreorder && +d.deposit && +d.deposit >= +d.price) return setErr("Tiền cọc phải nhỏ hơn giá bán.");
     setBusy(true);
     const e = await saveProduct(
       {
@@ -152,6 +153,9 @@ export default function ProductsPage() {
         status: d.status,
         isNew: d.isNew,
         featured: d.featured,
+        isPreorder: Boolean(d.isPreorder),
+        deposit: d.isPreorder ? +d.deposit || null : null,
+        releaseDate: d.isPreorder ? d.releaseDate || null : null,
         images: d.images,
         stock: orig ? undefined : +d.stock || 0, // sửa: tồn chỉ đổi qua Kho hàng
       },
@@ -161,8 +165,8 @@ export default function ProductsPage() {
     setErr(e ?? "");
     if (!e) setEdit(null);
   };
-  const toDraft = (p: Product): Draft => ({ ...p, price: String(p.price), oldPrice: String(p.oldPrice ?? ""), flashPrice: String(p.flashPrice ?? ""), flashEndsAt: toLocalInput(p.flashEndsAt), stock: String(p.stock), cost: String(p.cost), orig: p.sku });
-  const f = (k: "name" | "price" | "oldPrice" | "flashPrice" | "stock" | "cost" | "brand", l: string, type = "text") =>
+  const toDraft = (p: Product): Draft => ({ ...p, price: String(p.price), oldPrice: String(p.oldPrice ?? ""), flashPrice: String(p.flashPrice ?? ""), deposit: String(p.deposit ?? ""), flashEndsAt: toLocalInput(p.flashEndsAt), stock: String(p.stock), cost: String(p.cost), orig: p.sku });
+  const f = (k: "name" | "price" | "oldPrice" | "flashPrice" | "deposit" | "stock" | "cost" | "brand", l: string, type = "text") =>
     edit && <Field label={l}><input type={type} value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} className={inputCls} /></Field>;
   const statusSel = (p: Product) => (
     <select value={p.status} onClick={(e) => e.stopPropagation()} onChange={(e) => setStatus([p.sku], e.target.value as ProductStatus)} className={`${inputCls} h-8 px-2`} disabled={!writable || busy}>
@@ -177,7 +181,7 @@ export default function ProductsPage() {
         title="Sản phẩm"
         sub={`${products.length} sản phẩm`}
         right={writable && (
-          <Btn kind="primary" icon={Plus} onClick={() => open({ orig: null, sku: "", slug: "", name: "", brand: "Bandai", category: categories[0]?.slug ?? "", price: "", oldPrice: "", flashPrice: "", stock: "0", cost: "", minStock: 3, status: "Đang bán", sold: 0, images: [] })}>
+          <Btn kind="primary" icon={Plus} onClick={() => open({ orig: null, sku: "", slug: "", name: "", brand: "Bandai", category: categories[0]?.slug ?? "", price: "", oldPrice: "", flashPrice: "", deposit: "", stock: "0", cost: "", minStock: 3, status: "Đang bán", sold: 0, images: [] })}>
             Thêm sản phẩm
           </Btn>
         )}
@@ -219,7 +223,7 @@ export default function ProductsPage() {
             },
             { h: "Sản phẩm", r: (p) => <div className="flex items-center gap-3"><Thumb src={p.images[0]} /><div className="flex min-w-0 flex-col"><span className="font-medium">{p.name}</span><span className="text-[13px] text-a-muted">{p.sku}</span></div></div> },
             { h: "Danh mục", w: "120px", r: (p) => <span className="text-[13px]">{catName(p.category)}</span> },
-            { h: "Giá", w: "120px", align: "right", r: (p) => <div className="flex flex-col"><span className="font-semibold text-brand">{vnd(p.price)}</span>{p.oldPrice && <span className="text-xs text-a-muted line-through">{vnd(p.oldPrice)}</span>}{flashRunning(p) && <span className="text-xs font-medium text-t-bad">⚡ {vnd(p.flashPrice ?? 0)}</span>}</div> },
+            { h: "Giá", w: "120px", align: "right", r: (p) => <div className="flex flex-col"><span className="font-semibold text-brand">{vnd(p.price)}</span>{p.oldPrice && <span className="text-xs text-a-muted line-through">{vnd(p.oldPrice)}</span>}{flashRunning(p) && <span className="text-xs font-medium text-t-bad">⚡ {vnd(p.flashPrice ?? 0)}</span>}{p.isPreorder && p.deposit ? <span className="text-xs font-medium text-t-info">Cọc {vnd(p.deposit)}</span> : null}</div> },
             { h: "Tồn kho", w: "80px", align: "center", r: (p) => <span className={p.stock <= p.minStock ? "font-semibold text-t-warn" : "font-semibold"}>{p.stock}</span> },
             { h: "Trạng thái", w: "110px", r: (p) => <Badge>{stockLabel(p)}</Badge> },
             { h: "Cập nhật", w: "130px", r: statusSel },
@@ -283,6 +287,19 @@ export default function ProductsPage() {
                 </div>
               )}
             </div>
+            <div className="flex flex-col gap-3 rounded-md border border-a-line p-3">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={Boolean(edit.isPreorder)} onChange={(e) => { setEdit({ ...edit, isPreorder: e.target.checked }); setErr(""); }} className="size-4 accent-brand" />
+                Hàng đặt trước
+              </label>
+              {edit.isPreorder && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {f("deposit", "Tiền cọc mỗi sản phẩm (₫)", "number")}
+                  <Field label="Tháng phát hành"><input type="month" value={edit.releaseDate ?? ""} onChange={(e) => setEdit({ ...edit, releaseDate: e.target.value })} className={inputCls} /></Field>
+                  <span className="text-xs text-a-muted sm:col-span-2">Có tiền cọc thì khách đặt được khi chưa có hàng, trả cọc qua VNPay (không COD) và trả phần còn lại khi nhận. Nhập kho trước khi giao.</span>
+                </div>
+              )}
+            </div>
             {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
           </>
         )}
@@ -312,7 +329,7 @@ export default function ProductsPage() {
               <span className="text-lg font-semibold">{v.name}</span>
               <div className="flex items-baseline gap-2.5"><span className="text-[22px] font-bold text-brand">{vnd(v.price)}</span>{v.oldPrice && <span className="text-sm text-a-muted line-through">{vnd(v.oldPrice)}</span>}</div>
               <div className="grid grid-cols-[130px_minmax(0,1fr)] gap-y-2 text-sm">
-                {[["Mã sản phẩm", v.sku], ["Thương hiệu", v.brand], ["Danh mục", catName(v.category)], ["Giá vốn", vnd(v.cost)], ["Tồn kho", v.stock], ["Đã bán", v.sold]].map(([a, b]) => (
+                {[["Mã sản phẩm", v.sku], ["Thương hiệu", v.brand], ...(v.isPreorder ? [["Đặt trước", [v.deposit ? `Cọc ${vnd(v.deposit)}` : "Không cọc", releaseLabel(v.releaseDate) && `phát hành ${releaseLabel(v.releaseDate)}`].filter(Boolean).join(" · ")]] : []), ["Danh mục", catName(v.category)], ["Giá vốn", vnd(v.cost)], ["Tồn kho", v.stock], ["Đã bán", v.sold]].map(([a, b]) => (
                   <span key={a as string} className="contents"><span className="text-a-muted">{a}</span><span>{b}</span></span>
                 ))}
               </div>

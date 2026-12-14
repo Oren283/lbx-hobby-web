@@ -1,6 +1,12 @@
 /** 8091000 → "8.091.000₫" (dấu chấm phân cách nghìn, ₫ hậu tố, không khoảng trắng) */
 export const vnd = (n: number) => Math.round(n || 0).toLocaleString("de-DE") + "₫";
 
+/** "2026-12" → "tháng 12/2026" */
+export const releaseLabel = (ym?: string) => {
+  const [y, m] = (ym ?? "").split("-");
+  return y && m ? `tháng ${+m}/${y}` : "";
+};
+
 export const discountPct = (price: number, oldPrice?: number) =>
   oldPrice && oldPrice > price ? Math.round((1 - price / oldPrice) * 100) : 0;
 

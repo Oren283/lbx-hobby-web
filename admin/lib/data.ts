@@ -25,6 +25,10 @@ export type Product = {
   sold: number;
   isNew?: boolean;
   featured?: boolean;
+  /** Hàng đặt trước; có deposit (< giá bán) thì bán không cần tồn kho, khách đặt cọc online (API.md §8.17) */
+  isPreorder?: boolean;
+  deposit?: number;
+  releaseDate?: string; // "YYYY-MM"
   /** URL ảnh tuyệt đối (Cloudinary, hoặc {server}/uploads khi dev). Ảnh đầu tiên là ảnh đại diện. */
   images: string[];
 };
@@ -32,8 +36,9 @@ export type Product = {
 export type Category = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean };
 
 export type ShipStatus = "Chờ xác nhận" | "Đang xử lý" | "Đang giao" | "Đã giao hàng" | "Đã hủy";
-export type PayStatus = "Chờ thanh toán" | "Đã thanh toán" | "Hoàn tiền";
-export type OrderItem = { sku: string; name: string; price: number; qty: number };
+export type PayStatus = "Chờ thanh toán" | "Đã đặt cọc" | "Đã thanh toán" | "Hoàn tiền";
+/** deposit: tiền cọc mỗi sản phẩm (hàng đặt trước, API.md §8.17) */
+export type OrderItem = { sku: string; name: string; price: number; qty: number; deposit?: number };
 export type OrderLog = { t: string; msg: string; by: string };
 export type Order = {
   code: string;
@@ -52,6 +57,7 @@ export type Order = {
   discount: number;
   items: OrderItem[];
   total: number;
+  depositDue?: number;
   stockOut?: boolean;
   log: OrderLog[];
   cancelReason?: string;
@@ -158,7 +164,7 @@ export type Notice = { kind: "order" | "review" | "stock" | "customer"; key: str
 /** Màu badge theo nhãn trạng thái (admin) */
 export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
   "Chờ xác nhận": "warn", "Đang xử lý": "info", "Đang giao": "info", "Đã giao hàng": "ok", "Đã hủy": "bad",
-  "Chờ thanh toán": "warn", "Đã thanh toán": "ok", "Hoàn tiền": "bad",
+  "Chờ thanh toán": "warn", "Đã đặt cọc": "info", "Đã thanh toán": "ok", "Hoàn tiền": "bad",
   "Đang bán": "ok", "Sắp hết": "warn", "Hết hàng": "bad", "Ẩn": "muted", "Ngừng bán": "bad",
   "Đã đăng": "ok", "Nháp": "muted", "Lên lịch": "info",
   "Hoạt động": "ok", "Hết hạn": "muted", "Tạm dừng": "warn", "Tạm khóa": "bad",
@@ -167,7 +173,7 @@ export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
 };
 
 export const SHIP_FLOW: ShipStatus[] = ["Chờ xác nhận", "Đang xử lý", "Đang giao", "Đã giao hàng", "Đã hủy"];
-export const PAY_STATUS: PayStatus[] = ["Chờ thanh toán", "Đã thanh toán", "Hoàn tiền"];
+export const PAY_STATUS: PayStatus[] = ["Chờ thanh toán", "Đã đặt cọc", "Đã thanh toán", "Hoàn tiền"];
 
 export const stockLabel = (p: Pick<Product, "status" | "stock">) =>
   p.status !== "Đang bán" ? p.status : p.stock === 0 ? "Hết hàng" : p.stock <= 3 ? "Sắp hết" : "Đang bán";

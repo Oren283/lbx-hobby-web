@@ -23,6 +23,9 @@ export type Product = {
   isNew?: boolean;
   featured?: boolean;
   isPreorder?: boolean;
+  /** Hàng đặt trước có cọc: tiền cọc mỗi sản phẩm, tháng phát hành "YYYY-MM" (API.md §8.17) */
+  deposit?: number;
+  releaseDate?: string;
   /** Số lượng có thể bán = tồn − đang giữ (API.md §8.3) */
   available: number;
   images: string[];
@@ -36,8 +39,9 @@ export type ProductDetail = Product & { description: string; categoryPath: { slu
 export type Category = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean };
 
 export type ShipStatus = "Chờ xác nhận" | "Đang xử lý" | "Đang giao" | "Đã giao hàng" | "Đã hủy";
-export type PayStatus = "Chờ thanh toán" | "Đã thanh toán" | "Hoàn tiền";
-export type OrderItem = { sku: string; name: string; price: number; qty: number };
+export type PayStatus = "Chờ thanh toán" | "Đã đặt cọc" | "Đã thanh toán" | "Hoàn tiền";
+/** deposit: tiền cọc mỗi sản phẩm (hàng đặt trước, API.md §8.17) */
+export type OrderItem = { sku: string; name: string; price: number; qty: number; deposit?: number };
 export type OrderLog = { t: string; msg: string; by: string };
 export type Order = {
   code: string;
@@ -56,6 +60,8 @@ export type Order = {
   discount: number;
   items: OrderItem[];
   total: number;
+  /** Đơn có hàng đặt trước: số tiền trả trước (cọc), phần còn lại trả khi nhận */
+  depositDue?: number;
   log: OrderLog[];
   cancelReason?: string;
 };
@@ -147,7 +153,7 @@ export const METHOD_LABEL = { SHIP: "Ship tận nơi ( Toàn quốc)", PICKUP: "
 /** Màu badge theo nhãn trạng thái đơn hàng */
 export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
   "Chờ xác nhận": "warn", "Đang xử lý": "info", "Đang giao": "info", "Đã giao hàng": "ok", "Đã hủy": "bad",
-  "Chờ thanh toán": "warn", "Đã thanh toán": "ok", "Hoàn tiền": "bad",
+  "Chờ thanh toán": "warn", "Đã đặt cọc": "info", "Đã thanh toán": "ok", "Hoàn tiền": "bad",
   "Đang bán": "ok", "Sắp hết": "warn", "Hết hàng": "bad", "Ẩn": "muted", "Ngừng bán": "bad",
   "Đã đăng": "ok", "Nháp": "muted", "Lên lịch": "info",
   "Hoạt động": "ok", "Hết hạn": "muted", "Tạm dừng": "warn", "Tạm khóa": "bad",

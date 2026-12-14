@@ -7,7 +7,7 @@ import type { Category, Order, Post, Product, ProductDetail, Review, Store, Viet
 
 export type ApiProduct = {
   sku: string; slug: string; name: string; brand: string; category: string; price: number; oldPrice?: number | null; flash?: Product["flash"];
-  status: keyof typeof PRODUCT_STATUS_FROM_API; sold: number; isNew?: boolean; featured?: boolean; isPreorder?: boolean;
+  status: keyof typeof PRODUCT_STATUS_FROM_API; sold: number; isNew?: boolean; featured?: boolean; isPreorder?: boolean; deposit?: number; releaseDate?: string;
   available: number; images?: string[]; ratingAvg?: number; ratingCount?: number;
   description?: string; categoryPath?: { slug: string; name: string }[];
 };
@@ -16,7 +16,7 @@ export type ApiStore = Omit<Store, "status"> & { status: keyof typeof STORE_FROM
 export type ApiOrder = {
   code: string; createdAt: string; customer: Order["customer"]; method: Order["method"]; address: string;
   payment: Order["payment"]; paid: string; ship: string; carrier?: string; track: string; note: string; promoCode?: string;
-  items: Order["items"]; discount: number; fee: number; total: number; log: { t: string; msg: string; by: string }[];
+  items: Order["items"]; discount: number; fee: number; total: number; depositDue?: number; log: { t: string; msg: string; by: string }[];
   cancelReason?: string; paymentInfo?: { vietqr?: VietQR; vnpay?: { payUrl: string } }; accessKey?: string;
 };
 export type ApiUser = { id: string; name: string; email: string; phone?: string };
@@ -36,6 +36,8 @@ export const toProduct = (p: ApiProduct): Product => ({
   isNew: p.isNew,
   featured: p.featured,
   isPreorder: p.isPreorder,
+  deposit: p.deposit,
+  releaseDate: p.releaseDate,
   available: p.available,
   images: p.images ?? [],
   ratingAvg: p.ratingAvg,
@@ -70,6 +72,7 @@ export const toOrder = (o: ApiOrder): Order => ({
   discount: o.discount,
   items: o.items,
   total: o.total,
+  depositDue: o.depositDue,
   log: o.log.map((l) => ({ ...l, t: fromIso(l.t) })),
   cancelReason: o.cancelReason,
 });

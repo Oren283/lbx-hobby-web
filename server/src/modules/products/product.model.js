@@ -25,6 +25,9 @@ const productSchema = new mongoose.Schema(
     newArrival: { type: Boolean, default: false },
     featured: { type: Boolean, default: false },
     isPreorder: { type: Boolean, default: false },
+    // Đặt trước có cọc (API.md §8.17): tiền cọc mỗi sản phẩm và tháng phát hành "YYYY-MM"
+    deposit: { type: Number, default: null },
+    releaseDate: { type: String, default: null },
     status: { type: String, enum: PRODUCT_STATUS, default: "ACTIVE" },
     sold: { type: Number, default: 0 },
     ratingAvg: { type: Number, default: 0 },
@@ -80,6 +83,12 @@ export const flashActive = (p, now = new Date()) =>
 /** Giá khách phải trả lúc này (đặt hàng, báo giá). */
 export const currentPrice = (p) => (flashActive(p) ? p.flashPrice : p.price);
 
+/** Số lượng tối đa mỗi đơn của hàng đặt trước có cọc (không phụ thuộc tồn kho). */
+export const PREORDER_MAX_QTY = 10;
+
+/** Tiền cọc mỗi sản phẩm khi giá bán là `price`; 0 = không phải hàng đặt cọc. */
+export const depositOf = (p, price) => (p.isPreorder && p.deposit > 0 && p.deposit < price ? p.deposit : 0);
+
 /** ProductPublic: bỏ field admin, thêm available = stock − held (API.md §8.3). */
 productSchema.methods.toPublic = function (held = 0) {
   const o = apiShape(this);
@@ -93,6 +102,9 @@ productSchema.methods.toPublic = function (held = 0) {
     o.price = this.flashPrice;
   }
   o.available = Math.max(0, (this.stock ?? 0) - held);
+  if (depositOf(this, o.price)) o.available = PREORDER_MAX_QTY;
+  else delete o.deposit;
+  if (!this.isPreorder || !o.releaseDate) delete o.releaseDate;
   return o;
 };
 

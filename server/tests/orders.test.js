@@ -176,4 +176,35 @@ describe("đơn hàng (cần MongoDB)", { skip: !dbOk && "không kết nối đ�
     assert.equal(done.body.data.log.at(-1).msg, "Khách đã nhận hàng");
     assert.equal((await Product.findOne({ sku: "KIT2" })).stock, 0);
   });
+
+  test("đặt trước có cọc: không cần tồn kho, không COD, VietQR thu cọc rồi nhân viên thu phần còn lại", async () => {
+    await Product.create({ sku: "PRE1", slug: "pre-1", name: "Pre 1", brand: "Yili", category: "hg", price: 680000, cost: 400000, stock: 0, isPreorder: true, deposit: 200000, releaseDate: "2027-03" });
+    const pub = (await api.get(`${P}/products/pre-1`)).body.data;
+    assert.equal(pub.deposit, 200000);
+    assert.equal(pub.releaseDate, "2027-03");
+    assert.equal(pub.available, 10);
+
+    const items = [{ sku: "PRE1", qty: 2, price: 680000 }];
+    const q = (await api.post(`${P}/checkout/quote`).send({ items, method: "SHIP", province: "Đà Nẵng" })).body.data;
+    assert.equal(q.total, 1399000);
+    assert.equal(q.depositDue, 439000); // 2 × cọc + phí ship
+
+    const cod = await api.post(`${P}/orders`).send(orderBody({ items, payment: "COD" }));
+    assert.equal(cod.status, 400);
+
+    const created = (await api.post(`${P}/orders`).send(orderBody({ items }))).body.data;
+    assert.equal(created.depositDue, 439000);
+    assert.equal(created.paymentInfo.vietqr.amount, 439000);
+
+    const raw = JSON.stringify({ transactionId: "FT-PRE1", amount: 439000, addInfo: created.code });
+    const sig = crypto.createHmac("sha256", "whsec_test").update(raw).digest("hex");
+    await api.post(`${P}/webhooks/vietqr`).set("Content-Type", "application/json").set("X-Signature", sig).send(raw).expect(200);
+
+    const auth = { Authorization: `Bearer ${tokens.owner}` };
+    const got = (await api.get(`${P}/admin/orders/${created.code}`).set(auth)).body.data;
+    assert.equal(got.paid, "DEPOSITED");
+    const paid = (await api.post(`${P}/admin/orders/${created.code}/payment`).set(auth).send({ paid: "PAID" })).body.data;
+    assert.equal(paid.paid, "PAID");
+    assert.match(paid.log.at(-1).msg, /960\.000/);
+  });
 });

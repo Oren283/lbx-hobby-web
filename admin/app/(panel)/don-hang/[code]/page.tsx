@@ -45,6 +45,8 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
   const next = role === "warehouse" && o.ship === "Chờ xác nhận" ? undefined : NEXT[o.ship];
   const needTrack = !!next && next[1] === "Đang giao" && !track.trim();
   const sub = o.items.reduce((s, x) => s + x.price * x.qty, 0);
+  const preorder = o.depositDue != null;
+  const rest = preorder ? o.total - (o.depositDue ?? 0) : 0;
   const row = (l: string, v: string, big?: boolean) => (
     <div className={cx("flex justify-between gap-3 py-2", big && "border-t border-a-line")}>
       <span className={big ? "text-[15px] font-semibold" : "text-sm text-a-muted"}>{l}</span>
@@ -103,7 +105,7 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
               minWidth={520}
               rows={o.items}
               cols={[
-                { h: "Sản phẩm", r: (x) => <div className="flex items-center gap-3"><Thumb s={52} src={products.find((p) => p.sku === x.sku)?.images[0]} /><div className="flex min-w-0 flex-col"><span className="font-medium">{x.name}</span><span className="text-[13px] text-a-muted">Mã sản phẩm: {x.sku}</span></div></div> },
+                { h: "Sản phẩm", r: (x) => <div className="flex items-center gap-3"><Thumb s={52} src={products.find((p) => p.sku === x.sku)?.images[0]} /><div className="flex min-w-0 flex-col"><span className="font-medium">{x.name}</span><span className="text-[13px] text-a-muted">Mã sản phẩm: {x.sku}{x.deposit ? ` · Đặt trước, cọc ${vnd(x.deposit)}` : ""}</span></div></div> },
                 { h: "Đơn giá", w: "100px", align: "right", r: (x) => vnd(x.price) },
                 { h: "SL", w: "40px", align: "center", r: (x) => x.qty },
                 { h: "Tổng", w: "110px", align: "right", r: (x) => <span className="font-semibold">{vnd(x.price * x.qty)}</span> },
@@ -114,6 +116,8 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
               {row(`Khuyến mãi${o.promoCode ? ` (${o.promoCode})` : ""}`, o.discount ? "−" + vnd(o.discount) : vnd(0))}
               {row("Phí vận chuyển", vnd(o.fee))}
               {row("Tổng tiền", vnd(o.total), true)}
+              {preorder && row("Đặt cọc trước", vnd(o.depositDue ?? 0))}
+              {preorder && row("Còn lại khi nhận hàng", vnd(rest))}
             </div>
           </Card>
           <Card title="Lịch sử đơn hàng">
@@ -162,10 +166,13 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
           </Card>
           <Card title="Thanh toán">
             <div className="flex flex-col gap-1.5 text-sm"><span>{PAYMENT_LABEL[o.payment]}</span><span><Badge>{o.paid}</Badge></span></div>
-            {canPay && o.paid === "Chờ thanh toán" && o.ship !== "Đã hủy" && (
-              <Btn icon={Banknote} disabled={busy} onClick={() => act(() => setOrderPayment(o.code, "Đã thanh toán"))}>Xác nhận đã thanh toán</Btn>
+            {canPay && preorder && rest > 0 && o.paid === "Chờ thanh toán" && o.ship !== "Đã hủy" && (
+              <Btn icon={Banknote} disabled={busy} onClick={() => act(() => setOrderPayment(o.code, "Đã đặt cọc"))}>Xác nhận đã nhận cọc {vnd(o.depositDue ?? 0)}</Btn>
             )}
-            {canPay && o.paid === "Đã thanh toán" && o.ship === "Đã hủy" && (
+            {canPay && (o.paid === "Chờ thanh toán" || o.paid === "Đã đặt cọc") && o.ship !== "Đã hủy" && (
+              <Btn icon={Banknote} disabled={busy} onClick={() => act(() => setOrderPayment(o.code, "Đã thanh toán"))}>{o.paid === "Đã đặt cọc" ? `Đã thu phần còn lại ${vnd(rest)}` : "Xác nhận đã thanh toán"}</Btn>
+            )}
+            {canPay && (o.paid === "Đã thanh toán" || o.paid === "Đã đặt cọc") && o.ship === "Đã hủy" && (
               <Btn kind="danger" icon={Undo2} disabled={busy} onClick={() => act(() => setOrderPayment(o.code, "Hoàn tiền"))}>Hoàn tiền cho khách</Btn>
             )}
           </Card>
@@ -180,7 +187,7 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
       >
         <span className="text-sm text-a-muted">
           {o.stockOut ? "Hàng đã xuất kho sẽ được nhập lại (phiếu Khách trả hàng). " : ""}
-          {o.paid === "Đã thanh toán" ? "Đơn đã thanh toán, bạn có thể hoàn tiền sau khi hủy." : ""}
+          {o.paid === "Đã thanh toán" ? "Đơn đã thanh toán, bạn có thể hoàn tiền sau khi hủy." : o.paid === "Đã đặt cọc" ? "Khách đã đặt cọc, bạn có thể hoàn cọc sau khi hủy." : ""}
         </span>
         <Field label="Lý do hủy (không bắt buộc)">
           <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="vd. Khách đổi ý" className={inputCls} />

@@ -20,11 +20,12 @@ type ApiOrder = {
   code: string; createdAt: string; customer: { name: string; phone: string; email: string };
   method: "SHIP" | "PICKUP"; address: string; payment: "VIETQR" | "VNPAY" | "COD"; paid: string; ship: string;
   carrier?: string; track: string; note: string; promoCode?: string; items: Order["items"];
-  discount: number; fee: number; total: number; stockOut?: boolean; log: { t: string; msg: string; by: string }[]; cancelReason?: string;
+  discount: number; fee: number; total: number; depositDue?: number; stockOut?: boolean; log: { t: string; msg: string; by: string }[]; cancelReason?: string;
 };
 type ApiProduct = {
   sku: string; slug: string; name: string; brand: string; category: string; price: number; oldPrice?: number | null; flashSale?: boolean; flashPrice?: number | null; flashEndsAt?: string | null;
   cost: number; stock: number; minStock: number; status: string; sold: number; isNew?: boolean; featured?: boolean; images?: string[];
+  isPreorder?: boolean; deposit?: number | null; releaseDate?: string | null;
 };
 type ApiCategory = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean };
 type ApiSupplier = Omit<Supplier, "status"> & { status: string };
@@ -54,6 +55,7 @@ const toOrder = (o: ApiOrder): Order => ({
   discount: o.discount,
   items: o.items,
   total: o.total,
+  depositDue: o.depositDue,
   stockOut: o.stockOut,
   log: o.log.map((l) => ({ ...l, t: fromIso(l.t) })),
   cancelReason: o.cancelReason,
@@ -63,6 +65,7 @@ const toProduct = (p: ApiProduct): Product => ({
   sku: p.sku, slug: p.slug, name: p.name, brand: p.brand, category: p.category,
   price: p.price, oldPrice: p.oldPrice ?? undefined, flashSale: p.flashSale, flashPrice: p.flashPrice ?? undefined, flashEndsAt: p.flashEndsAt ?? undefined, cost: p.cost, stock: p.stock, minStock: p.minStock,
   status: PRODUCT_STATUS_FROM_API[p.status], sold: p.sold, isNew: p.isNew, featured: p.featured, images: p.images ?? [],
+  isPreorder: p.isPreorder, deposit: p.deposit ?? undefined, releaseDate: p.releaseDate ?? undefined,
 });
 
 const toCategory = (c: ApiCategory): Category => ({ id: c.id, slug: c.slug, name: c.name, parent: c.parent, image: c.image || undefined, description: c.description || undefined, visible: c.visible, showInMenu: c.showInMenu });
@@ -140,6 +143,7 @@ export type ProductInput = {
   sku?: string; name: string; brand: string; category: string; price: number; oldPrice: number | null;
   flashSale: boolean; flashPrice: number | null; flashEndsAt: string | null;
   cost: number; minStock: number; status: ProductStatus; isNew?: boolean; featured?: boolean; stock?: number; images: string[];
+  isPreorder: boolean; deposit: number | null; releaseDate: string | null;
 };
 export async function saveProduct(input: ProductInput, origSku: string | null) {
   const { status, stock, sku, ...rest } = input;

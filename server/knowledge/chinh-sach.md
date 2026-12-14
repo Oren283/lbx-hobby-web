@@ -4,6 +4,7 @@ Sửa file này xong, bot cập nhật trong khoảng 1 phút, không cần kh�
 
 ## Hàng order (đặt trước)
 Hàng có chữ "[ HÀNG ORDER ]" là hàng đặt trước, về sau khoảng 10 – 15 ngày.
+Hàng đặt trước có ghi "Cọc" trên trang sản phẩm thì đặt được ngay cả khi chưa có hàng: khách trả trước tiền cọc qua VNPay (không nhận COD), phần còn lại trả khi nhận hàng. Trang sản phẩm ghi thời gian phát hành dự kiến.
 
 ## Trả góp
 Shop hỗ trợ trả góp 0% qua thẻ Visa, Master, JCB.

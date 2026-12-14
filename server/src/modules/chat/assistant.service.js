@@ -12,7 +12,7 @@ import { SHIP_STATUS } from "../../constants/enums.js";
 import { escapeRegex } from "../../utils/query.js";
 import { textFilter } from "../../utils/search.js";
 
-const productDetail = (p) => ({ ...productRow(p), brand: p.brand, category: p.category, isPreorder: p.isPreorder, description: p.description?.slice(0, 4000) ?? "" });
+const productDetail = (p) => ({ ...productRow(p), brand: p.brand, category: p.category, isPreorder: p.isPreorder, deposit: p.deposit, releaseDate: p.releaseDate, description: p.description?.slice(0, 4000) ?? "" });
 
 // Chi tiết nhật ký có thể chứa số điện thoại / email gõ trong ghi chú: che trước khi gửi sang Gemini.
 const maskPII = (text) => String(text ?? "").replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]").replace(/(?<!\d)(?:\+?84|0)\d[\d .-]{7,11}\d(?!\d)/g, "[sđt]");

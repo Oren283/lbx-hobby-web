@@ -123,6 +123,13 @@ export default function CheckoutPage() {
   const discount = q?.discount ?? 0;
   const sub = q?.subtotal ?? subtotal;
   const total = Math.max(0, sub - discount) + fee;
+  // Hàng đặt trước có cọc: trả trước tiền cọc (+ hàng có sẵn, phí ship), phần còn lại khi nhận. Server tính lại (API.md §8.17)
+  // Tính theo các số đang hiển thị (chưa chọn tỉnh thì chưa cộng phí ship), cùng công thức với server
+  const dep = (l: (typeof cartProducts)[number]) => (l.p.deposit && l.p.deposit < l.p.price ? l.p.deposit : 0);
+  const depositSum = cartProducts.reduce((s, l) => s + dep(l) * l.qty, 0);
+  const remaining = cartProducts.reduce((s, l) => s + (dep(l) ? (l.p.price - dep(l)) * l.qty : 0), 0);
+  const preorder = q ? q.depositDue != null : depositSum > 0;
+  const depositDue = preorder ? Math.max(total - remaining, Math.min(total, depositSum)) : undefined;
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     setForm({ ...form, [k]: e.target.value });
     setWarn("");
@@ -133,6 +140,11 @@ export default function CheckoutPage() {
     shop.setPromoCode(""); // mã gõ tay thay cho mã đã chọn
     setApplied(code.trim().toUpperCase());
   };
+
+  // Đơn đặt cọc không dùng COD
+  useEffect(() => {
+    if (preorder && pay === "COD") setPay(null);
+  }, [preorder, pay]);
 
   const submit = async () => {
     if (!cartProducts.length) return setWarn("Giỏ hàng của bạn đang trống.");
@@ -167,7 +179,7 @@ export default function CheckoutPage() {
       setBusy(true);
       setVnpayUrl(payUrl);
     } else if (pay === "VIETQR" && vietqr) {
-      setQrOrder({ code: order.code, total: order.total, vietqr });
+      setQrOrder({ code: order.code, total: vietqr.amount, vietqr });
       setLeft(900);
     } else router.push(`/dat-hang-thanh-cong/${order.code}`);
   };
@@ -229,10 +241,13 @@ export default function CheckoutPage() {
                   <Radio on={pay === "VNPAY"} onClick={() => setPay("VNPAY")} right={<span className="rounded bg-co-blue px-1.5 text-xs font-bold text-white">VNPay</span>}>
                     {PAYMENT_LABEL.VNPAY}
                   </Radio>
-                  <Radio on={pay === "COD"} onClick={() => setPay("COD")}>
-                    {PAYMENT_LABEL.COD}
-                  </Radio>
+                  {!preorder && (
+                    <Radio on={pay === "COD"} onClick={() => setPay("COD")}>
+                      {PAYMENT_LABEL.COD}
+                    </Radio>
+                  )}
                 </div>
+                {preorder && <p className="text-sm text-co-label">Đơn có hàng đặt trước: thanh toán tiền cọc online, phần còn lại trả khi nhận hàng.</p>}
               </div>
             </section>
           </div>
@@ -249,7 +264,7 @@ export default function CheckoutPage() {
                   {l.p.images[0] ? <Img className="size-full rounded-lg" src={l.p.images[0]} alt={l.p.name} sizes="48px" /> : <ImageIcon size={18} className="text-slate-ph" />}
                   <span className="absolute -right-2 -top-2 flex size-5 items-center justify-center rounded-full bg-co-blue text-[11px] text-white">{l.qty}</span>
                 </span>
-                <span className="flex-1 text-sm leading-5 text-co-ink-2">{l.p.name}</span>
+                <span className="flex flex-1 flex-col text-sm leading-5 text-co-ink-2">{l.p.name}{l.p.deposit && l.p.deposit < l.p.price ? <span className="text-xs text-co-label">Đặt trước · cọc {vnd(l.p.deposit)}/sp</span> : null}</span>
                 <span className="text-sm text-co-ink-2">{vnd(l.p.price * l.qty)}</span>
               </div>
             ))}
@@ -274,6 +289,12 @@ export default function CheckoutPage() {
             <span className="text-base">Tổng cộng</span>
             <span className="text-[22px] text-co-blue">{vnd(total)}</span>
           </div>
+          {preorder && (
+            <dl className="-mt-2 mb-5 flex flex-col gap-2 text-sm text-co-ink-2">
+              <div className="flex justify-between font-medium text-co-ink"><dt>Đặt cọc trước</dt><dd className="text-co-blue">{vnd(depositDue ?? 0)}</dd></div>
+              <div className="flex justify-between"><dt>Còn lại khi nhận hàng</dt><dd>{vnd(total - (depositDue ?? 0))}</dd></div>
+            </dl>
+          )}
           {warn && <p className="mb-3 rounded border border-brand/30 bg-brand-100 px-3 py-2 text-sm text-brand">{warn}</p>}
           <div className="flex items-center justify-between gap-4">
             <button onClick={() => { router.back(); shop.setDrawerOpen(true); }} className="text-sm text-co-blue">‹ Quay về giỏ hàng</button>

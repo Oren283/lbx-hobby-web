@@ -256,6 +256,10 @@ export async function update(sku, patch) {
   if (oldPrice != null && oldPrice <= price) {
     throw new ApiError("VALIDATION_ERROR", undefined, { fields: { oldPrice: "Giá gốc phải lớn hơn giá bán (để trống nếu không giảm giá)." } });
   }
+  const deposit = patch.deposit !== undefined ? patch.deposit : p.deposit;
+  if (deposit != null && deposit >= price) {
+    throw new ApiError("VALIDATION_ERROR", undefined, { fields: { deposit: "Tiền cọc phải nhỏ hơn giá bán." } });
+  }
   p.set({ ...toDbInput(patch), ...flashStart(patch, p.toObject()) });
   await p.save();
   return p;
