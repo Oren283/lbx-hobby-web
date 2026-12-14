@@ -59,6 +59,15 @@ describe("đánh giá / tin tức / cửa hàng / khuyến mãi / nhân viên (c
     await mongoose.disconnect();
   });
 
+  test("sản phẩm: không nhập mã → tự tạo SP0001…, bỏ qua mã đã có", async () => {
+    await Product.create({ sku: "SP0001", slug: "sp-co-san", name: "Có sẵn", brand: "B", category: "hg", price: 1, cost: 1 });
+    const body = { name: "Mã tự tạo", brand: "B", category: "hg", price: 1000, cost: 1, status: "ACTIVE" };
+    const r = await as("owner").post("/admin/products", body);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.deepEqual([r.body.data.sku, r.body.data.slug], ["SP0002", "ma-tu-tao-sp0002"]);
+    await Product.deleteMany({ sku: { $in: ["SP0001", "SP0002"] } });
+  });
+
   test("danh mục con của danh mục bị ẩn không trả về cho storefront", async () => {
     const parent = await Category.create({ slug: "an", name: "Ẩn", visible: false });
     await Category.create({ slug: "con", name: "Con", parent: parent._id });

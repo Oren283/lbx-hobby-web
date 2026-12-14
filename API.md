@@ -718,7 +718,7 @@ Payment rules: `UNPAID → PAID` only while `ship ≠ CANCELLED`. `PAID → REFU
 |---|---|---|---|
 | `GET` | `/admin/products` | products | `?q` (name, sku) `&category` (includes children) `&status` `&stock=in,low,out` `&page&limit&sort`. Returns full `Product` with admin fields |
 | `GET` | `/admin/products/:sku` | products | `Product & { held, available, recentOrders: [...] }` |
-| `POST` | `/admin/products` | products | body = `ProductInput` → `201`. `409 CONFLICT` on a duplicate sku or slug |
+| `POST` | `/admin/products` | products | body = `ProductInput` → `201`. `sku` is optional: when omitted the server assigns the next free `SP0001`-style code. `409 CONFLICT` on a duplicate sku or slug |
 | `PATCH` | `/admin/products/:sku` | products | partial `ProductInput`. Changing `sku` is not allowed |
 | `POST` | `/admin/products/bulk-status` | products | `{ "skus": ["…"], "status": "HIDDEN" }` → `{ data: { updated: n } }` |
 | `POST` | `/admin/products/bulk-delete` | products | `{ "skus": [...] }` → `{ data: { deleted: [skus], discontinued: [skus] } }`. See §8.7 |
@@ -727,7 +727,7 @@ Payment rules: `UNPAID → PAID` only while `ship ≠ CANCELLED`. `PAID → REFU
 
 `ProductInput`:
 ```ts
-{ sku: string; name: string; slug?: string /* auto from name+sku when omitted */; brand: string; category: string;
+{ sku?: string /* auto "SP0001" when omitted */; name: string; slug?: string /* auto from name+sku when omitted */; brand: string; category: string;
   price: number; oldPrice?: number | null; flashSale?: boolean; flashPrice?: number | null; flashEndsAt?: string | null; cost: number; minStock?: number; status: ProductStatus;
   isNew?: boolean; featured?: boolean; isPreorder?: boolean; images?: string[]; description?: string;
   stock?: number /* only on create, as opening stock; it records an ADJ move "Tồn đầu kỳ" */ }

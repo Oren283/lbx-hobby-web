@@ -137,7 +137,7 @@ export const exportOrders = (filters: { ship?: ShipStatus; paid?: PayStatus; q?:
 /* ───────────── Sản phẩm (§7.5) ───────────── */
 
 export type ProductInput = {
-  sku: string; name: string; brand: string; category: string; price: number; oldPrice: number | null;
+  sku?: string; name: string; brand: string; category: string; price: number; oldPrice: number | null;
   flashSale: boolean; flashPrice: number | null; flashEndsAt: string | null;
   cost: number; minStock: number; status: ProductStatus; isNew?: boolean; featured?: boolean; stock?: number; images: string[];
 };

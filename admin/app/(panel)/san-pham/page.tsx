@@ -138,7 +138,7 @@ export default function ProductsPage() {
     setBusy(true);
     const e = await saveProduct(
       {
-        sku: d.sku.trim().toUpperCase(),
+        sku: d.sku.trim().toUpperCase() || undefined, // trống → server tự tạo
         name: d.name.trim(),
         brand: d.brand.trim(),
         category: d.category,
@@ -162,7 +162,7 @@ export default function ProductsPage() {
     if (!e) setEdit(null);
   };
   const toDraft = (p: Product): Draft => ({ ...p, price: String(p.price), oldPrice: String(p.oldPrice ?? ""), flashPrice: String(p.flashPrice ?? ""), flashEndsAt: toLocalInput(p.flashEndsAt), stock: String(p.stock), cost: String(p.cost), orig: p.sku });
-  const f = (k: "name" | "sku" | "price" | "oldPrice" | "flashPrice" | "stock" | "cost" | "brand", l: string, type = "text") =>
+  const f = (k: "name" | "price" | "oldPrice" | "flashPrice" | "stock" | "cost" | "brand", l: string, type = "text") =>
     edit && <Field label={l}><input type={type} value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} className={inputCls} /></Field>;
   const statusSel = (p: Product) => (
     <select value={p.status} onClick={(e) => e.stopPropagation()} onChange={(e) => setStatus([p.sku], e.target.value as ProductStatus)} className={`${inputCls} h-8 px-2`} disabled={!writable || busy}>
@@ -244,14 +244,14 @@ export default function ProductsPage() {
         title={edit?.orig ? "Sửa sản phẩm" : "Thêm sản phẩm"}
         onClose={() => setEdit(null)}
         width={640}
-        footer={<><Btn onClick={() => setEdit(null)}>Hủy</Btn><Btn kind="primary" disabled={busy || !edit?.name || !edit?.sku || (!edit.orig && products.some((p) => p.sku === edit.sku.trim().toUpperCase()))} onClick={save}>Lưu</Btn></>}
+        footer={<><Btn onClick={() => setEdit(null)}>Hủy</Btn><Btn kind="primary" disabled={busy || !edit?.name || (!edit.orig && products.some((p) => p.sku === edit.sku.trim().toUpperCase()))} onClick={save}>Lưu</Btn></>}
       >
         {edit && (
           <>
             <ImageEditor images={edit.images} update={(fn) => setEdit((e) => (e ? { ...e, images: fn(e.images) } : e))} />
             {f("name", "Tên sản phẩm")}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {edit.orig ? <Field label="Mã sản phẩm"><input value={edit.sku} disabled className={inputCls} /></Field> : f("sku", "Mã sản phẩm")}
+              {edit.orig ? <Field label="Mã sản phẩm"><input value={edit.sku} disabled className={inputCls} /></Field> : <Field label="Mã sản phẩm"><input value={edit.sku} onChange={(e) => setEdit({ ...edit, sku: e.target.value })} className={inputCls} placeholder="Để trống để tự tạo" /></Field>}
               {f("brand", "Thương hiệu")}
               <Field label="Danh mục">
                 <select value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })} className={inputCls}>

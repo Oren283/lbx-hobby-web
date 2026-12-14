@@ -37,7 +37,7 @@ export const adminListQuery = z.object({
 });
 
 const productInput = z.object({
-  sku,
+  sku: sku.optional(), // để trống khi tạo → server tự sinh (SP0001…)
   name: z.string().trim().min(1, { error: "Vui lòng nhập tên sản phẩm." }).max(300),
   slug: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
   brand: z.string().trim().min(1, { error: "Vui lòng nhập thương hiệu." }).max(100),

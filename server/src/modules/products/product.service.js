@@ -9,6 +9,7 @@ import { Store } from "../stores/store.model.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { slugify } from "../../utils/slugify.js";
 import { csv, skipOf, parseSort } from "../../utils/query.js";
+import { nextSeq } from "../counters/counter.service.js";
 
 const SORTS = {
   newest: { createdAt: -1 },
@@ -214,10 +215,20 @@ function flashStart(patch, old = {}) {
   return restarted ? { flashStartsAt: new Date() } : {};
 }
 
+/** Mã tự sinh SP0001, SP0002…; bỏ qua số đã bị mã nhập tay chiếm. */
+async function autoSku() {
+  let sku;
+  do sku = `SP${String(await nextSeq("SP")).padStart(4, "0")}`;
+  while (await Product.exists({ sku }));
+  return sku;
+}
+
 /** @param {string} by tên nhân viên, ghi vào phiếu tồn đầu kỳ */
 export async function create(input, by) {
   await assertCategory(input.category);
-  if (await Product.exists({ sku: input.sku })) throw new ApiError("CONFLICT", "Mã SKU đã tồn tại.", { fields: { sku: "Đã tồn tại." } });
+  if (input.sku && (await Product.exists({ sku: input.sku }))) throw new ApiError("CONFLICT", "Mã SKU đã tồn tại.", { fields: { sku: "Đã tồn tại." } });
+
+  if (!input.sku) input = { ...input, sku: await autoSku() };
 
   // API.md §2.1: slug = slugify(name).slice(0,80) + "-" + sku
   const slug = input.slug || slugify(`${slugify(input.name).slice(0, 80)}-${input.sku}`);
