@@ -1,4 +1,4 @@
-// Test tích hợp: khách hàng, dashboard, thông báo, hóa đơn, đăng nhập thay. DB riêng (node --test chạy song song).
+// Test tích hợp: khách hàng, dashboard, thông báo, hóa đơn. DB riêng (node --test chạy song song).
 process.env.NODE_ENV = "test";
 process.env.MONGODB_URI = (process.env.TEST_MONGODB_URI ?? "mongodb://127.0.0.1:27017/lbx-hobby-test") + "-extra";
 process.env.JWT_CUSTOMER_SECRET ??= "test-customer-secret-test-customer-secret";
@@ -38,14 +38,13 @@ const tok = {};
 const ids = {};
 const get = (who, p) => request(app).get(P + p).set("Authorization", `Bearer ${tok[who]}`);
 const post = (who, p, b) => request(app).post(P + p).set("Authorization", `Bearer ${tok[who]}`).send(b);
-const cookieOf = (res) => res.headers["set-cookie"].find((c) => c.startsWith("lbx_adm_rt=")).split(";")[0];
 
 const order = (code, phone, email, total, ship, extra = {}) => ({
   code, customer: { name: `Khách ${phone}`, phone, email }, method: "SHIP", address: "1 Phố", province: "Hà Nội", payment: "COD",
   ship, items: [{ sku: "KIT1", name: "Kit 1", price: total, qty: 1 }], subtotal: total, total, ...extra,
 });
 
-describe("khách hàng / dashboard / thông báo / hóa đơn / đăng nhập thay (cần MongoDB)", { skip: !dbOk && "không kết nối được MongoDB" }, () => {
+describe("khách hàng / dashboard / thông báo / hóa đơn (cần MongoDB)", { skip: !dbOk && "không kết nối được MongoDB" }, () => {
   before(async () => {
     await mongoose.connection.db.dropDatabase();
     await Product.create([
@@ -174,37 +173,4 @@ describe("khách hàng / dashboard / thông báo / hóa đơn / đăng nhập th
     assert.equal((await get("editor", "/orders/WEB2/invoice")).status, 403);
   });
 
-  test("đăng nhập thay: chỉ owner; nhật ký ghi 'NV (qua Chủ)'; giữ qua refresh; thoát về owner", async () => {
-    assert.equal((await post("sales", "/auth/impersonate", { staffId: ids.warehouse })).status, 403);
-    assert.equal((await post("owner", "/auth/impersonate", { staffId: ids.owner })).status, 409);
-
-    const login = await request(app).post(`${P}/auth/login`).send({ email: "owner@t.vn", password: "admin123" });
-    const r = await request(app).post(`${P}/auth/impersonate`).set("Authorization", `Bearer ${login.body.data.accessToken}`).set("Cookie", cookieOf(login)).send({ staffId: ids.sales });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual([r.body.data.user.role, r.body.data.user.impersonatedBy.name], ["sales", "Chủ"]);
-    tok.imp = r.body.data.accessToken;
-
-    // Thao tác với quyền của sales, nhật ký ghi người thực sự thao tác
-    assert.equal((await get("imp", "/staff")).status, 403);
-    assert.equal((await post("imp", "/orders/WEB2/notes", { note: "Gọi khách" })).status, 200);
-    assert.equal((await AuditLog.findOne({ action: "Ghi chú đơn" })).by, "Bán (qua Chủ)");
-    assert.equal((await request(app).patch(`${P}/me/password`).set("Authorization", `Bearer ${tok.imp}`).send({ currentPassword: "admin123", newPassword: "xxxxxxxx" })).status, 403);
-
-    // Tải lại trang: refresh vẫn giữ đăng nhập thay
-    const ref = await request(app).post(`${P}/auth/refresh`).set("Cookie", cookieOf(r));
-    assert.equal(ref.body.data.user.impersonatedBy.name, "Chủ");
-
-    // Thoát → về owner, không còn impersonatedBy
-    const back = await request(app).post(`${P}/auth/unimpersonate`).set("Authorization", `Bearer ${ref.body.data.accessToken}`).set("Cookie", cookieOf(ref));
-    assert.deepEqual([back.body.data.user.role, back.body.data.user.impersonatedBy], ["owner", undefined]);
-    assert.ok(await AuditLog.exists({ action: "Đăng nhập thay", by: "Chủ" }));
-    assert.ok(await AuditLog.exists({ action: "Thoát đăng nhập thay", by: "Chủ" }));
-    assert.equal((await post("sales", "/auth/unimpersonate", {})).status, 400);
-
-    // Owner bị khóa giữa chừng → phiên đăng nhập thay vô hiệu
-    const r2 = await request(app).post(`${P}/auth/impersonate`).set("Authorization", `Bearer ${back.body.data.accessToken}`).set("Cookie", cookieOf(back)).send({ staffId: ids.editor });
-    await Staff.updateOne({ _id: ids.owner }, { $set: { active: false } });
-    assert.equal((await request(app).get(`${P}/me`).set("Authorization", `Bearer ${r2.body.data.accessToken}`)).status, 401);
-    await Staff.updateOne({ _id: ids.owner }, { $set: { active: true } });
-  });
 });

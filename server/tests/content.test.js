@@ -42,7 +42,7 @@ describe("đánh giá / tin tức / cửa hàng / khuyến mãi / nhân viên (c
     await mongoose.connection.db.dropDatabase();
     await Category.create({ slug: "hg", name: "HG" });
     await Product.create({ sku: "KIT1", slug: "kit-1", name: "Kit 1", brand: "Bandai", category: "hg", price: 100000, cost: 1, stock: 5 });
-    for (const [email, role] of [["owner@t.vn", "owner"], ["sales@t.vn", "sales"], ["edit@t.vn", "editor"]]) {
+    for (const [email, role] of [["owner@t.vn", "owner"], ["sales@t.vn", "sales"], ["edit@t.vn", "editor"], ["mgr@t.vn", "manager"]]) {
       const s = new Staff({ name: `NV ${role}`, email, role });
       await s.setPassword("admin123");
       await s.save();
@@ -208,6 +208,11 @@ describe("đánh giá / tin tức / cửa hàng / khuyến mãi / nhân viên (c
 
   test("nhân viên: tạo + đăng nhập; không tự khóa / tự đổi vai trò; giữ ≥ 1 owner; khóa → phiên bị thu hồi", async () => {
     assert.equal((await as("sales").get("/admin/staff")).status, 403);
+    // Quản lý: xem được, không thêm / đặt lại mật khẩu / khóa Chủ shop
+    assert.equal((await as("manager").get("/admin/staff")).status, 200);
+    assert.equal((await as("manager").post("/admin/staff", { name: "X", email: "x@t.vn", role: "sales", password: "matkhau123" })).status, 403);
+    const boss = (await as("owner").get("/admin/staff")).body.data.find((s) => s.role === "owner").id;
+    assert.equal((await as("manager").patch(`/admin/staff/${boss}`, { active: false })).status, 403);
     const n = await as("owner").post("/admin/staff", { name: "Kho Mới", email: "KHO2@t.vn", role: "warehouse", password: "matkhau123" });
     assert.equal(n.status, 201);
     assert.equal(n.body.data.email, "kho2@t.vn");
@@ -224,6 +229,10 @@ describe("đánh giá / tin tức / cửa hàng / khuyến mãi / nhân viên (c
 
     // Khóa → request tiếp theo bị chặn ACCOUNT_DISABLED
     const id = n.body.data.id;
+    assert.equal((await as("manager").patch(`/admin/staff/${id}`, { active: false, role: "owner" })).status, 403);
+    assert.equal((await as("manager").post(`/admin/staff/${id}/reset-password`, { password: "moi12345" })).status, 403);
+    assert.equal((await as("manager").patch(`/admin/staff/${id}`, { active: false })).body.data.active, false);
+    await as("manager").patch(`/admin/staff/${id}`, { active: true });
     assert.equal((await as("owner").patch(`/admin/staff/${id}`, { active: false })).body.data.active, false);
     assert.equal((await as("kho2").get("/admin/me")).body.error.code, "ACCOUNT_DISABLED");
     await as("owner").patch(`/admin/staff/${id}`, { active: true });

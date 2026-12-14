@@ -38,9 +38,6 @@ type Admin = {
   user: Staff | null;
   login: (email: string, pw: string) => Promise<Result>;
   logout: () => Promise<void>;
-  /** (Owner) đăng nhập thay nhân viên khác; `user.impersonatedBy` cho biết đang ở chế độ này (API.md §7.1). */
-  impersonate: (staffId: string) => Promise<Result>;
-  stopImpersonating: () => Promise<Result>;
   updateProfile: (f: { name: string; phone: string }) => Promise<Result>;
   can: (page: AdminPage) => boolean;
   theme: "light" | "dark";
@@ -317,17 +314,6 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     refreshDerived();
   }), [run, reloadSome, refreshDerived]);
 
-  /** Phiên mới từ server (đăng nhập thay / thoát): đổi token + user → effect [user.id] tải lại toàn bộ dữ liệu theo quyền mới. */
-  const switchSession = useCallback(
-    (fn: () => Promise<{ accessToken: string; user: remote.ApiStaff }>) =>
-      run(async () => {
-        const r = await fn();
-        setAccessToken(r.accessToken);
-        setUser(remote.toStaff(r.user));
-      }),
-    [run],
-  );
-
   /* ───── Context value ───── */
 
   const value = useMemo<Admin>(
@@ -351,8 +337,6 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
       },
       updateProfile: (f) => run(async () => setUser(await remote.updateMe(f))),
-      impersonate: (staffId) => switchSession(() => remote.impersonate(staffId)),
-      stopImpersonating: () => switchSession(remote.unimpersonate),
       theme,
       toggleTheme: () => setTheme((t) => (t === "dark" ? "light" : "dark")),
 
@@ -517,7 +501,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         }, ["staff"]),
       resetStaffPassword: (id, pw) => run(() => remote.resetStaffPassword(id, pw)),
     }),
-    [ready, user, can, fail, run, mutate, switchSession, refreshDerived, refreshDashboard, refreshCustomers, dashboard, notifications, customers, theme, setTheme, syncing, syncError, reload, auditLog, refreshAuditLog, myActivity, refreshMyActivity,
+    [ready, user, can, fail, run, mutate, refreshDerived, refreshDashboard, refreshCustomers, dashboard, notifications, customers, theme, setTheme, syncing, syncError, reload, auditLog, refreshAuditLog, myActivity, refreshMyActivity,
       orders, orderAction, products, categories, suppliers, moves, reviews, posts, stores, promos, staff],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

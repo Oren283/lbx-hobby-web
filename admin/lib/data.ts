@@ -128,14 +128,13 @@ export type AdminPage =
 
 export const ROLES: Record<Role, { label: string; pages: AdminPage[] }> = {
   owner: { label: "Chủ shop", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "staff", "audit", "chatbot", "profile"] },
-  manager: { label: "Quản lý", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "audit", "chatbot", "profile"] },
+  manager: { label: "Quản lý", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "staff", "audit", "chatbot", "profile"] },
   sales: { label: "Nhân viên bán hàng", pages: ["dashboard", "orders", "customers", "reviews", "promos", "profile"] },
   warehouse: { label: "Kho / giao hàng", pages: ["orders", "products", "categories", "inventory", "suppliers", "profile"] },
   editor: { label: "Biên tập tin tức", pages: ["news", "stores", "profile"] },
 };
 
-/** `impersonatedBy`: owner đang "đăng nhập thay" tài khoản này (API.md §7.1). */
-export type Staff = { id: string; name: string; email: string; phone: string; role: Role; active: boolean; impersonatedBy?: { id: string; name: string } };
+export type Staff = { id: string; name: string; email: string; phone: string; role: Role; active: boolean };
 
 /** GET /admin/customers (API.md §7.9). lastOrderAt đã đổi sang "dd/mm/yyyy hh:mm". */
 export type Tier = "VIP" | "Thân thiết" | "Mới";

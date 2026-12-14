@@ -60,16 +60,7 @@ function NotifBell() {
 }
 
 export function Shell({ children }: { children: React.ReactNode }) {
-  const { ready, user, can, logout, theme, toggleTheme, orders, staff, impersonate, stopImpersonating, syncing, syncError, reload } = useAdmin();
-  const [impErr, setImpErr] = useState("");
-  const [impBusy, setImpBusy] = useState(false);
-  const switchTo = async (fn: () => Promise<string | null>) => {
-    setImpBusy(true);
-    const e = await fn();
-    setImpBusy(false);
-    setImpErr(e ?? "");
-    if (!e) router.push("/");
-  };
+  const { ready, user, can, logout, theme, toggleTheme, orders, syncing, syncError, reload } = useAdmin();
   const router = useRouter();
   const path = usePathname();
   const [side, setSide] = useState(false);
@@ -89,10 +80,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const cur = pageOf(path);
   const allowed = can(cur);
   const pending = orders.filter((o) => o.ship === "Chờ xác nhận").length;
-  const imp = user.impersonatedBy;
-  // Owner (không đang đăng nhập thay) chọn được nhân viên đang hoạt động khác để xem với quyền của họ
-  const canImpersonate = role === "owner" && !imp;
-  const others = staff.filter((s) => s.active && s.id !== user.id);
 
   return (
     <div className="flex min-h-screen">
@@ -150,18 +137,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <input name="q" placeholder="Tìm mã đơn (vd. WEB13531)" className={cx(inputCls, "pl-9")} />
           </form>
           <div className="ml-auto flex items-center gap-1.5">
-            {canImpersonate && others.length > 0 && (
-              <select
-                value=""
-                disabled={impBusy}
-                onChange={(e) => e.target.value && switchTo(() => impersonate(e.target.value))}
-                title="Đăng nhập thay một nhân viên để xem đúng những gì họ thấy (có ghi nhật ký)"
-                className={cx(inputCls, "hidden h-[34px] w-auto md:block")}
-              >
-                <option value="">Xem: {ROLES[role].label}</option>
-                {others.map((s) => <option key={s.id} value={s.id}>Xem với tư cách {s.name} · {ROLES[s.role].label}</option>)}
-              </select>
-            )}
             <Btn kind="quiet" icon={RefreshCw} title={syncing ? "Đang tải…" : "Tải lại dữ liệu"} onClick={reload} disabled={syncing} />
             <NotifBell />
             <Btn kind="quiet" icon={theme === "dark" ? Sun : Moon} onClick={toggleTheme} title="Đổi giao diện sáng/tối" />
@@ -169,15 +144,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         <main className="mx-auto flex w-full max-w-[1360px] flex-col gap-5 px-3 pb-12 pt-4 md:px-7 md:pt-6">
-          {imp && (
-            <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-t-warn/40 bg-t-warn/10 px-4 py-2.5 text-sm text-t-warn">
-              <span className="flex-1">
-                Bạn đang đăng nhập thay <b>{user.name}</b> ({ROLES[role].label}). Mọi thao tác được ghi nhật ký là “{user.name} (qua {imp.name})”.
-              </span>
-              <Btn disabled={impBusy} onClick={() => switchTo(stopImpersonating)}>Quay lại tài khoản {imp.name}</Btn>
-            </div>
-          )}
-          {impErr && <div role="alert" className="rounded-md border border-t-bad/40 bg-t-bad/10 px-4 py-2.5 text-sm text-t-bad">{impErr}</div>}
           {syncError && (
             <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-t-bad/40 bg-t-bad/10 px-4 py-2.5 text-sm text-t-bad">
               <span className="flex-1">Không tải được dữ liệu: {syncError}</span>

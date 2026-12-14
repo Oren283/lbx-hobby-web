@@ -56,12 +56,6 @@ export async function requireStaff(req, _res, next) {
   const staff = await Staff.findById(payload.sub);
   if (!staff) throw new ApiError("UNAUTHENTICATED");
   if (!staff.active) throw new ApiError("ACCOUNT_DISABLED");
-  // Đang "đăng nhập thay" (API.md §7.1): owner gốc phải vẫn là owner đang hoạt động
-  if (payload.imp) {
-    const imp = await Staff.findById(payload.imp);
-    if (!imp || !imp.active || imp.role !== "owner") throw new ApiError("UNAUTHENTICATED");
-    req.impersonator = imp;
-  }
   req.staff = staff;
   next();
 }

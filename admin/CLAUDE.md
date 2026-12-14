@@ -27,7 +27,7 @@ From the repo root, `npm run dev:admin` does the same as `npm run dev`, and `npm
 
 Environment: copy `.env.example` to `.env.local`. `NEXT_PUBLIC_API_URL` is the backend base (default `http://localhost:4000/api/v1`). `NEXT_PUBLIC_STORE_URL` defaults to `http://localhost:3000`.
 
-**The admin needs the backend running** (`../server`, MongoDB, `npm run seed` once). From the repo root, `npm run dev` starts all three. Login uses the seeded staff: `owner@`, `quanly@`, `banhang@`, `kho@` or `bientap@lbxhobby.vn`, password `admin123`. To test another role, the owner can pick "Xem với tư cách …" in the top bar. This is real impersonation through `POST /admin/auth/impersonate`: the session takes that staff member's permissions, a banner offers "Quay lại tài khoản …", and every action is audited as "Tên NV (qua Tên owner)". You can also log out and log in as that account.
+**The admin needs the backend running** (`../server`, MongoDB, `npm run seed` once). From the repo root, `npm run dev` starts all three. Login uses the seeded staff: `owner@`, `quanly@`, `banhang@`, `kho@` or `bientap@lbxhobby.vn`, password `admin123`. To test another role, log out and log in as that account.
 
 ## Stack
 
@@ -60,7 +60,7 @@ admin/
 │     ├─ nhat-ky/           audit log
 │     └─ ho-so/             my profile, theme toggle, (owner) reset demo data
 ├─ components/
-│  ├─ Shell.tsx             sidebar NAV, top bar (search, impersonation select for owner, reload, notifications bell, theme), impersonation banner, auth + page guard
+│  ├─ Shell.tsx             sidebar NAV, top bar (search, reload, notifications bell, theme), auth + page guard
 │  ├─ ui.tsx                admin UI kit (see below)
 │  └─ Logo.tsx
 └─ lib/
@@ -96,7 +96,7 @@ Path alias: `@/*` resolves to `admin/*`.
   - warehouse can't confirm a new order
   - only owner, manager and sales can cancel orders and confirm or refund payments
   - sales can only view promos
-  - only the owner can impersonate; impersonating can't change the target's password
+  - on the staff page a manager can only lock / unlock sales, warehouse and editor accounts; everything else there is owner only
 - **The server is authoritative** (every endpoint checks `requirePage` / `requireRole`). The UI still hides or disables what the role can't do.
 - **To add a page:** add the key to the `AdminPage` union and to the relevant roles in `ROLES` (`lib/data.ts`). Add its route to `PAGE_PATH` (`lib/store.tsx`) and a `[key, label, Icon]` entry to `NAV` (`components/Shell.tsx`). Create `app/(panel)/<slug>/page.tsx`. Add the permission row to `API.md` §4.
 

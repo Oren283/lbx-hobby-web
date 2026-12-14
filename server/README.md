@@ -99,10 +99,6 @@ const sig = crypto.createHmac("sha256", process.env.VIETQR_WEBHOOK_SECRET).updat
 
 `npm test` chạy `tests/*.test.js`. Các file test tích hợp dùng DB riêng (`lbx-hobby-test`, `lbx-hobby-test-inventory`; đổi gốc bằng `TEST_MONGODB_URI`), xóa sạch mỗi lần chạy và tự bỏ qua khi không có MongoDB. `node --test` chạy các file **song song**, nên mỗi file test mới cần một DB riêng.
 
-## Đăng nhập thay (impersonate)
-
-Owner gọi `POST /admin/auth/impersonate { staffId }` để thao tác với đúng quyền của nhân viên đó. Access token mang claim `imp`, refresh token lưu `impersonatorId` (tải lại trang vẫn giữ). Mỗi request kiểm tra owner gốc còn hoạt động. Nhật ký ghi `"Tên NV (qua Tên owner)"`. Thoát bằng `POST /admin/auth/unimpersonate`.
-
 ## Mở rộng
 
 Khách hàng (`/admin/customers`) được tính khi đọc bằng aggregation trên `orders`. Khi số đơn lên hàng trăm nghìn, nên chuyển sang collection `customer_stats` cập nhật mỗi khi đơn đổi trạng thái (API.md §7.9).

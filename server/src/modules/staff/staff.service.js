@@ -18,7 +18,6 @@ export const createBody = z.object({
 });
 export const updateBody = z.object({ name: name.optional(), phone: phone.optional(), role: z.enum(ROLE_KEYS).optional(), active: z.boolean().optional() });
 export const resetBody = z.object({ password });
-export const impersonateBody = z.object({ staffId: z.string().regex(/^[a-f\d]{24}$/i, { error: "Mã nhân viên không hợp lệ." }) });
 
 const notFound = () => new ApiError("NOT_FOUND", "Không tìm thấy nhân viên.");
 
@@ -34,6 +33,7 @@ export async function create(input) {
 }
 
 /**
+ * Quản lý chỉ được khóa / mở khóa nhân viên cấp dưới (không đụng Chủ shop, Quản lý).
  * Ràng buộc: không tự khóa / tự đổi vai trò; owner đang hoạt động cuối cùng không bị hạ quyền hoặc khóa.
  * Khóa tài khoản → thu hồi mọi phiên (API.md §3).
  */
@@ -41,6 +41,10 @@ export async function update(id, patch, me) {
   const s = await Staff.findById(id);
   if (!s) throw notFound();
   const self = String(s._id) === String(me._id);
+  if (me.role !== "owner") {
+    if (Object.keys(patch).some((k) => k !== "active")) throw new ApiError("FORBIDDEN", "Bạn chỉ được khóa hoặc mở khóa tài khoản.");
+    if (["owner", "manager"].includes(s.role)) throw new ApiError("FORBIDDEN", "Chỉ Chủ shop được khóa tài khoản này.");
+  }
   if (self && patch.active === false) throw new ApiError("CONFLICT", "Bạn không thể tự khóa tài khoản của mình.");
   if (self && patch.role && patch.role !== s.role) throw new ApiError("CONFLICT", "Bạn không thể tự đổi vai trò của mình.");
 

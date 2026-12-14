@@ -327,7 +327,7 @@ Permissions are keyed by **admin page** (`AdminPage`). This matrix must match `R
 | `reviews` | ✓ | ✓ | ✓ | | |
 | `stores` | ✓ | ✓ | | | ✓ |
 | `promos` | ✓ | ✓ | ✓ (read-only) | | |
-| `staff` | ✓ | | | | |
+| `staff` | ✓ | ✓ (lock only) | | | |
 | `audit` | ✓ | ✓ | | | |
 | `chatbot` | ✓ | ✓ | | | |
 | `profile` | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -340,6 +340,8 @@ Action-level rules that go beyond page access. These are already enforced in the
 | Other shipping transitions | anyone with `orders` |
 | Cancel an order | owner, manager, sales |
 | Mark paid / refund | owner, manager, sales |
+| Add or edit staff, reset a staff password | owner |
+| Lock / unlock a staff account | owner; manager (only `sales`, `warehouse`, `editor`) |
 | Create, update or delete promos | owner, manager (sales is read-only) |
 | Reset demo data (`ho-so`) | owner (demo only, removed with the backend) |
 
@@ -651,13 +653,9 @@ Every endpoint needs a staff token. **Perm** is the page key from §4. Every suc
 | `PATCH` | `/admin/me` | profile | `{ name?, phone? }` | `Staff` (audit "Cập nhật hồ sơ") |
 | `PATCH` | `/admin/me/password` | profile | `{ currentPassword, newPassword }` | `204` |
 | `GET` | `/admin/roles` | profile | | `{ [role]: { label, pages } }` |
-| `POST` | `/admin/auth/impersonate` | role owner | `{ staffId }` | `{ accessToken, user: Staff & { pages, impersonatedBy: { id, name } } }`. Replaces the session (new `lbx_adm_rt`). Target must be active and not yourself (`409`). Audit "Đăng nhập thay" |
-| `POST` | `/admin/auth/unimpersonate` | staff (impersonating) | | `{ accessToken, user }` back as the owner. `400` when not impersonating. Audit "Thoát đăng nhập thay" |
 | `GET` | `/admin/me/activity` | profile | `?limit=20` (max 100) | `AuditLog[]` written by the caller, newest first. Feeds "Hoạt động gần đây của tôi" on `/ho-so`, which every role can open (the full log needs `audit`) |
 
 Login and logout are audited ("Đăng nhập" / "Đăng xuất", target "Tài khoản").
-
-**Impersonation.** An impersonated access token carries `imp: <ownerId>`, and the refresh token stores `impersonatorId`, so a page reload keeps the impersonation. Every request re-checks that the owner is still an active `owner` (otherwise `401`). While impersonating, the caller has exactly the target's permissions. Every audit entry is written as `"<target name> (qua <owner name>)"`, and `PATCH /admin/me/password` is refused (`403`). Use "Đặt lại mật khẩu" in staff management instead. `GET /admin/me`, login, refresh and impersonate responses include `impersonatedBy` while it is active.
 
 ### 7.2 Dashboard
 
@@ -848,6 +846,8 @@ Validation: `PERCENT` value is 1–100. `AMOUNT` value > 0. `FREESHIP` value is 
 | `PATCH` | `/admin/staff/:id` | staff | `{ name?, phone?, role?, active? }` |
 | `POST` | `/admin/staff/:id/reset-password` | staff | `{ password }` → `204`. Revokes the staff member's sessions |
 
+`POST` and reset-password are owner only. A `manager` may `PATCH` only `{ active }`, and only for `sales`, `warehouse` or `editor` accounts (`403 FORBIDDEN` otherwise).
+
 Guards (`409 CONFLICT`, Vietnamese message): you can't deactivate yourself or change your own role. The last active `owner` can't be demoted or deactivated. Email must be unique. Deactivating revokes the member's sessions. Audit (target "Nhân viên"): "Thêm nhân viên", "Cập nhật nhân viên", "Đặt lại mật khẩu".
 
 ### 7.15 Audit log
@@ -1033,7 +1033,6 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | Store member | Endpoint |
 |---|---|
 | `login`, `logout`, `user`, `ready` | `/admin/auth/*`, `GET /admin/me` |
-| `loginAs` | `impersonate(staffId)` / `stopImpersonating()` → `POST /admin/auth/impersonate` / `unimpersonate` (owner only) |
 | `can(page)` | `user.pages.includes(page)` from `/admin/me`. The server enforces it anyway |
 | `theme`, `toggleTheme` | stay local (localStorage `lbx-adm-theme`) |
 | `audit()` | **remove the calls**, because the server writes the log |

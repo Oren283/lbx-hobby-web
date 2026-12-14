@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Check, KeyRound, Pencil, Plus } from "lucide-react";
+import { Check, KeyRound, Lock, LockOpen, Pencil, Plus } from "lucide-react";
 import { ROLES, type AdminPage, type Role, type Staff } from "@/lib/data";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, Field, Modal, PageHead, Table, inputCls } from "@/components/ui";
@@ -14,6 +14,7 @@ export default function StaffPage() {
   const { staff, saveStaff, resetStaffPassword, user } = useAdmin();
   const [edit, setEdit] = useState<(Staff & { isNew?: boolean; password?: string }) | null>(null);
   const [reset, setReset] = useState<{ s: Staff; password: string } | null>(null);
+  const [lock, setLock] = useState<Staff | null>(null);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -40,12 +41,25 @@ export default function StaffPage() {
     setNote(`Đã đặt lại mật khẩu cho ${reset.s.name}. Các phiên đăng nhập cũ của họ đã bị đăng xuất.`);
     setReset(null);
   };
+  // Chủ shop toàn quyền; Quản lý chỉ khóa / mở khóa nhân viên cấp dưới (server cũng chặn)
+  const isOwner = user?.role === "owner";
+  const canLock = (s: Staff) => s.id !== user?.id && (isOwner || (s.role !== "owner" && s.role !== "manager"));
+  const doLock = async () => {
+    if (!lock) return;
+    setBusy(true);
+    const e = await saveStaff({ ...lock, active: !lock.active }, lock.id);
+    setBusy(false);
+    setErr(e ?? "");
+    if (e) return;
+    setNote(lock.active ? `Đã khóa tài khoản ${lock.name}.` : `Đã mở khóa tài khoản ${lock.name}.`);
+    setLock(null);
+  };
   return (
     <>
       <PageHead
         title="Nhân viên & phân quyền"
         sub="Quyền được kiểm tra ở server cho mọi API, không chỉ ẩn menu"
-        right={<Btn kind="primary" icon={Plus} onClick={() => { setErr(""); setEdit({ id: "", name: "", email: "", phone: "", role: "sales", active: true, isNew: true, password: "" }); }}>Thêm nhân viên</Btn>}
+        right={isOwner && <Btn kind="primary" icon={Plus} onClick={() => { setErr(""); setEdit({ id: "", name: "", email: "", phone: "", role: "sales", active: true, isNew: true, password: "" }); }}>Thêm nhân viên</Btn>}
       />
       <Card>
         {note && <span className="text-sm text-t-ok">{note}</span>}
@@ -58,11 +72,12 @@ export default function StaffPage() {
             { h: "Vai trò", w: "170px", r: (s) => <Badge tone={s.role === "owner" ? "bad" : "info"}>{ROLES[s.role].label}</Badge> },
             { h: "Trạng thái", w: "120px", r: (s) => <Badge>{s.active ? "Hoạt động" : "Tạm khóa"}</Badge> },
             {
-              h: "", w: "90px", align: "right",
+              h: "", w: "130px", align: "right",
               r: (s) => (
                 <div className="flex justify-end gap-0.5">
-                  <Btn kind="quiet" icon={KeyRound} title="Đặt lại mật khẩu" onClick={() => { setErr(""); setNote(""); setReset({ s, password: "" }); }} />
-                  <Btn kind="quiet" icon={Pencil} title="Sửa" onClick={() => { setErr(""); setEdit(s); }} />
+                  {canLock(s) && <Btn kind="quiet" icon={s.active ? Lock : LockOpen} title={s.active ? "Khóa tài khoản" : "Mở khóa tài khoản"} onClick={() => { setErr(""); setNote(""); setLock(s); }} />}
+                  {isOwner && <Btn kind="quiet" icon={KeyRound} title="Đặt lại mật khẩu" onClick={() => { setErr(""); setNote(""); setReset({ s, password: "" }); }} />}
+                  {isOwner && <Btn kind="quiet" icon={Pencil} title="Sửa" onClick={() => { setErr(""); setEdit(s); }} />}
                 </div>
               ),
             },
@@ -113,6 +128,16 @@ export default function StaffPage() {
             {err && <span role="alert" className="text-sm text-t-bad sm:col-span-2">{err}</span>}
           </div>
         )}
+      </Modal>
+      <Modal
+        open={!!lock}
+        title={`${lock?.active ? "Khóa" : "Mở khóa"} tài khoản ${lock?.name ?? ""}`}
+        onClose={() => setLock(null)}
+        width={440}
+        footer={<><Btn onClick={() => setLock(null)}>Hủy</Btn><Btn kind={lock?.active ? "danger" : "primary"} disabled={busy} onClick={doLock}>{lock?.active ? "Khóa" : "Mở khóa"}</Btn></>}
+      >
+        <span className="text-sm text-a-muted">{lock?.active ? "Nhân viên sẽ bị đăng xuất khỏi mọi thiết bị và không đăng nhập được cho tới khi mở khóa." : "Nhân viên sẽ đăng nhập lại được."}</span>
+        {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
       </Modal>
       <Modal
         open={!!reset}

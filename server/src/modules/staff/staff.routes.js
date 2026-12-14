@@ -55,31 +55,6 @@ router.post("/auth/logout", requireStaff, ctrl.logout);
 
 /**
  * @openapi
- * /admin/auth/impersonate:
- *   post:
- *     tags: [Admin · Auth]
- *     security: [{ bearerAuth: [] }]
- *     summary: (Owner) Đăng nhập thay một nhân viên khác; nhật ký ghi "NV (qua Owner)"
- *     requestBody:
- *       content:
- *         application/json:
- *           schema: { type: object, properties: { staffId: { type: string } } }
- *     responses:
- *       200: { description: "{ data: { accessToken, user: Staff & { pages, impersonatedBy } } }" }
- *       403: { description: FORBIDDEN (không phải owner) }
- * /admin/auth/unimpersonate:
- *   post:
- *     tags: [Admin · Auth]
- *     security: [{ bearerAuth: [] }]
- *     summary: Thoát đăng nhập thay, quay về tài khoản owner
- *     responses:
- *       200: { description: "{ data: { accessToken, user } }" }
- */
-router.post("/auth/impersonate", requireStaff, requireRole("owner"), validate({ body: staffService.impersonateBody }), ctrl.impersonate);
-router.post("/auth/unimpersonate", requireStaff, ctrl.unimpersonate);
-
-/**
- * @openapi
  * /admin/me:
  *   get:
  *     tags: [Admin · Hồ sơ]
@@ -162,7 +137,7 @@ const label = (s) => `${s.name} · ${ROLES[s.role].label}${s.active ? "" : " · 
  *   patch:
  *     tags: [Admin · Nhân viên]
  *     security: [{ bearerAuth: [] }]
- *     summary: Sửa tên / SĐT / vai trò / khóa. Không tự khóa, không tự đổi vai trò, luôn còn ≥ 1 owner hoạt động
+ *     summary: Sửa tên / SĐT / vai trò / khóa (quản lý chỉ được khóa/mở khóa cấp dưới). Không tự khóa, không tự đổi vai trò, luôn còn ≥ 1 owner hoạt động
  *     parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
  *     responses:
  *       200: { description: OK }
@@ -177,7 +152,7 @@ const label = (s) => `${s.name} · ${ROLES[s.role].label}${s.active ? "" : " · 
  *       204: { description: No Content }
  */
 manageRouter.get("/", async (_req, res) => ok(res, await staffService.list()));
-manageRouter.post("/", validate({ body: staffService.createBody }), async (req, res) => {
+manageRouter.post("/", requireRole("owner"), validate({ body: staffService.createBody }), async (req, res) => {
   const s = await staffService.create(req.body);
   await audit(req, "Thêm nhân viên", T, label(s));
   created(res, s.toJSON());
@@ -187,7 +162,7 @@ manageRouter.patch("/:id", validate({ params: staffService.idParams, body: staff
   await audit(req, "Cập nhật nhân viên", T, label(s));
   ok(res, s.toJSON());
 });
-manageRouter.post("/:id/reset-password", validate({ params: staffService.idParams, body: staffService.resetBody }), async (req, res) => {
+manageRouter.post("/:id/reset-password", requireRole("owner"), validate({ params: staffService.idParams, body: staffService.resetBody }), async (req, res) => {
   const s = await staffService.resetPassword(req.params.id, req.body.password);
   await audit(req, "Đặt lại mật khẩu", T, s.name);
   noContent(res);

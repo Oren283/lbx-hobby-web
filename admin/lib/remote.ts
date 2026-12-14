@@ -15,7 +15,7 @@ import type {
 
 /* ───────────── Kiểu dữ liệu server ───────────── */
 
-export type ApiStaff = { id: string; name: string; email: string; phone: string; role: Role; active: boolean; pages?: string[]; impersonatedBy?: { id: string; name: string } };
+export type ApiStaff = { id: string; name: string; email: string; phone: string; role: Role; active: boolean; pages?: string[] };
 type ApiOrder = {
   code: string; createdAt: string; customer: { name: string; phone: string; email: string };
   method: "SHIP" | "PICKUP"; address: string; payment: "VIETQR" | "VNPAY" | "COD"; paid: string; ship: string;
@@ -35,7 +35,6 @@ type ApiAudit = { id: string; t: string; by: string; action: string; target: str
 
 export const toStaff = (s: ApiStaff): Staff => ({
   id: s.id, name: s.name, email: s.email, phone: s.phone ?? "", role: s.role, active: s.active,
-  ...(s.impersonatedBy ? { impersonatedBy: s.impersonatedBy } : {}),
 });
 
 const toOrder = (o: ApiOrder): Order => ({
@@ -250,11 +249,6 @@ export async function saveStaff(s: Omit<Staff, "id"> & { password?: string }, id
     : await request<ApiStaff>("/admin/staff", { method: "POST", body: s }));
 }
 export const resetStaffPassword = (id: string, password: string) => request<void>(`/admin/staff/${id}/reset-password`, { method: "POST", body: { password } });
-
-/* ───────────── Đăng nhập thay (§7.1, chỉ owner) ───────────── */
-
-export const impersonate = (staffId: string) => request<{ accessToken: string; user: ApiStaff }>("/admin/auth/impersonate", { method: "POST", body: { staffId } });
-export const unimpersonate = () => request<{ accessToken: string; user: ApiStaff }>("/admin/auth/unimpersonate", { method: "POST" });
 
 /* ───────────── Tổng quan + thông báo (§7.2, §7.3) ───────────── */
 
