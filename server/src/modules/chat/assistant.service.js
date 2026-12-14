@@ -5,19 +5,23 @@ import { PRODUCT_FORMAT } from "./productFormat.js";
 import { dashboard, todayVN } from "../dashboard/dashboard.service.js";
 import { AuditLog } from "../audit/auditLog.model.js";
 import { Order } from "../orders/order.model.js";
-import { Product } from "../products/product.model.js";
+import { Product, flashActive } from "../products/product.model.js";
 import { Review } from "../reviews/review.model.js";
 import { ROLES, canAccess } from "../../constants/roles.js";
 import { SHIP_STATUS } from "../../constants/enums.js";
 import { escapeRegex } from "../../utils/query.js";
 import { textFilter } from "../../utils/search.js";
 
-const productRow = ({ sku, name, price, stock, minStock, status, sold }) => ({ sku, name, price, stock, minStock, status, sold });
 const productDetail = (p) => ({ ...productRow(p), brand: p.brand, category: p.category, isPreorder: p.isPreorder, description: p.description?.slice(0, 4000) ?? "" });
 
 // Chi tiết nhật ký có thể chứa số điện thoại / email gõ trong ghi chú: che trước khi gửi sang Gemini.
 const maskPII = (text) => String(text ?? "").replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]").replace(/(?<!\d)(?:\+?84|0)\d[\d .-]{7,11}\d(?!\d)/g, "[sđt]");
 const vnTime = (d) => new Date(d).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour12: false });
+const productRow = (p) => {
+  const { sku, name, price, stock, minStock, status, sold, flashPrice, flashEndsAt } = p;
+  const sale = flashActive(p) ? { flashPrice, flashEndsAt: vnTime(flashEndsAt) } : {}; // price vẫn là giá thường
+  return { sku, name, price, stock, minStock, status, sold, ...sale };
+};
 
 const TOOLS = [
   {
@@ -70,6 +74,15 @@ const TOOLS = [
     parameters: { type: "OBJECT", properties: { q: { type: "STRING" } }, required: ["q"] },
     run: async ({ q }) =>
       (await Product.find(textFilter(String(q ?? "").slice(0, 100))).limit(10).lean()).map(productDetail),
+  },
+  {
+    pages: ["products", "inventory"],
+    name: "flash_sale",
+    description: "Sản phẩm đang chạy flash sale: giá thường (price), giá sale (flashPrice), giờ kết thúc, tồn kho.",
+    run: async () =>
+      (await Product.find({ flashSale: true, flashEndsAt: { $gt: new Date() } }).sort({ flashEndsAt: 1 }).limit(30).lean())
+        .filter((p) => flashActive(p))
+        .map(productRow),
   },
   {
     pages: ["audit"], // chỉ chủ shop và quản lý (API.md §4)

@@ -84,7 +84,7 @@ test("công cụ admin lọc theo vai trò", () => {
   assert.deepEqual(names("editor"), []);
   assert.ok(!names("warehouse").includes("tong_quan"));
   assert.ok(!names("sales").includes("tim_san_pham"));
-  assert.equal(names("owner").length, 6);
+  assert.equal(names("owner").length, 7);
   assert.ok(names("owner").includes("nhat_ky"));
   assert.ok(names("manager").includes("nhat_ky"));
   for (const role of ["sales", "warehouse", "editor"]) assert.ok(!names(role).includes("nhat_ky"), role); // nhật ký chỉ chủ shop và quản lý
@@ -307,4 +307,26 @@ test("trợ lý admin: công cụ nhat_ky lọc, đếm, che sđt / email, giớ
 
 test("trợ lý admin: sales gọi nhat_ky bị từ chối vì không có công cụ", async () => {
   assert.equal(toolsFor("sales").find((t) => t.name === "nhat_ky"), undefined);
+});
+
+test("LBX Bot biết sản phẩm đang flash sale", async () => {
+  const { Product } = await import("../src/modules/products/product.model.js");
+  const { Category } = await import("../src/modules/categories/category.model.js");
+  await Product.deleteMany({});
+  await Category.deleteMany({});
+  await Category.create({ name: "Flash", slug: "flash" });
+  const base = { brand: "Bandai", category: "flash", price: 200000, stock: 3, cost: 1000, flashSale: true, flashPrice: 150000 };
+  await Product.create({ ...base, sku: "FS1", slug: "fs-1", name: "Mô hình đang sale", flashEndsAt: new Date(Date.now() + 3600_000) });
+  await Product.create({ ...base, sku: "FS2", slug: "fs-2", name: "Mô hình hết sale", flashEndsAt: new Date(Date.now() - 1000) });
+
+  const sent = gemini([{ functionCall: { id: "1", name: "san_pham_flash_sale", args: {} } }], [{ text: "Đang có 1 mẫu" }]);
+  const res = await ask([{ role: "user", content: "có flash sale không?" }]);
+  assert.equal(res.status, 200);
+  const { response } = sent[1].contents.at(-1).parts[0].functionResponse;
+  const json = JSON.stringify(response);
+  assert.match(json, /Mô hình đang sale/);
+  assert.match(json, /"price":150000/);
+  assert.match(json, /"regularPrice":200000/);
+  assert.doesNotMatch(json, /hết sale/);
+  assert.deepEqual(res.body.data.products.map((p) => p.sku), ["FS1"]);
 });
