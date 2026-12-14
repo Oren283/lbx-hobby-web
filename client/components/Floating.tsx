@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { Gift, MessageCircle, Phone } from "lucide-react";
+import { MessageCircle, Phone } from "lucide-react";
 
 /** Floating Contact: 3 nút tròn 56px (Phone đỏ, Zalo xanh, Messenger xanh) cố định mép phải. */
 export function FloatingContact() {
@@ -16,20 +15,5 @@ export function FloatingContact() {
         <MessageCircle size={24} />
       </a>
     </div>
-  );
-}
-
-/** Member Pill: pill xanh góc dưới trái "Thành viên thân thiết". */
-export function MemberPill() {
-  return (
-    <Link
-      href="/tai-khoan"
-      className="fixed bottom-4 left-3 z-40 flex h-10 items-center gap-2 rounded-full bg-fb pl-2 pr-4 text-sm font-medium text-white shadow-float md:left-5 md:h-12 md:text-[15px]"
-    >
-      <span className="flex size-7 items-center justify-center rounded-full bg-white/20 md:size-8">
-        <Gift size={18} />
-      </span>
-      <span className="hidden sm:inline">Thành viên thân thiết</span>
-    </Link>
   );
 }
