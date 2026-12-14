@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, ArrowRight, Bell, Check, CreditCard, Heart, MapPin, Phone, RefreshCw, Truck } from "lucide-react";
+import { ArrowRight, Bell, Check, CreditCard, Heart, MapPin, Phone, RefreshCw, ShoppingBag, Truck } from "lucide-react";
 import type { Product, Store } from "@/lib/data";
 import { discountPct, vnd, cx } from "@/lib/format";
 import { useShop } from "@/lib/store";
@@ -33,7 +33,7 @@ export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
     <div className="flex min-w-0 flex-1 flex-col gap-3.5">
       <h1 className="text-[22px] font-medium leading-[32px] text-ink-900 md:text-[30px] md:leading-10">{p.name}</h1>
       <div className="flex items-center gap-5 px-2.5 text-[13px]">
-        <span className="flex items-center gap-1.5 text-accent"><ArrowLeftRight size={14} /> So sánh</span>
+        <span className="flex items-center gap-1.5 text-accent"><ShoppingBag size={14} /> {p.sold} lượt mua</span>
         <button onClick={() => toggleWish(p.sku)} className="flex items-center gap-1.5 text-brand">
           <Heart size={15} className={liked ? "fill-brand" : ""} /> {liked ? "Đã yêu thích" : "Yêu thích"}
         </button>
