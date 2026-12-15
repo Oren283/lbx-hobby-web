@@ -50,7 +50,7 @@ async function ask(history: Msg[], conversationId?: string, orderKeys?: { code: 
 }
 
 export function ChatBot() {
-  const { user, guestOrderKeys } = useShop();
+  const { user, guestOrderKeys, syncSession } = useShop();
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([GREETING]);
   const [input, setInput] = useState("");
@@ -93,6 +93,7 @@ export function ChatBot() {
     setImageError("");
     setMsgs(history);
     setBusy(true);
+    if (!user) await syncSession(); // nếu không, bot coi là khách vãng lai dù đã đăng nhập ở tab khác
     const { conversationId: id, ...reply } = await ask(history, convId.current, guestOrderKeys());
     if (id) convId.current = id;
     setMsgs((m) => [...m, reply]);

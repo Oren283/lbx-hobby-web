@@ -38,6 +38,8 @@ function usePersisted<T>(key: string, initial: T) {
 type Shop = {
   /** true sau khi đã thử khôi phục phiên và đọc localStorage (tránh redirect sai khi hydrate) */
   ready: boolean;
+  /** Đăng nhập ở tab khác sau khi tab này đã mở: khôi phục phiên từ cookie. */
+  syncSession: () => Promise<void>;
   cart: CartLine[];
   cartCount: number;
   cartProducts: (CartLine & { p: Product })[];
@@ -231,6 +233,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     };
     return {
       ready,
+      syncSession: async () => {
+        const r = await refreshSession<ApiUser>();
+        if (r) setUser(toUser(r.user));
+      },
       cart,
       cartCount: cart.reduce((s, l) => s + l.qty, 0),
       cartProducts,
