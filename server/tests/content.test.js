@@ -75,6 +75,18 @@ describe("đánh giá / tin tức / cửa hàng / khuyến mãi / nhân viên (c
     assert.deepEqual(slugs, ["hg"]);
   });
 
+  test("danh mục: showOnHome độc lập với showInMenu, mặc định gốc bật / con tắt", async () => {
+    const root = await as("owner").post("/admin/categories", { name: "Gốc Home" });
+    const kid = await as("owner").post("/admin/categories", { name: "Con Home", parent: root.body.data.id, showInMenu: false });
+    assert.deepEqual([root.body.data.showOnHome, kid.body.data.showOnHome], [true, false]);
+    assert.equal((await as("owner").patch(`/admin/categories/${kid.body.data.id}`, { showOnHome: true })).body.data.showOnHome, true);
+    const pub = (await as("guest").get("/categories")).body.data.find((c) => c.slug === "con-home");
+    assert.deepEqual([pub.showInMenu, pub.showOnHome], [false, true]);
+    // Bản ghi cũ chưa có cờ: gốc đang hiện menu → true
+    assert.equal((await as("guest").get("/categories")).body.data.find((c) => c.slug === "hg").showOnHome, true);
+    await Category.deleteMany({ slug: { $in: ["goc-home", "con-home"] } });
+  });
+
   test("tìm sản phẩm: viết liền hay viết rời đều ra", async () => {
     await Product.create({ sku: "MNP-XH03", slug: "aobing", name: "MNP-XH03 AoBing Model Kit", brand: "Motor Nuclear", category: "hg", price: 1, cost: 1, stock: 1 });
     const found = async (q) => (await as("guest").get(`/products?q=${encodeURIComponent(q)}`)).body.data.map((p) => p.sku);

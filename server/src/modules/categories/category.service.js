@@ -8,8 +8,8 @@ export async function listPublic() {
   const [cats, shown] = await Promise.all([Category.find({ visible: true }).sort({ sortOrder: 1, name: 1 }), visibleSlugs()]);
   const allowed = new Set(shown);
   return cats.filter((c) => allowed.has(c.slug)).map((c) => {
-    const { id, slug, name, parent, showInMenu, image, description } = c.toApi();
-    return { id, slug, name, ...(parent ? { parent } : {}), ...(image ? { image } : {}), ...(description ? { description } : {}), showInMenu };
+    const { id, slug, name, parent, showInMenu, showOnHome, image, description } = c.toApi();
+    return { id, slug, name, ...(parent ? { parent } : {}), ...(image ? { image } : {}), ...(description ? { description } : {}), showInMenu, showOnHome };
   });
 }
 
@@ -96,7 +96,7 @@ export async function create(input) {
   await assertValidParent(input.parent);
   const slug = input.slug || slugify(input.name);
   if (await Category.exists({ slug })) throw new ApiError("CONFLICT", "Slug danh mục đã tồn tại.", { fields: { slug: "Đã tồn tại." } });
-  return Category.create({ ...input, slug, parent: input.parent || null });
+  return Category.create({ ...input, slug, parent: input.parent || null, showOnHome: input.showOnHome ?? !input.parent });
 }
 
 export async function update(id, patch) {

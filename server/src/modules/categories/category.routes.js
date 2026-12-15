@@ -14,7 +14,7 @@ export const publicRouter = Router();
  *     tags: [Danh mục]
  *     summary: Danh mục đang hiển thị (danh sách phẳng, UI tự dựng cây từ parent)
  *     responses:
- *       200: { description: "{ data: [{ id, slug, name, parent?, showInMenu }] }" }
+ *       200: { description: "{ data: [{ id, slug, name, parent?, showInMenu, showOnHome }] }" }
  */
 publicRouter.get("/", ctrl.listPublic);
 
@@ -46,6 +46,7 @@ adminRouter.use(requireStaff, requirePage("categories"));
  *               parent: { type: string, nullable: true }
  *               visible: { type: boolean }
  *               showInMenu: { type: boolean }
+               showOnHome: { type: boolean }
  *               sortOrder: { type: integer }
  *     responses:
  *       201: { description: Created }
@@ -55,7 +56,7 @@ adminRouter.use(requireStaff, requirePage("categories"));
  *     tags: [Admin · Danh mục]
  *     security: [{ bearerAuth: [] }]
  *     parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
- *     summary: Sửa danh mục (kể cả bật/tắt visible, showInMenu)
+ *     summary: Sửa danh mục (kể cả bật/tắt visible, showInMenu, showOnHome)
  *     responses:
  *       200: { description: OK }
  *   delete:

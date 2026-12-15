@@ -83,7 +83,7 @@ type Admin = {
 
   categories: Category[];
   saveCategory: (input: remote.CategoryInput, id: string | null) => Promise<Result>;
-  toggleCategory: (c: Category, key: "visible" | "showInMenu") => Promise<Result>;
+  toggleCategory: (c: Category, key: "visible" | "showInMenu" | "showOnHome") => Promise<Result>;
   deleteCategory: (id: string) => Promise<Result>;
 
   suppliers: Supplier[];

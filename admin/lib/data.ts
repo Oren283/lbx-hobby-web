@@ -33,7 +33,7 @@ export type Product = {
   images: string[];
 };
 
-export type Category = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean };
+export type Category = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean; showOnHome: boolean };
 
 export type ShipStatus = "Chờ xác nhận" | "Đang xử lý" | "Đang giao" | "Đã giao hàng" | "Đã hủy";
 export type PayStatus = "Chờ thanh toán" | "Đã đặt cọc" | "Đã thanh toán" | "Hoàn tiền";

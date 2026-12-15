@@ -167,7 +167,7 @@ Each model shows its MongoDB collection and the JSON shape the API returns. Fiel
 ### 2.2 Category: `categories`
 
 ```ts
-{ id: string; slug: string; name: string; parent?: string /* category id */; image?: string /* absolute URL, from POST /admin/uploads */; description?: string /* plain text, up to 5000 chars; shown at the top of the category page; `**bold**` and line breaks are rendered */; visible: boolean; showInMenu: boolean; sortOrder: number; productCount?: number /* admin list */ }
+{ id: string; slug: string; name: string; parent?: string /* category id */; image?: string /* absolute URL, from POST /admin/uploads */; description?: string /* plain text, up to 5000 chars; shown at the top of the category page; `**bold**` and line breaks are rendered */; visible: boolean; showInMenu: boolean; showOnHome: boolean /* product block on the home page, independent of showInMenu (§8.18) */; sortOrder: number; productCount?: number /* admin list */ }
 ```
 Categories form a tree of up to 5 levels (`parent` absent = root). The storefront only receives `visible: true` categories, and a category is effectively hidden when any ancestor is hidden (its products leave the storefront too).
 
@@ -453,7 +453,7 @@ Validation: `name` 1–100 chars, valid `email` (lowercased), `phone` optional (
 #### `GET /categories`. Auth: —
 Returns all `visible` categories whose ancestors are all `visible`, sorted by `sortOrder`, as a flat list. The UI builds the tree from `parent`.
 ```json
-{ "data": [ { "id": "c1", "slug": "bandai-hobby", "name": "BANDAI HOBBY", "image": "https://res.cloudinary.com/…", "showInMenu": true }, { "id": "c2", "slug": "hg", "name": "HG ( High Grade ) Bandai", "parent": "c1", "showInMenu": true } ] }
+{ "data": [ { "id": "c1", "slug": "bandai-hobby", "name": "BANDAI HOBBY", "image": "https://res.cloudinary.com/…", "showInMenu": true, "showOnHome": true }, { "id": "c2", "slug": "hg", "name": "HG ( High Grade ) Bandai", "parent": "c1", "showInMenu": true, "showOnHome": false } ] }
 ```
 
 #### `GET /products`. Auth: —
@@ -748,8 +748,8 @@ Validation: `price > 0`, `oldPrice` null or greater than `price`, `deposit` null
 | Method | Path | Perm | Notes |
 |---|---|---|---|
 | `GET` | `/admin/categories` | categories | all categories, including hidden, each with `productCount` |
-| `POST` | `/admin/categories` | categories | `{ name, slug?, parent?, image?, description?, visible, showInMenu, sortOrder? }`. `description` is up to 5000 chars, `""` removes it. `image` is an absolute URL from `POST /admin/uploads`, or `""` to remove it |
-| `PATCH` | `/admin/categories/:id` | categories | partial. This is also how `visible` / `showInMenu` are toggled |
+| `POST` | `/admin/categories` | categories | `{ name, slug?, parent?, image?, description?, visible, showInMenu, showOnHome?, sortOrder? }`. `showOnHome` defaults to `true` for a root category and `false` for a child. `description` is up to 5000 chars, `""` removes it. `image` is an absolute URL from `POST /admin/uploads`, or `""` to remove it |
+| `PATCH` | `/admin/categories/:id` | categories | partial. This is also how `visible` / `showInMenu` / `showOnHome` are toggled |
 | `DELETE` | `/admin/categories/:id` | categories | `409 IN_USE` if the category has products or child categories |
 
 A `parent` must exist and must not be the category itself or one of its descendants (`VALIDATION_ERROR`, `fields.parent`). Moving a category moves its whole subtree, and the result may not exceed 5 levels. Filtering products by a category (`GET /products?category=`) includes every descendant, and `categoryPath` lists the full chain from the root. Changing a slug updates `product.category` in the same transaction.
@@ -1012,6 +1012,9 @@ A product with `isPreorder: true` and `0 < deposit < current price` is a deposit
 - It is sellable without stock: public `available` is a fixed per-order cap of 10, and quote / order skip the stock check. Its quantities still count as held (§8.3), and shipping still deducts stock (§8.2), so staff import the goods first.
 - `depositDue = max(total − Σ(price − deposit) × qty over pre-order lines, min(total, Σ deposit × qty))`: in-stock lines and the shipping fee are paid up front with the deposit.
 - `COD` is rejected (`400 VALIDATION_ERROR`, field `payment`). VNPay and VietQR charge `depositDue`, and the order becomes `DEPOSITED`. The remainder is collected on delivery: `DEPOSITED → PAID`, automatic on `DELIVERED` when `COD_AUTO_PAID=true`.
+
+### 8.18 Home page category blocks
+The storefront home page shows one product block per category with `showOnHome: true`, in tree order (`sortOrder`, parents before their children). A block lists the newest products of the category and all its sub-categories and links to `/danh-muc/<slug>`. `showOnHome` is independent of `showInMenu`: a category hidden from the menu can still have a block, and a menu category can have none. A hidden category (`visible: false`, or under a hidden ancestor) never appears, because `GET /categories` does not return it. Categories stored before this flag existed read as `showOnHome = !parent && showInMenu`.
 
 ## 9. Frontend integration map
 

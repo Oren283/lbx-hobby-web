@@ -117,11 +117,14 @@ async function ProductSection({ title, sub, slug }: { title: string; sub?: strin
   );
 }
 
-/** Mỗi danh mục gốc "hiện trên menu" trong admin là một mục sản phẩm (gồm cả sản phẩm của danh mục con). */
+/**
+ * Block sản phẩm theo danh mục: mỗi danh mục bật "Trang chủ" trong admin là một block (gồm cả sản phẩm danh mục con),
+ * theo thứ tự cây. Độc lập với "Menu": danh mục ẩn khỏi menu vẫn có block được (API.md §8.18).
+ */
 async function CategorySections() {
-  const cats = (await getCategories()).filter((c) => c.showInMenu);
+  const cats = await getCategories();
   return flattenCategories(cats)
-    .filter((t) => t.depth === 0)
+    .filter(({ c }) => c.showOnHome)
     .map(({ c }) => <ProductSection key={c.id} title={c.name} slug={c.slug} />);
 }
 

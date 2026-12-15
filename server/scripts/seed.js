@@ -27,7 +27,7 @@ const CATEGORIES = [
   { key: "c4", slug: "mg", name: "MG ( Master Grade ) Bandai", parent: "c1", showInMenu: true },
   { key: "c5", slug: "pg", name: "PG ( Perfect Grade ) Bandai", parent: "c1", showInMenu: true },
   { key: "c6", slug: "mgsd", name: "MGSD ( Master Grade SD )", parent: "c1", showInMenu: true },
-  { key: "c7", slug: "mgex", name: "MGEX ( Master Grade Extreme )", parent: "c1", showInMenu: false },
+  { key: "c7", slug: "mgex", name: "MGEX ( Master Grade Extreme )", parent: "c1", showInMenu: false, showOnHome: true },
   { key: "c8", slug: "metal-build", name: "METAL BUILD ( Mô Hình Lắp Sẵn )", showInMenu: true },
   { key: "c9", slug: "model-kit", name: "MODEL KIT ( Mô Hình Lắp Ráp TQ )", showInMenu: true },
   { key: "c10", slug: "snaa", name: "SNAA", parent: "c9", showInMenu: true },
@@ -151,7 +151,7 @@ async function main() {
   // Danh mục: tạo gốc trước, con sau để có _id của cha
   const ids = {};
   for (const [i, c] of CATEGORIES.entries()) {
-    const doc = await Category.create({ slug: c.slug, name: c.name, parent: c.parent ? ids[c.parent] : null, visible: true, showInMenu: c.showInMenu, sortOrder: i });
+    const doc = await Category.create({ slug: c.slug, name: c.name, parent: c.parent ? ids[c.parent] : null, visible: true, showInMenu: c.showInMenu, showOnHome: c.showOnHome ?? !c.parent, sortOrder: i });
     ids[c.key] = doc._id;
   }
 

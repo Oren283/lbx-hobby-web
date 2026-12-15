@@ -27,7 +27,7 @@ type ApiProduct = {
   cost: number; stock: number; minStock: number; status: string; sold: number; isNew?: boolean; featured?: boolean; images?: string[];
   isPreorder?: boolean; deposit?: number | null; releaseDate?: string | null;
 };
-type ApiCategory = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean };
+type ApiCategory = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean; showOnHome: boolean };
 type ApiSupplier = Omit<Supplier, "status"> & { status: string };
 type ApiMove = Omit<StockMove, "t" | "type"> & { createdAt: string; type: keyof typeof MOVE_TYPE_FROM_API };
 type ApiAudit = { id: string; t: string; by: string; action: string; target: string; detail: string };
@@ -68,7 +68,7 @@ const toProduct = (p: ApiProduct): Product => ({
   isPreorder: p.isPreorder, deposit: p.deposit ?? undefined, releaseDate: p.releaseDate ?? undefined,
 });
 
-const toCategory = (c: ApiCategory): Category => ({ id: c.id, slug: c.slug, name: c.name, parent: c.parent, image: c.image || undefined, description: c.description || undefined, visible: c.visible, showInMenu: c.showInMenu });
+const toCategory = (c: ApiCategory): Category => ({ id: c.id, slug: c.slug, name: c.name, parent: c.parent, image: c.image || undefined, description: c.description || undefined, visible: c.visible, showInMenu: c.showInMenu, showOnHome: c.showOnHome });
 
 const toSupplier = (s: ApiSupplier): Supplier => ({ ...s, status: SUPPLIER_FROM_API[s.status as keyof typeof SUPPLIER_FROM_API] });
 
@@ -160,7 +160,7 @@ export const deleteProducts = (skus: string[]) =>
 
 /* ───────────── Danh mục (§7.6) ───────────── */
 
-export type CategoryInput = { name: string; slug?: string; parent?: string | null; image?: string; description?: string; visible: boolean; showInMenu: boolean };
+export type CategoryInput = { name: string; slug?: string; parent?: string | null; image?: string; description?: string; visible: boolean; showInMenu: boolean; showOnHome: boolean };
 export const createCategory = async (body: CategoryInput) => toCategory(await request<ApiCategory>("/admin/categories", { method: "POST", body }));
 export const updateCategory = async (id: string, body: Partial<CategoryInput>) => toCategory(await request<ApiCategory>(`/admin/categories/${id}`, { method: "PATCH", body }));
 export const deleteCategory = (id: string) => request<void>(`/admin/categories/${id}`, { method: "DELETE" });
