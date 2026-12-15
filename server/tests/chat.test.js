@@ -379,3 +379,19 @@ test("tra đơn: chỉ đơn của mình (đúng accessKey), không gửi dữ l
   assert.equal(expired.status, 401);
   await Order.deleteMany({ code: { $in: ["WEB901", "WEB902"] } });
 });
+
+test("công cụ công khai: mã giảm giá và tính tiền thử, không tạo đơn", async () => {
+  const { Order } = await import("../src/modules/orders/order.model.js");
+  const before = await Order.countDocuments();
+  const sent = gemini(
+    [{ functionCall: { id: "1", name: "ma_giam_gia", args: {} } }, { functionCall: { id: "2", name: "tinh_tien", args: { items: [{ sku: "khong-co", qty: 1 }] } } }, { functionCall: { id: "3", name: "san_pham_yeu_thich", args: {} } }],
+    [{ text: "ok" }],
+  );
+  const res = await ask(hello);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const out = sent[1].contents[2].parts.map((p) => p.functionResponse.response.result);
+  assert.ok(Array.isArray(out[0].items), JSON.stringify(out[0]));
+  assert.equal(typeof out[1].error, "string", JSON.stringify(out[1]));
+  assert.deepEqual(out[2], { daDangNhap: false });
+  assert.equal(await Order.countDocuments(), before);
+});
