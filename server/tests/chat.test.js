@@ -439,3 +439,23 @@ test("hỏi tiếp \"sản phẩm này\": tin assistant được ghi tên + SKU 
   await Product.deleteMany({ sku: "BOTCTX1" });
   await Category.deleteMany({ slug: "bot-ctx" });
 });
+
+test("mẫu khách hỏi đã hết hàng: tim_san_pham (inStock) vẫn trả đúng mẫu kèm 'Hết hàng', thẻ mẫu được nhắc lên đầu", async () => {
+  const { Product } = await import("../src/modules/products/product.model.js");
+  const { Category } = await import("../src/modules/categories/category.model.js");
+  await Category.deleteMany({ slug: "bot-oos" });
+  await Product.deleteMany({ sku: { $in: ["BOTOOS1", "BOTOOS2"] } });
+  await Category.create({ slug: "bot-oos", name: "Bot" });
+  await Product.create({ sku: "BOTOOS1", slug: "bot-oos1", name: "Thơm giác đấu Robot trái cây", brand: "Yili", category: "bot-oos", price: 380000, cost: 1, stock: 0 });
+  await Product.create({ sku: "BOTOOS2", slug: "bot-oos2", name: "Mẫu khác còn hàng", brand: "Yili", category: "bot-oos", price: 300000, cost: 1, stock: 5 });
+  const sent = gemini([{ functionCall: { id: "1", name: "tim_san_pham", args: { q: "thơm giác đấu", inStock: true } } }], [{ text: "Mẫu BOTOOS1 đang hết hàng." }]);
+  const res = await ask([{ role: "user", content: "có thơm giác đấu không" }]);
+  const out = sent[1].contents[2].parts[0].functionResponse.response.result;
+  assert.equal(out.dungMauNhungHetHang, true);
+  assert.equal(out.khongKhopTuKhoa, undefined);
+  assert.deepEqual(out.items.map((p) => [p.sku, p.status]), [["BOTOOS1", "Hết hàng"]]);
+  assert.equal(res.body.data.products[0].sku, "BOTOOS1");
+  assert.match(sent[0].systemInstruction.parts[0].text, /HẾT HÀNG/);
+  await Product.deleteMany({ sku: { $in: ["BOTOOS1", "BOTOOS2"] } });
+  await Category.deleteMany({ slug: "bot-oos" });
+});
