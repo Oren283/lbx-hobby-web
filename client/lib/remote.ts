@@ -42,9 +42,9 @@ export const searchProducts = async (query: Record<string, string | number | boo
   (await request<ApiProduct[]>("/products", { query, auth: false })).map(toProduct);
 
 /** POST /chat (§6.8): LBX Bot. */
-export async function chat(messages: { role: "user" | "assistant"; content: string }[], conversationId?: string, image?: { mimeType: string; data: string }, orderKeys?: { code: string; key: string }[]) {
-  const r = await request<{ reply: string; products: ApiProduct[]; conversationId: string }>("/chat", { method: "POST", body: { messages, conversationId, image, orderKeys } });
-  return { reply: r.reply, products: r.products.map(toProduct), conversationId: r.conversationId };
+export async function chat(messages: { role: "user" | "assistant"; content: string; skus?: string[] }[], conversationId?: string, image?: { mimeType: string; data: string }, orderKeys?: { code: string; key: string }[]) {
+  const r = await request<{ reply: string; products: ApiProduct[]; detail?: ApiProduct; conversationId: string }>("/chat", { method: "POST", body: { messages, conversationId, image, orderKeys } });
+  return { reply: r.reply, products: r.products.map(toProduct), detail: r.detail ? toProduct(r.detail) : undefined, conversationId: r.conversationId };
 }
 
 export const loadStores = async (): Promise<Store[]> => (await request<ApiStore[]>("/stores", { auth: false })).map(toStore);

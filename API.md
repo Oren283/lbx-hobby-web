@@ -144,6 +144,8 @@ Each model shows its MongoDB collection and the JSON shape the API returns. Fiel
   flashSale?: boolean; flashPrice?: number; flashStartsAt?: string; flashEndsAt?: string; // admin only
   images: string[];         // absolute URLs; [] → UI shows placeholder
   description?: string;     // HTML or markdown
+  features: string[];       // "Thông tin sản phẩm" bullets on the product page, up to 30 × 300 chars
+  specs: { label: string; value: string }[]; // extra rows of the "Đặc điểm" box (e.g. Chiều cao, Chất liệu, Phụ kiện), up to 30; label ≤ 60, value ≤ 300 chars. Thương hiệu, Mã sản phẩm and Tình trạng are added by the UI from the product itself
   isNew: boolean;           // "Hàng mới về"
   featured: boolean;        // home page carousel
   isPreorder: boolean;      // "[ HÀNG ORDER ]" (today derived from the name; store it explicitly)
@@ -623,17 +625,18 @@ On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ ·
 ```json
 { "messages": [ { "role": "user", "content": "Gợi ý Gundam dưới 1 triệu" } ], "conversationId": "3f1c…(optional uuid)" }
 ```
-`role` is `user` or `assistant`. 1–12 messages, each up to 8000 characters, and the last one from `user`. The client still sends the context it wants the model to see; the server never reads stored history back into the prompt.
+`role` is `user` or `assistant`. An `assistant` message may carry `skus` (up to 6): the product cards shown under it (`detail` first, then `products`). The server looks them up (active products only, names from the database, never from the client) and appends `[Thẻ sản phẩm đã hiện cho khách: <name> (SKU <sku>); …]` to that message, and adds the names of the latest ones to the retrieval query, so a follow-up such as "tư vấn sản phẩm này" resolves to that product and calls `chi_tiet_san_pham`. The model is told never to repeat that line, and the server strips it from the reply. 1–12 messages, each up to 8000 characters, and the last one from `user`. The client still sends the context it wants the model to see; the server never reads stored history back into the prompt.
 **Image search.** The body may carry `image: { mimeType: "image/jpeg" | "image/png" | "image/webp", data: base64 }` (at most 900,000 base64 characters; the storefront resizes to 768 px first). It belongs to the last user message, which still needs `content`. The model identifies the kit in the picture and searches the catalog with its tools; it also receives the names of up to 100 products on sale to match against. Matching is by name, not by visual similarity to product photos. The image is sent to Gemini and **not stored**: the conversation log only prefixes the question with `[Ảnh]`.
 
 **Own orders.** The bot can answer about the caller's own orders, including pre-order items. Send the customer access token when logged in (an expired token gives `401 TOKEN_EXPIRED` so the client can refresh). Guests may send `orderKeys: [{ code, key }]` (at most 5), the access keys kept by the browser; each is checked like `GET /orders/:code`, and wrong ones are ignored. The tool returns at most 5 orders: code, date, shipping and payment status, items (with pre-order flag and expected date), totals, deposit and tracking number. It never sends names, phones, emails, addresses or notes to Gemini. A reply about orders is **not stored** in the conversation log.
 
 `conversationId` is optional (uuid). Omit it to start a conversation; send back the one the server returned to continue it.
 ```json
-{ "data": { "reply": "…", "products": [ /* up to 5 ProductPublic */ ], "conversationId": "3f1c…" } }
+{ "data": { "reply": "…", "products": [ /* up to 5 ProductPublic */ ], "detail": { /* ProductPublic, optional */ }, "conversationId": "3f1c…" } }
 ```
+**Product detail.** When the customer asks for the details of one product, the model calls `chi_tiet_san_pham` (which returns `features` and `specs`) and the response carries that product as `detail`. The storefront shows it as the same "Đặc điểm" box as the product page (images, Thương hiệu / Mã sản phẩm / Tình trạng, then `specs`, then `features`), so `reply` stays a short sentence (price, stock) and never invents specs. `detail` is not repeated in `products`.
 **Conversation log (§2.13):** each answered turn appends the last user message and the reply to `chat_conversations` (upsert by `conversationId`, at most 100 messages kept, deleted 90 days after the last turn), with Gemini token counts and latency. A failure to save is logged and never fails the request. No IP, account or contact data is stored; the id is the only handle.
-**Retrieval (RAG):** public content is split into chunks and embedded (`GEMINI_EMBED_MODEL`) into the `knowledge_chunks` collection: `server/knowledge/*.md` (one section per `## `), `ACTIVE` products (name, brand, category, description), visible posts and open stores. Only changed chunks are re-embedded, checked at most once a minute when someone chats (or `npm run rag:index`). The `RAG_TOP_K` (5) chunks closest to the last two user messages go into the prompt, **only those with cosine similarity ≥ `RAG_MIN_SCORE`** (0.65, measured: relevant questions score 0.71–0.79, off-topic ones 0.57–0.60); weak matches are dropped to save tokens and avoid unrelated context. Price and availability are never in the vectors: they are read from the database at answer time. If retrieval fails, the bot still answers with its tools.
+**Retrieval (RAG):** public content is split into chunks and embedded (`GEMINI_EMBED_MODEL`) into the `knowledge_chunks` collection: `server/knowledge/*.md` (one section per `## `), `ACTIVE` products (name, brand, category, description, features, specs), visible posts and open stores. Only changed chunks are re-embedded, checked at most once a minute when someone chats (or `npm run rag:index`). The `RAG_TOP_K` (5) chunks closest to the last two user messages go into the prompt, **only those with cosine similarity ≥ `RAG_MIN_SCORE`** (0.65, measured: relevant questions score 0.71–0.79, off-topic ones 0.57–0.60); weak matches are dropped to save tokens and avoid unrelated context. Price and availability are never in the vectors: they are read from the database at answer time. If retrieval fails, the bot still answers with its tools.
 
 **Vector search** (`RAG_SEARCH`): `atlas` uses an Atlas `$vectorSearch` index (`knowledge_vector`, 768 dims, cosine, created by the sync), `memory` compares in Node (no extra infrastructure, fine up to a few thousand chunks), `auto` (default) picks `atlas` when `MONGODB_URI` starts with `mongodb+srv://`. If Atlas search fails the server falls back to `memory`.
 
@@ -740,6 +743,7 @@ Payment rules: `UNPAID → PAID` and `DEPOSITED → PAID` (collects the remainde
 { sku?: string /* auto "SP0001" when omitted */; name: string; slug?: string /* auto from name+sku when omitted */; brand: string; category: string;
   price: number; oldPrice?: number | null; flashSale?: boolean; flashPrice?: number | null; flashEndsAt?: string | null; cost: number; minStock?: number; status: ProductStatus;
   isNew?: boolean; featured?: boolean; isPreorder?: boolean; deposit?: number | null; releaseDate?: string | null /* "YYYY-MM" */; images?: string[]; description?: string;
+  features?: string[]; specs?: { label: string; value: string }[] /* replace the whole list; [] clears it */;
   stock?: number /* only on create, as opening stock; it records an ADJ move "Tồn đầu kỳ" */ }
 ```
 Validation: `price > 0`, `oldPrice` null or greater than `price`, `deposit` null or less than `price`, `cost ≥ 0`, `category` must exist. After creation, `stock` can only change through inventory endpoints (§7.7).

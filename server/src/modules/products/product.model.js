@@ -20,6 +20,9 @@ const productSchema = new mongoose.Schema(
     flashEndsAt: { type: Date, default: null },
     images: { type: [String], default: [] },
     description: { type: String, default: "" },
+    // Khung đặc điểm trên trang sản phẩm, admin sửa được (API.md §2.1). LBX Bot trả lời chi tiết bằng chính dữ liệu này.
+    features: { type: [String], default: [] },
+    specs: { type: [{ _id: false, label: { type: String, trim: true }, value: { type: String, trim: true } }], default: [] },
     // "Hàng mới về". API gọi là `isNew`, nhưng trong DB KHÔNG được đặt tên isNew: trùng thuộc tính nội bộ của
     // Mongoose (doc.isNew) làm hỏng timestamps (không gán createdAt, không cập nhật updatedAt). Đổi tên ở apiShape/toDbInput.
     newArrival: { type: Boolean, default: false },

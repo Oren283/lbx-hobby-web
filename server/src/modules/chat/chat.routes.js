@@ -8,7 +8,8 @@ import * as chat from "./chat.service.js";
 import * as assistant from "./assistant.service.js";
 
 const messages = z
-  .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(8000) }))
+  // skus: thẻ sản phẩm storefront đã hiện dưới tin assistant đó, để hiểu "sản phẩm này" ở câu sau (API.md §6.8)
+  .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(8000), skus: z.array(z.string().trim().toUpperCase().max(40)).max(6).optional() }))
   .min(1)
   .max(12)
   .refine((m) => m.at(-1)?.role === "user", "Tin nhắn cuối phải là câu hỏi.");

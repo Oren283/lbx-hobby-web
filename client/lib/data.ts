@@ -31,6 +31,9 @@ export type Product = {
   images: string[];
   ratingAvg?: number;
   ratingCount?: number;
+  /** Khung đặc điểm do admin nhập (API.md §2.1) */
+  features: string[];
+  specs: { label: string; value: string }[];
 };
 
 /** GET /products/:slug trả thêm mô tả và đường dẫn danh mục. */

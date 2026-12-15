@@ -31,7 +31,34 @@ export type Product = {
   releaseDate?: string; // "YYYY-MM"
   /** URL ảnh tuyệt đối (Cloudinary, hoặc {server}/uploads khi dev). Ảnh đầu tiên là ảnh đại diện. */
   images: string[];
+  /** Khung đặc điểm trên trang sản phẩm; LBX Bot trả lời chi tiết bằng dữ liệu này (API.md §2.1) */
+  features: string[];
+  specs: ProductSpec[];
 };
+
+export type ProductSpec = { label: string; value: string };
+
+/**
+ * Ô "Đặc điểm" → specs. Mỗi dòng "Nhãn: giá trị"; dòng không có dấu ":" thì ghép cặp với dòng sau
+ * (dán thẳng bảng đặc điểm 2 cột: "Chiều cao" / "Khoảng 180mm"). Nhãn thiếu giá trị bị bỏ.
+ */
+export function parseSpecs(text: string): ProductSpec[] {
+  const out: ProductSpec[] = [];
+  let label = "";
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const i = line.indexOf(":");
+    if (label) {
+      out.push({ label, value: line });
+      label = "";
+    } else if (i > 0 && line.slice(i + 1).trim()) out.push({ label: line.slice(0, i).trim(), value: line.slice(i + 1).trim() });
+    else label = line.replace(/:$/, "").trim();
+  }
+  return out;
+}
+
+export const specsText = (specs: ProductSpec[]) => specs.map((s) => `${s.label}: ${s.value}`).join("\n");
 
 export type Category = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean; showOnHome: boolean };
 

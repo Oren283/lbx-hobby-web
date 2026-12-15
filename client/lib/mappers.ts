@@ -10,6 +10,7 @@ export type ApiProduct = {
   status: keyof typeof PRODUCT_STATUS_FROM_API; sold: number; isNew?: boolean; featured?: boolean; isPreorder?: boolean; deposit?: number; releaseDate?: string;
   available: number; images?: string[]; ratingAvg?: number; ratingCount?: number;
   description?: string; categoryPath?: { slug: string; name: string }[];
+  features?: string[]; specs?: { label: string; value: string }[];
 };
 export type ApiCategory = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; showInMenu: boolean; showOnHome?: boolean };
 export type ApiStore = Omit<Store, "status"> & { status: keyof typeof STORE_FROM_API };
@@ -42,6 +43,8 @@ export const toProduct = (p: ApiProduct): Product => ({
   images: p.images ?? [],
   ratingAvg: p.ratingAvg,
   ratingCount: p.ratingCount,
+  features: p.features ?? [],
+  specs: p.specs ?? [],
 });
 
 export const toProductDetail = (p: ApiProduct): ProductDetail => ({

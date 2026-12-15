@@ -8,8 +8,9 @@ import { ApiError } from "@/lib/api";
 import { chat } from "@/lib/remote";
 import { useShop } from "@/lib/store";
 import { Img } from "./ui";
+import { SpecTable } from "./SpecBox";
 
-type Msg = { role: "user" | "assistant"; content: string; cards?: Product[]; image?: string /* data URL */ };
+type Msg = { role: "user" | "assistant"; content: string; cards?: Product[]; detail?: Product; image?: string /* data URL */ };
 
 const IMAGE_QUESTION = "Shop có mẫu nào giống ảnh này không?";
 
@@ -36,17 +37,53 @@ const QUICK = ["Đơn hàng của tôi đến đâu rồi?", "Gợi ý Gundam d�
 async function ask(history: Msg[], conversationId?: string, orderKeys?: { code: string; key: string }[]): Promise<Msg & { conversationId?: string }> {
   try {
     const image = history.at(-1)?.image; // chỉ gửi ảnh của tin mới nhất
-    const { reply, products, conversationId: id } = await chat(
-      history.slice(1).slice(-12).map(({ role, content }) => ({ role, content })),
+    const { reply, products, detail, conversationId: id } = await chat(
+      // skus: thẻ sản phẩm đã hiện dưới câu trả lời, để bot hiểu "sản phẩm này" ở câu hỏi tiếp theo
+      history.slice(1).slice(-12).map(({ role, content, cards, detail }) => {
+        const skus = [detail?.sku, ...(cards ?? []).map((p) => p.sku)].filter((s): s is string => Boolean(s)).slice(0, 6);
+        return skus.length ? { role, content, skus } : { role, content };
+      }),
       conversationId,
       image ? { mimeType: "image/jpeg", data: image.slice(image.indexOf(",") + 1) } : undefined,
       orderKeys,
     );
-    return { role: "assistant", content: reply, cards: products, conversationId: id };
+    return { role: "assistant", content: reply, cards: products, detail, conversationId: id };
   } catch (e) {
     const reason = e instanceof ApiError ? e.message : "Không kết nối được máy chủ.";
     return { role: "assistant", content: `${reason} Bạn có thể gọi hotline hoặc nhắn Zalo 0326186094 nhé.` };
   }
+}
+
+/** Khách hỏi chi tiết sản phẩm: khung đặc điểm như trang sản phẩm, kèm ảnh (API.md §6.8 detail). */
+function DetailCard({ p, onOpen }: { p: Product; onOpen: () => void }) {
+  const pics = p.images.slice(0, 6);
+  return (
+    <div className="flex flex-col gap-2.5 rounded-lg bg-white p-2.5 shadow-hairline">
+      {pics.length > 0 && (
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
+          {pics.map((src, k) => (
+            <Link key={src} href={`/san-pham/${p.slug}`} onClick={onOpen} className={cx("shrink-0", k === 0 ? "size-[120px]" : "size-[58px] self-end")}>
+              <Img className="size-full rounded-tile" icon={18} src={src} alt={`${p.name} – ảnh ${k + 1}`} sizes={k === 0 ? "120px" : "58px"} />
+            </Link>
+          ))}
+        </div>
+      )}
+      <Link href={`/san-pham/${p.slug}`} onClick={onOpen} className="flex items-start justify-between gap-2">
+        <span className="flex min-w-0 flex-col gap-1">
+          <span className="line-clamp-2 text-[13px] font-semibold leading-4 text-ink-800">{p.name}</span>
+          <span className="text-[13px] font-medium leading-none text-brand">{vnd(p.price)}</span>
+        </span>
+        <ChevronRight size={16} className="mt-0.5 shrink-0 text-gray-400" />
+      </Link>
+      {p.features.length > 0 && (
+        <div className="flex flex-col gap-0.5 text-xs leading-[18px] text-ink-800">
+          <span className="font-medium">Thông tin sản phẩm:</span>
+          {p.features.map((t, k) => <span key={k}>+ {t}</span>)}
+        </div>
+      )}
+      <SpecTable p={p} compact />
+    </div>
+  );
 }
 
 export function ChatBot() {
@@ -127,6 +164,7 @@ export function ChatBot() {
             {/* eslint-disable-next-line @next/next/no-img-element -- ảnh data URL của khách, không tối ưu được */}
             {m.image && <img src={m.image} alt="Ảnh bạn đã gửi" className="max-h-40 max-w-[70%] self-end rounded-2xl object-cover shadow-hairline" />}
             <div className={cx(bubble, m.role === "user" ? "self-end rounded-2xl rounded-br-sm bg-brand text-white" : botBubble)}>{m.content}</div>
+            {m.detail && <DetailCard p={m.detail} onOpen={() => setOpen(false)} />}
             {m.cards?.map((p) => (
               <Link key={p.sku} href={`/san-pham/${p.slug}`} onClick={() => setOpen(false)} className="flex items-center gap-2.5 rounded-lg bg-white p-2 shadow-hairline">
                 <Img className="size-12 shrink-0 rounded-tile" icon={18} src={p.images[0]} alt={p.name} sizes="48px" />

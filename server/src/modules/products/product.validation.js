@@ -58,6 +58,11 @@ const productInput = z.object({
   releaseDate: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, { error: "Tháng phát hành có dạng YYYY-MM." }).nullable().optional(),
   images: z.array(z.url()).max(20).optional(),
   description: z.string().max(50_000).optional(),
+  features: z.array(z.string().trim().min(1).max(300, { error: "Mỗi ý tối đa 300 ký tự." })).max(30, { error: "Tối đa 30 ý." }).optional(),
+  specs: z
+    .array(z.object({ label: z.string().trim().min(1, { error: "Thiếu tên đặc điểm." }).max(60), value: z.string().trim().min(1, { error: "Thiếu giá trị đặc điểm." }).max(300) }))
+    .max(30, { error: "Tối đa 30 đặc điểm." })
+    .optional(),
   stock: z.number().int().min(0).optional(), // chỉ khi tạo (tồn đầu kỳ)
 });
 

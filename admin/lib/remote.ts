@@ -25,7 +25,7 @@ type ApiOrder = {
 type ApiProduct = {
   sku: string; slug: string; name: string; brand: string; category: string; price: number; oldPrice?: number | null; flashSale?: boolean; flashPrice?: number | null; flashEndsAt?: string | null;
   cost: number; stock: number; minStock: number; status: string; sold: number; isNew?: boolean; featured?: boolean; images?: string[];
-  isPreorder?: boolean; deposit?: number | null; releaseDate?: string | null;
+  isPreorder?: boolean; deposit?: number | null; releaseDate?: string | null; features?: string[]; specs?: { label: string; value: string }[];
 };
 type ApiCategory = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean; showOnHome: boolean };
 type ApiSupplier = Omit<Supplier, "status"> & { status: string };
@@ -66,6 +66,7 @@ const toProduct = (p: ApiProduct): Product => ({
   price: p.price, oldPrice: p.oldPrice ?? undefined, flashSale: p.flashSale, flashPrice: p.flashPrice ?? undefined, flashEndsAt: p.flashEndsAt ?? undefined, cost: p.cost, stock: p.stock, minStock: p.minStock,
   status: PRODUCT_STATUS_FROM_API[p.status], sold: p.sold, isNew: p.isNew, featured: p.featured, images: p.images ?? [],
   isPreorder: p.isPreorder, deposit: p.deposit ?? undefined, releaseDate: p.releaseDate ?? undefined,
+  features: p.features ?? [], specs: p.specs ?? [],
 });
 
 const toCategory = (c: ApiCategory): Category => ({ id: c.id, slug: c.slug, name: c.name, parent: c.parent, image: c.image || undefined, description: c.description || undefined, visible: c.visible, showInMenu: c.showInMenu, showOnHome: c.showOnHome });
@@ -144,6 +145,7 @@ export type ProductInput = {
   flashSale: boolean; flashPrice: number | null; flashEndsAt: string | null;
   cost: number; minStock: number; status: ProductStatus; isNew?: boolean; featured?: boolean; stock?: number; images: string[];
   isPreorder: boolean; deposit: number | null; releaseDate: string | null;
+  features: string[]; specs: { label: string; value: string }[];
 };
 export async function saveProduct(input: ProductInput, origSku: string | null) {
   const { status, stock, sku, ...rest } = input;

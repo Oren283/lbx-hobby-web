@@ -1,13 +1,13 @@
 "use client";
 import { useState } from "react";
 import { Ban, Eye, EyeOff, Loader2, Pencil, Plus, Star, Trash2, X } from "lucide-react";
-import { categoryTree, flattenCategories, stockLabel, type Product, type ProductStatus } from "@/lib/data";
+import { categoryTree, flattenCategories, parseSpecs, specsText, stockLabel, type Product, type ProductStatus } from "@/lib/data";
 import { vnd, discountPct, releaseLabel } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, CheckBox, Field, Modal, PageHead, Search, Table, Thumb, inputCls } from "@/components/ui";
 
 const PSTATUS: ProductStatus[] = ["Đang bán", "Ẩn", "Ngừng bán"];
-type Draft = Omit<Product, "price" | "oldPrice" | "flashPrice" | "stock" | "cost" | "deposit"> & { price: string; oldPrice: string; flashPrice: string; deposit: string; stock: string; cost: string; orig: string | null };
+type Draft = Omit<Product, "price" | "oldPrice" | "flashPrice" | "stock" | "cost" | "deposit" | "features" | "specs"> & { price: string; oldPrice: string; flashPrice: string; deposit: string; stock: string; cost: string; featuresText: string; specsText: string; orig: string | null };
 
 /** ISO → giá trị của <input type="datetime-local"> (giờ máy đang dùng). */
 const toLocalInput = (iso?: string) => {
@@ -136,6 +136,10 @@ export default function ProductsPage() {
       if (new Date(d.flashEndsAt) > new Date() && +d.flashPrice >= +d.price) return setErr("Giá flash sale phải nhỏ hơn giá bán.");
     }
     if (d.isPreorder && +d.deposit && +d.deposit >= +d.price) return setErr("Tiền cọc phải nhỏ hơn giá bán.");
+    // "+ ý" hay "- ý" đều được: bỏ dấu đầu dòng
+    const features = d.featuresText.split(/\r?\n/).map((l) => l.trim().replace(/^[+\-•*]\s*/, "")).filter(Boolean);
+    const specs = parseSpecs(d.specsText);
+    if (features.length > 30 || specs.length > 30) return setErr("Tối đa 30 ý thông tin và 30 dòng đặc điểm.");
     setBusy(true);
     const e = await saveProduct(
       {
@@ -157,6 +161,8 @@ export default function ProductsPage() {
         deposit: d.isPreorder ? +d.deposit || null : null,
         releaseDate: d.isPreorder ? d.releaseDate || null : null,
         images: d.images,
+        features,
+        specs,
         stock: orig ? undefined : +d.stock || 0, // sửa: tồn chỉ đổi qua Kho hàng
       },
       orig,
@@ -165,7 +171,7 @@ export default function ProductsPage() {
     setErr(e ?? "");
     if (!e) setEdit(null);
   };
-  const toDraft = (p: Product): Draft => ({ ...p, price: String(p.price), oldPrice: String(p.oldPrice ?? ""), flashPrice: String(p.flashPrice ?? ""), deposit: String(p.deposit ?? ""), flashEndsAt: toLocalInput(p.flashEndsAt), stock: String(p.stock), cost: String(p.cost), orig: p.sku });
+  const toDraft = ({ features, specs, ...p }: Product): Draft => ({ ...p, featuresText: features.join("\n"), specsText: specsText(specs), price: String(p.price), oldPrice: String(p.oldPrice ?? ""), flashPrice: String(p.flashPrice ?? ""), deposit: String(p.deposit ?? ""), flashEndsAt: toLocalInput(p.flashEndsAt), stock: String(p.stock), cost: String(p.cost), orig: p.sku });
   const f = (k: "name" | "price" | "oldPrice" | "flashPrice" | "deposit" | "stock" | "cost" | "brand", l: string, type = "text") =>
     edit && <Field label={l}><input type={type} value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} className={inputCls} /></Field>;
   const statusSel = (p: Product) => (
@@ -181,7 +187,7 @@ export default function ProductsPage() {
         title="Sản phẩm"
         sub={`${products.length} sản phẩm`}
         right={writable && (
-          <Btn kind="primary" icon={Plus} onClick={() => open({ orig: null, sku: "", slug: "", name: "", brand: "Bandai", category: categories[0]?.slug ?? "", price: "", oldPrice: "", flashPrice: "", deposit: "", stock: "0", cost: "", minStock: 3, status: "Đang bán", sold: 0, images: [] })}>
+          <Btn kind="primary" icon={Plus} onClick={() => open({ orig: null, sku: "", slug: "", name: "", brand: "Bandai", category: categories[0]?.slug ?? "", price: "", oldPrice: "", flashPrice: "", deposit: "", stock: "0", cost: "", minStock: 3, status: "Đang bán", sold: 0, images: [], featuresText: "", specsText: "" })}>
             Thêm sản phẩm
           </Btn>
         )}
@@ -300,6 +306,16 @@ export default function ProductsPage() {
                 </div>
               )}
             </div>
+            <Field label="Thông tin sản phẩm (mỗi ý một dòng; hiện đầu khung đặc điểm)">
+              <textarea value={edit.featuresText} onChange={(e) => setEdit({ ...edit, featuresText: e.target.value })} rows={4} placeholder={"Mô hình chưa được lắp ráp; bạn cần lắp theo sách hướng dẫn\nMô hình được lắp theo kiểu bấm khớp; không phải dùng keo dán"} className={`${inputCls} min-h-[100px] py-2`} />
+            </Field>
+            <Field label="Đặc điểm (mỗi dòng “Nhãn: giá trị”; Thương hiệu, Mã sản phẩm, Tình trạng tự thêm)">
+              <textarea value={edit.specsText} onChange={(e) => setEdit({ ...edit, specsText: e.target.value })} rows={4} placeholder={"Chất liệu: ABS, PVC\nChiều cao: Khoảng 180mm\nPhụ kiện: Vũ khí, tay thay thế, đế trưng bày"} className={`${inputCls} min-h-[100px] py-2`} />
+              {edit.specsText.trim() && (
+                <span className="text-xs text-a-muted">Xem trước: {parseSpecs(edit.specsText).map((s) => `${s.label} → ${s.value}`).join(" · ") || "chưa có dòng hợp lệ"}</span>
+              )}
+            </Field>
+            <span className="text-xs text-a-muted">LBX Bot dùng đúng các dòng này để trả lời khi khách hỏi chi tiết sản phẩm, kèm ảnh sản phẩm.</span>
             {err && <span role="alert" className="text-sm text-t-bad">{err}</span>}
           </>
         )}

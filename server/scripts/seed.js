@@ -142,6 +142,19 @@ const vnDate = (s) => {
   return new Date(`${y}-${m}-${d}T${hm}:00+07:00`);
 };
 
+// Khung đặc điểm demo (trước đây viết cứng trên trang sản phẩm); admin sửa từng sản phẩm.
+const DEMO_FEATURES = [
+  "Mô hình chưa được lắp ráp; bạn cần lắp theo sách hướng dẫn",
+  "Sản phẩm gồm nhiều part, cần có dụng cụ để tách",
+  "Là mô hình Action: có khả năng thay đổi nhiều tư thế; trưng bày hoặc pose dáng chụp ảnh",
+  "Mô hình được lắp theo kiểu bấm khớp; không phải dùng keo dán",
+];
+const DEMO_SPECS = [
+  { label: "Chất liệu", value: "ABS, PVC" },
+  { label: "Chiều cao", value: "Khoảng 180mm" },
+  { label: "Phụ kiện", value: "Vũ khí, tay thay thế, đế trưng bày" },
+];
+
 async function main() {
   await connectDB();
   await Promise.all(
@@ -172,6 +185,8 @@ async function main() {
       featured: flag === "featured",
       newArrival: flag === "new", // API: isNew
       isPreorder: name.includes("HÀNG ORDER"),
+      features: DEMO_FEATURES,
+      specs: DEMO_SPECS,
       // Demo đặt cọc (API.md §8.17): ~30% giá, phát hành 3 tháng sau
       ...(name.includes("HÀNG ORDER") ? { deposit: Math.round((price * 0.3) / 1000) * 1000, releaseDate: new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 7) } : {}),
     });

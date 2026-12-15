@@ -347,6 +347,27 @@ test("tìm theo từ khóa không khớp → gợi ý mẫu khác cùng tầm gi
   await Category.deleteMany({ slug: "bot-fb" });
 });
 
+test("hỏi chi tiết: công cụ trả đặc điểm, response kèm detail (khung đặc điểm) và không lặp trong products", async () => {
+  const { Product } = await import("../src/modules/products/product.model.js");
+  const { Category } = await import("../src/modules/categories/category.model.js");
+  await Category.deleteMany({ slug: "bot-dt" });
+  await Product.deleteMany({ sku: "BOTDT1" });
+  await Category.create({ slug: "bot-dt", name: "Bot" });
+  const specs = [{ label: "Chiều cao", value: "Khoảng 180mm" }, { label: "Phụ kiện", value: "Vũ khí, tay thay thế, đế trưng bày" }];
+  await Product.create({ sku: "BOTDT1", slug: "bot-dt1", name: "Zaku Chi Tiet", brand: "Bandai", category: "bot-dt", price: 500000, cost: 1, stock: 2, images: ["https://x.test/a.jpg"], features: ["Lắp bấm khớp"], specs });
+  const sent = gemini([{ functionCall: { id: "1", name: "chi_tiet_san_pham", args: { q: "BOTDT1" } } }], [{ text: "Zaku giá 500.000₫, còn hàng." }]);
+  const res = await ask([{ role: "user", content: "mô tả chi tiết Zaku" }]);
+  const out = sent[1].contents[2].parts[0].functionResponse.response.result;
+  assert.deepEqual(out.items[0].specs, specs);
+  assert.deepEqual(out.items[0].features, ["Lắp bấm khớp"]);
+  const { detail, products } = res.body.data;
+  assert.equal(detail.sku, "BOTDT1");
+  assert.deepEqual([detail.images, detail.specs], [["https://x.test/a.jpg"], specs]);
+  assert.ok(!products.some((p) => p.sku === "BOTDT1"));
+  await Product.deleteMany({ sku: "BOTDT1" });
+  await Category.deleteMany({ slug: "bot-dt" });
+});
+
 test("gửi ảnh: chuyển cho Gemini kèm danh sách hàng, không lưu ảnh", async () => {
   const sent = gemini([{ text: "Trong ảnh là Odin" }]);
   const data = Buffer.from("anh-gia").toString("base64");
@@ -394,4 +415,27 @@ test("công cụ công khai: mã giảm giá và tính tiền thử, không tạ
   assert.equal(typeof out[1].error, "string", JSON.stringify(out[1]));
   assert.deepEqual(out[2], { daDangNhap: false });
   assert.equal(await Order.countDocuments(), before);
+});
+
+test("hỏi tiếp \"sản phẩm này\": tin assistant được ghi tên + SKU thẻ đã hiện (lấy từ DB), không tin tên trình duyệt gửi", async () => {
+  const { Product } = await import("../src/modules/products/product.model.js");
+  const { Category } = await import("../src/modules/categories/category.model.js");
+  await Category.deleteMany({ slug: "bot-ctx" });
+  await Product.deleteMany({ sku: "BOTCTX1" });
+  await Category.create({ slug: "bot-ctx", name: "Bot" });
+  await Product.create({ sku: "BOTCTX1", slug: "bot-ctx1", name: "Dâu Tây Thợ Săn Robo", brand: "Yili", category: "bot-ctx", price: 360000, cost: 1, stock: 2 });
+  const sent = gemini([{ text: "Mẫu Dâu Tây Thợ Săn giá 360.000₫ [Thẻ sản phẩm đã hiện cho khách: X (SKU Y)]" }]);
+  const res = await request(app).post("/api/v1/chat").send({
+    messages: [
+      { role: "user", content: "Shop có mẫu nào giống ảnh này không?" },
+      { role: "assistant", content: "Shop có mẫu này", skus: ["botctx1", "KHONGCO"] },
+      { role: "user", content: "tư vấn sản phẩm này" },
+    ],
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.match(sent[0].contents[1].parts[0].text, /\[Thẻ sản phẩm đã hiện cho khách: Dâu Tây Thợ Săn Robo \(SKU BOTCTX1\)\]$/);
+  assert.match(sent[0].systemInstruction.parts[0].text, /sản phẩm này/);
+  assert.equal(res.body.data.reply, "Mẫu Dâu Tây Thợ Săn giá 360.000₫");
+  await Product.deleteMany({ sku: "BOTCTX1" });
+  await Category.deleteMany({ slug: "bot-ctx" });
 });

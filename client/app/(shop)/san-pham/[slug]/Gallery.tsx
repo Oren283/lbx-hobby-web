@@ -9,36 +9,7 @@ import { addReview, productReviews } from "@/lib/remote";
 import type { ReviewSummary } from "@/lib/mappers";
 import { useShop } from "@/lib/store";
 import { Img, Stars, inputCls, optimizable, pill } from "@/components/ui";
-
-const FEATURES = [
-  "Mô hình chưa được lắp ráp; bạn cần lắp theo sách hướng dẫn",
-  "Sản phẩm gồm nhiều part, cần có dụng cụ để tách",
-  "Chiều cao khi hoàn thành 15cm",
-  "Là mô hình Action: có khả năng thay đổi nhiều tư thế; trưng bày hoặc pose dáng chụp ảnh",
-  "Mô hình được lắp theo kiểu bấm khớp; không phải dùng keo dán",
-  "Hộp sản phẩm đi kèm decal nước để trang trí thêm chi tiết",
-];
-
-function Specs({ p }: { p: Product }) {
-  const rows = [
-    ["Thương hiệu", p.brand],
-    ["Mã sản phẩm", p.sku],
-    ["Tình trạng", p.name.toUpperCase().includes("ORDER") ? "Hàng order (10 - 15 ngày)" : "Có sẵn"],
-    ["Chất liệu", "ABS, PVC, Die-cast"],
-    ["Chiều cao", "Khoảng 180mm"],
-    ["Phụ kiện", "Vũ khí, tay thay thế, đế trưng bày"],
-  ];
-  return (
-    <div className="overflow-hidden rounded-tile shadow-hairline">
-      {rows.map(([k, v], n) => (
-        <div key={k} className={cx("flex", n % 2 ? "bg-white" : "bg-page")}>
-          <span className="w-[140px] shrink-0 px-4 py-3.5 font-medium md:w-[200px]">{k}</span>
-          <span className="flex-1 px-4 py-3.5 text-gray-700">{v}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
+import { SpecTable } from "@/components/SpecBox";
 
 /** Đánh giá: server trả đánh giá đang hiển thị và tóm tắt sao (API.md §6.3). */
 function Reviews({ p }: { p: Product }) {
@@ -281,17 +252,22 @@ export function Gallery({ p }: { p: Product }) {
         ))}
       </div>
       {tab === 0 ? (
-        <>
-          <div className={cx("relative overflow-hidden border-t border-line pt-[30px] text-[15px] leading-[22px]", !more && "max-h-[200px]")}>
-            <div>Thông tin sản phẩm:</div>
-            {FEATURES.map((t) => <div key={t}>+ {t}</div>)}
-            {more && <div className="mt-5"><Specs p={p} /></div>}
-            {!more && <div className="absolute inset-x-0 bottom-0 h-[60px] bg-linear-to-b from-white/0 to-white" />}
-          </div>
-          <button onClick={() => setMore(!more)} className={cx(pill("secondary"), "h-auto self-center py-3")}>
-            {more ? "Thu gọn" : "Xem thêm"} {more ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          </button>
-        </>
+        // Khung đặc điểm do admin nhập (features + specs); chưa có ý nào thì hiện thẳng bảng, không cần "Xem thêm"
+        p.features.length ? (
+          <>
+            <div className={cx("relative overflow-hidden border-t border-line pt-[30px] text-[15px] leading-[22px]", !more && "max-h-[200px]")}>
+              <div>Thông tin sản phẩm:</div>
+              {p.features.map((t, k) => <div key={k}>+ {t}</div>)}
+              {more && <div className="mt-5"><SpecTable p={p} /></div>}
+              {!more && <div className="absolute inset-x-0 bottom-0 h-[60px] bg-linear-to-b from-white/0 to-white" />}
+            </div>
+            <button onClick={() => setMore(!more)} className={cx(pill("secondary"), "h-auto self-center py-3")}>
+              {more ? "Thu gọn" : "Xem thêm"} {more ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+          </>
+        ) : (
+          <div className="border-t border-line pt-[30px] text-[15px] leading-[22px]"><SpecTable p={p} /></div>
+        )
       ) : (
         <Reviews p={p} />
       )}
