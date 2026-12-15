@@ -64,6 +64,7 @@ export async function listPublic(query) {
   if (query.q) Object.assign(base, searchFilter(query.q));
   if (query.featured) base.featured = true;
   if (query.isNew) base.newArrival = true;
+  if (query.preorder) base.isPreorder = true;
   // Chỉ dùng nội bộ (LBX Bot): sản phẩm đang chạy flash sale, cùng điều kiện với flashActive()
   if (query.flashOnly) Object.assign(base, { flashSale: true, flashPrice: { $gt: 0 }, flashEndsAt: { $gt: new Date() }, $expr: { $lt: ["$flashPrice", "$price"] } });
   const skus = csv(query.skus).map((s) => s.toUpperCase());

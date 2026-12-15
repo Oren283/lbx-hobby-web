@@ -18,6 +18,7 @@ export const publicListQuery = z.object({
   inStock: bool.optional(),
   featured: bool.optional(),
   isNew: bool.optional(),
+  preorder: bool.optional(), // chỉ hàng đặt trước, kết hợp được với category
   skus: z.string().optional(),
   sort: z.enum(["newest", "price_asc", "price_desc", "bestselling", "name"]).default("newest"),
 });

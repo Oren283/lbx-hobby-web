@@ -467,6 +467,7 @@ Lists only products with `status: ACTIVE` whose category is visible.
 | `minPrice`, `maxPrice` | VND |
 | `inStock` | `true` → `available > 0` |
 | `featured`, `isNew` | `true` |
+| `preorder` | `true` → only `isPreorder` products. Combines with a `category` slug, so the Hàng Order page can narrow pre-orders to one category (and its children) |
 | `skus` | comma list. Used to refresh cart lines (max 100) |
 | `sort` | `newest` (default) · `price_asc` · `price_desc` · `bestselling` (`-sold`) · `name` |
 | `page`, `limit` | §1.4 |

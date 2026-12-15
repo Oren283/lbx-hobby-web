@@ -87,6 +87,18 @@ describe("đánh giá / tin tức / cửa hàng / khuyến mãi / nhân viên (c
     await Category.deleteMany({ slug: { $in: ["goc-home", "con-home"] } });
   });
 
+  test("hàng order lọc thêm được theo danh mục (preorder=true&category=…)", async () => {
+    await Category.create({ slug: "mg", name: "MG" });
+    await Product.create({ sku: "PO1", slug: "po1", name: "PO 1", brand: "B", category: "hg", price: 1, cost: 1, isPreorder: true });
+    await Product.create({ sku: "PO2", slug: "po2", name: "PO 2", brand: "B", category: "mg", price: 1, cost: 1, isPreorder: true });
+    const skus = async (qs) => (await as("guest").get(`/products?${qs}`)).body.data.map((p) => p.sku).sort();
+    assert.deepEqual(await skus("category=hang-order"), ["PO1", "PO2"]);
+    assert.deepEqual(await skus("preorder=true&category=hg"), ["PO1"]);
+    assert.deepEqual(await skus("preorder=true&category=mg"), ["PO2"]);
+    await Product.deleteMany({ sku: { $in: ["PO1", "PO2"] } });
+    await Category.deleteOne({ slug: "mg" });
+  });
+
   test("tìm sản phẩm: viết liền hay viết rời đều ra", async () => {
     await Product.create({ sku: "MNP-XH03", slug: "aobing", name: "MNP-XH03 AoBing Model Kit", brand: "Motor Nuclear", category: "hg", price: 1, cost: 1, stock: 1 });
     const found = async (q) => (await as("guest").get(`/products?q=${encodeURIComponent(q)}`)).body.data.map((p) => p.sku);

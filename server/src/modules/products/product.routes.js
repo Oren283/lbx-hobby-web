@@ -22,6 +22,7 @@ export const publicRouter = Router();
  *       - { in: query, name: inStock, schema: { type: boolean } }
  *       - { in: query, name: featured, schema: { type: boolean } }
  *       - { in: query, name: isNew, schema: { type: boolean } }
+ *       - { in: query, name: preorder, schema: { type: boolean }, description: "Chỉ hàng đặt trước, kết hợp được với category" }
  *       - { in: query, name: skus, schema: { type: string } }
  *       - { in: query, name: sort, schema: { type: string, enum: [newest, price_asc, price_desc, bestselling, name] } }
  *       - { in: query, name: page, schema: { type: integer, default: 1 } }
