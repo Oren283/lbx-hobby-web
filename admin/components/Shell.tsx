@@ -32,15 +32,43 @@ const NAV: [AdminPage, string, LucideIcon][] = [
 
 const STORE_URL = process.env.NEXT_PUBLIC_STORE_URL ?? "http://localhost:3000";
 
+/** Khóa localStorage lưu các thông báo nhân viên này đã xem (thông báo do server tính, không có trạng thái đọc). */
+const seenKey = (staffId: string) => `lbx-adm-notif-seen:${staffId}`;
+
 function NotifBell() {
   // Server đã lọc theo quyền của vai trò (GET /admin/notifications), tải lại mỗi 60 giây và sau mỗi thao tác
-  const { notifications } = useAdmin();
+  const { notifications, user } = useAdmin();
   const [open, setOpen] = useState(false);
   const items = notifications.map((n) => ({ k: `${n.kind}-${n.key}`, msg: n.msg, href: n.href }));
+  // Số trên chuông = thông báo chưa xem; mở chuông là đánh dấu đã xem hết, chỉ thông báo mới làm số hiện lại
+  const [seen, setSeen] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!user) return;
+    try {
+      setSeen(new Set(JSON.parse(localStorage.getItem(seenKey(user.id)) ?? "[]") as string[]));
+    } catch {
+      setSeen(new Set());
+    }
+  }, [user]);
+  const unseen = items.filter((n) => !seen.has(n.k));
+  const markSeen = () => {
+    if (!user) return;
+    const keys = items.map((n) => n.k); // chỉ giữ khóa còn hiện, danh sách không phình mãi
+    localStorage.setItem(seenKey(user.id), JSON.stringify(keys));
+    setSeen(new Set(keys));
+  };
+  const [fresh, setFresh] = useState<Set<string>>(new Set()); // mục mới của lần mở này, tô đậm trong danh sách
+  const toggle = () => {
+    if (!open) {
+      setFresh(new Set(unseen.map((n) => n.k)));
+      markSeen();
+    }
+    setOpen(!open);
+  };
   return (
     <div className="relative">
-      <Btn kind="quiet" icon={Bell} onClick={() => setOpen(!open)} title="Thông báo" />
-      {items.length > 0 && <span className="pointer-events-none absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold text-white">{items.length}</span>}
+      <Btn kind="quiet" icon={Bell} onClick={toggle} title="Thông báo" />
+      {unseen.length > 0 && <span className="pointer-events-none absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold text-white">{unseen.length}</span>}
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
@@ -48,7 +76,8 @@ function NotifBell() {
             <span className="px-4 py-2 text-sm font-semibold">Thông báo</span>
             {items.length === 0 && <span className="px-4 py-6 text-center text-sm text-a-muted">Không có thông báo mới.</span>}
             {items.map((n) => (
-              <Link key={n.k} href={n.href} onClick={() => setOpen(false)} className="border-t border-a-line px-4 py-2.5 text-[13px] hover:bg-a-hover">
+              <Link key={n.k} href={n.href} onClick={() => setOpen(false)} className={cx("flex items-start gap-2 border-t border-a-line px-4 py-2.5 text-[13px] hover:bg-a-hover", fresh.has(n.k) && "font-medium")}>
+                <span className={cx("mt-1.5 size-1.5 shrink-0 rounded-full", fresh.has(n.k) ? "bg-brand" : "bg-transparent")} />
                 {n.msg}
               </Link>
             ))}

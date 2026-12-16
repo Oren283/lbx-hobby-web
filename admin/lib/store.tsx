@@ -1,6 +1,7 @@
 "use client";
 /**
- * State admin. MỌI dữ liệu lấy từ backend qua lib/remote.ts → /admin/*; chỉ giao diện sáng/tối lưu localStorage.
+ * State admin. MỌI dữ liệu lấy từ backend qua lib/remote.ts → /admin/*; localStorage chỉ giữ giao diện sáng/tối,
+ * sidebar thu gọn và thông báo đã xem (Shell.tsx).
  * Server kiểm tra quyền và tự ghi nhật ký (API.md §8.8); trang gọi các action async bên dưới,
  * mỗi action trả về null (thành công) hoặc thông báo lỗi tiếng Việt để hiện ngay cạnh nút.
  */
