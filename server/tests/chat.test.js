@@ -459,3 +459,87 @@ test("mẫu khách hỏi đã hết hàng: tim_san_pham (inStock) vẫn trả đ
   await Product.deleteMany({ sku: { $in: ["BOTOOS1", "BOTOOS2"] } });
   await Category.deleteMany({ slug: "bot-oos" });
 });
+
+test("thẻ sản phẩm: chỉ mẫu câu trả lời nhắc tới (tên viết tắt vẫn nhận), không nhầm mẫu cùng dòng", async () => {
+  const { mentionedSkus } = await import("../src/modules/chat/mentions.js");
+  const ps = [
+    { sku: "PVN1968", name: "SNAA - MÔ HÌNH LẮP RÁP 1/144 SC-010 FURIOUS WARHAMMER GALAHAD" },
+    { sku: "MNP-XH03", name: "Mô hình lắp ráp MNP-XH03 AoBing Model Kit của Motor Nuclear" },
+    { sku: "SP0001", name: "Mô hình lắp ráp LBX Zenon Plastic model Bandai" },
+    { sku: "SP0002", name: "Mô hình lắp ráp Hyper Function LBX Odin Plastic model Bandai" },
+    { sku: "SP0007", name: "Mô Hình Lắp Ráp Dâu Tây Thợ Săn Robo Trái Cây Chính Hãng Yili Chuangwan" },
+    { sku: "SP0006", name: "Mô Hình Lắp Ráp Thơm giác đấu Robot trái cây YiLi ChuangWan" },
+  ];
+  const reply = "Shop có các mẫu Bandai từ Nhật Bản như Mô hình lắp ráp LBX Zenon giá 690.000₫ và Mô hình lắp ráp Hyper Function LBX Odin giá 825.000₫.";
+  assert.deepEqual([...mentionedSkus(reply, ps)].sort(), ["SP0001", "SP0002"]);
+  assert.deepEqual([...mentionedSkus("Mẫu LBX Odin còn hàng", ps)], ["SP0002"]);
+  assert.deepEqual([...mentionedSkus("Dâu Tây Thợ Săn Robo Trái Cây giá 360.000₫", ps)], ["SP0007"]);
+  assert.deepEqual([...mentionedSkus("Mẫu SP0006 đang hết hàng", ps)], ["SP0006"]);
+  assert.equal(mentionedSkus("Đây là vài gợi ý cho bạn", ps).size, 0);
+
+  // Qua API: công cụ trả nhiều mẫu, câu trả lời chỉ nhắc 1 → chỉ 1 thẻ
+  const { Product } = await import("../src/modules/products/product.model.js");
+  const { Category } = await import("../src/modules/categories/category.model.js");
+  await Category.deleteMany({ slug: "bot-mt" });
+  await Product.deleteMany({ sku: { $in: ["BOTMT1", "BOTMT2"] } });
+  await Category.create({ slug: "bot-mt", name: "Bot" });
+  await Product.create({ sku: "BOTMT1", slug: "bot-mt1", name: "Mô hình lắp ráp LBX Zenon Plastic model Bandai", brand: "Bandai", category: "bot-mt", price: 690000, cost: 1, stock: 2 });
+  await Product.create({ sku: "BOTMT2", slug: "bot-mt2", name: "SNAA Furious Warhammer Galahad", brand: "SNAA", category: "bot-mt", price: 330000, cost: 1, stock: 2 });
+  gemini([{ functionCall: { id: "1", name: "tim_san_pham", args: { q: "nhat ban" } } }], [{ text: "Có Mô hình lắp ráp LBX Zenon của Bandai Nhật Bản." }]);
+  const res = await ask([{ role: "user", content: "mô hình nào xuất xứ nhật bản" }]);
+  assert.deepEqual(res.body.data.products.map((p) => p.sku), ["BOTMT1"]);
+  await Product.deleteMany({ sku: { $in: ["BOTMT1", "BOTMT2"] } });
+  await Category.deleteMany({ slug: "bot-mt" });
+});
+
+test("hỏi theo đặc điểm (xuất xứ Nhật Bản): tim_san_pham lọc theo specs, không theo tên hãng; kèm specs", async () => {
+  const { Product } = await import("../src/modules/products/product.model.js");
+  const { Category } = await import("../src/modules/categories/category.model.js");
+  await Category.deleteMany({ slug: "bot-xx" });
+  await Product.deleteMany({ sku: { $in: ["BOTXX1", "BOTXX2", "BOTXX3"] } });
+  await Category.create({ slug: "bot-xx", name: "Bot" });
+  const base = { category: "bot-xx", price: 500000, cost: 1, stock: 2 };
+  await Product.create({ ...base, sku: "BOTXX1", slug: "bot-xx1", name: "LBX Zenon", brand: "Bandai", specs: [{ label: "Xuất xứ", value: "Nhật Bản" }] });
+  await Product.create({ ...base, sku: "BOTXX2", slug: "bot-xx2", name: "Metal Build Tamashii", brand: "Tamashii", specs: [{ label: "Xuất xứ thương hiệu", value: "Nhật Bản" }] });
+  await Product.create({ ...base, sku: "BOTXX3", slug: "bot-xx3", name: "SNAA Galahad", brand: "SNAA", specs: [{ label: "Xuất xứ thương hiệu", value: "Trung Quốc" }] });
+  const sent = gemini([{ functionCall: { id: "1", name: "tim_san_pham", args: { dacDiem: "xuất xứ nhat ban" } } }], [{ text: "Có LBX Zenon và Metal Build Tamashii." }]);
+  const res = await ask([{ role: "user", content: "mô hình nào xuất xứ nhật bản" }]);
+  const out = sent[1].contents[2].parts[0].functionResponse.response.result;
+  assert.deepEqual(out.items.map((p) => p.sku).sort(), ["BOTXX1", "BOTXX2"]);
+  assert.deepEqual(out.items.find((p) => p.sku === "BOTXX2").specs, ["Xuất xứ thương hiệu: Nhật Bản"]);
+  assert.deepEqual(res.body.data.products.map((p) => p.sku).sort(), ["BOTXX1", "BOTXX2"]);
+  const none = gemini([{ functionCall: { id: "1", name: "tim_san_pham", args: { dacDiem: "xuất xứ Hàn Quốc" } } }], [{ text: "Chưa có." }]);
+  await ask([{ role: "user", content: "mẫu nào của hàn quốc" }]);
+  // Không mẫu nào ghi Hàn Quốc: chỉ có mẫu gần đúng (dòng "Xuất xứ…") để model tự kết luận là chưa có
+  const r = none[1].contents[2].parts[0].functionResponse.response.result;
+  assert.equal(r.chiKhopGanDung, true);
+  assert.ok(r.items.every((p) => p.dongKhop.some((l) => l.startsWith("Xuất xứ"))));
+  const nothing = gemini([{ functionCall: { id: "1", name: "tim_san_pham", args: { dacDiem: "chống nước" } } }], [{ text: "Chưa có." }]);
+  await ask([{ role: "user", content: "mẫu nào chống nước" }]);
+  assert.equal(nothing[1].contents[2].parts[0].functionResponse.response.result.khongMauNaoCoDacDiem, true);
+  await Product.deleteMany({ sku: { $in: ["BOTXX1", "BOTXX2", "BOTXX3"] } });
+  await Category.deleteMany({ slug: "bot-xx" });
+});
+
+test("đặc điểm không khớp đủ từ (\"lắp ráp sẵn\"): trả mẫu gần đúng kèm dongKhop và đủ specs để model xét theo nghĩa", async () => {
+  const { Product } = await import("../src/modules/products/product.model.js");
+  const { Category } = await import("../src/modules/categories/category.model.js");
+  await Category.deleteMany({ slug: "bot-ls" });
+  await Product.deleteMany({ sku: { $in: ["BOTLS1", "BOTLS2"] } });
+  await Category.create({ slug: "bot-ls", name: "Bot" });
+  const base = { category: "bot-ls", price: 500000, cost: 1, stock: 2, brand: "B" };
+  const filler = Array.from({ length: 16 }, (_, i) => ({ label: `Dòng ${i}`, value: "x" }));
+  await Product.create({ ...base, sku: "BOTLS1", slug: "bot-ls1", name: "Metal Build Lancelot Albion", specs: [...filler, { label: "Yêu cầu lắp ráp", value: "Không cần lắp ráp thân mô hình" }, { label: "Tình trạng", value: "Mô hình hoàn thiện sẵn" }] });
+  await Product.create({ ...base, sku: "BOTLS2", slug: "bot-ls2", name: "SNAA Galahad", specs: [{ label: "Hình thức lắp ráp", value: "Không cần keo" }] });
+  const sent = gemini([{ functionCall: { id: "1", name: "tim_san_pham", args: { dacDiem: "đã lắp ráp sẵn" } } }], [{ text: "Có Metal Build Lancelot Albion là mô hình hoàn thiện sẵn." }]);
+  const res = await ask([{ role: "user", content: "mô hình nào lắp ráp sẵn rồi" }]);
+  const out = sent[1].contents[2].parts[0].functionResponse.response.result;
+  assert.equal(out.chiKhopGanDung, true);
+  const lan = out.items.find((p) => p.sku === "BOTLS1");
+  assert.ok(lan.specs.includes("Tình trạng: Mô hình hoàn thiện sẵn"), "không cắt mất dòng đặc điểm cuối");
+  assert.ok(lan.dongKhop.includes("Yêu cầu lắp ráp: Không cần lắp ráp thân mô hình"));
+  assert.match(sent[0].systemInstruction.parts[0].text, /theo NGHĨA/);
+  assert.deepEqual(res.body.data.products.map((p) => p.sku), ["BOTLS1"]);
+  await Product.deleteMany({ sku: { $in: ["BOTLS1", "BOTLS2"] } });
+  await Category.deleteMany({ slug: "bot-ls" });
+});

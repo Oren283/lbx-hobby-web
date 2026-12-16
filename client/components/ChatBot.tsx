@@ -9,6 +9,7 @@ import { chat } from "@/lib/remote";
 import { useShop } from "@/lib/store";
 import { Img } from "./ui";
 import { SpecTable } from "./SpecBox";
+import { Lightbox } from "./Lightbox";
 
 type Msg = { role: "user" | "assistant"; content: string; cards?: Product[]; detail?: Product; image?: string /* data URL */ };
 
@@ -57,14 +58,15 @@ async function ask(history: Msg[], conversationId?: string, orderKeys?: { code: 
 /** Khách hỏi chi tiết sản phẩm: khung đặc điểm như trang sản phẩm, kèm ảnh (API.md §6.8 detail). */
 function DetailCard({ p, onOpen }: { p: Product; onOpen: () => void }) {
   const pics = p.images.slice(0, 6);
+  const [zoom, setZoom] = useState<number | null>(null); // bấm ảnh → xem phóng to (toàn bộ ảnh của sản phẩm)
   return (
     <div className="flex flex-col gap-2.5 rounded-lg bg-white p-2.5 shadow-hairline">
       {pics.length > 0 && (
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
           {pics.map((src, k) => (
-            <Link key={src} href={`/san-pham/${p.slug}`} onClick={onOpen} className={cx("shrink-0", k === 0 ? "size-[120px]" : "size-[58px] self-end")}>
+            <button key={src} type="button" onClick={() => setZoom(k)} aria-label={`Phóng to ảnh ${k + 1}`} className={cx("shrink-0 cursor-zoom-in", k === 0 ? "size-[120px]" : "size-[58px] self-end")}>
               <Img className="size-full rounded-tile" icon={18} src={src} alt={`${p.name} – ảnh ${k + 1}`} sizes={k === 0 ? "120px" : "58px"} />
-            </Link>
+            </button>
           ))}
         </div>
       )}
@@ -82,6 +84,7 @@ function DetailCard({ p, onOpen }: { p: Product; onOpen: () => void }) {
         </div>
       )}
       <SpecTable p={p} compact />
+      {zoom !== null && <Lightbox pics={p.images} start={zoom} name={p.name} onClose={() => setZoom(null)} />}
     </div>
   );
 }
