@@ -3,6 +3,7 @@ import { ArrowRight, ImageIcon, Play, Tag, ThumbsUp, Truck } from "lucide-react"
 import { BRAND_TILES, flattenCategories } from "@/lib/data";
 import { Logo } from "@/components/Logo";
 import { ProductCard } from "@/components/ProductCard";
+import { SpotlightCard } from "@/components/SpotlightCard";
 import { NewsCard } from "@/components/NewsCard";
 import { Img, SectionHead } from "@/components/ui";
 import { featuredProducts, getCategories, getPosts, productsIn } from "@/lib/catalog";
@@ -117,6 +118,31 @@ async function ProductSection({ title, sub, slug }: { title: string; sub?: strin
   );
 }
 
+/** Khoảng giá của block sản phẩm cao cấp (VND). */
+const PREMIUM_MIN = 6_000_000;
+const PREMIUM_MAX = 25_000_000;
+
+/**
+ * Block nổi bật (4 thẻ nhỏ · 1 thẻ lớn ở giữa · 4 thẻ nhỏ), đặt trên "Hàng mới về": chỉ sản phẩm trong khoảng giá
+ * (mặc định 6–25 triệu, mới nhất trước). Không có sản phẩm nào thì ẩn block.
+ * Thẻ giữa: sản phẩm bật "Nổi bật" trong admin, không có thì mẫu mới nhất. Màn hẹp: thẻ lớn lên đầu, thẻ nhỏ xếp lưới.
+ */
+async function SpotlightBlock({ title, slug, minPrice, maxPrice }: { title: string; slug: string; minPrice?: number; maxPrice?: number }) {
+  const items = await productsIn(slug, undefined, 9, { minPrice, maxPrice });
+  if (!items.length) return null;
+  const main = items.find((p) => p.featured) ?? items[0];
+  const rest = items.filter((p) => p !== main).slice(0, 8);
+  return (
+    <section className="flex flex-col gap-[22px] px-4 py-[30px]">
+      <SectionHead title={title} href={`/danh-muc/${slug}`} />
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-2.5 tab:grid-cols-[1fr_1fr_1.9fr_1fr_1fr] tab:grid-rows-2">
+        <SpotlightCard p={main} className="col-span-2 md:col-span-4 tab:col-span-1 tab:col-start-3 tab:row-span-2 tab:row-start-1" />
+        {rest.map((p) => <ProductCard key={p.sku} p={p} compact />)}
+      </div>
+    </section>
+  );
+}
+
 /**
  * Block sản phẩm theo danh mục: mỗi danh mục bật "Trang chủ" trong admin là một block (gồm cả sản phẩm danh mục con),
  * theo thứ tự cây. Độc lập với "Menu": danh mục ẩn khỏi menu vẫn có block được (API.md §8.18).
@@ -162,6 +188,7 @@ export default async function HomePage() {
       <section className="grid grid-cols-2 gap-2 px-4 md:grid-cols-3 md:gap-3">
         {featured.map((p) => <ProductCard key={p.sku} p={p} />)}
       </section>
+      <SpotlightBlock title="Sản phẩm cao cấp" slug="tat-ca" minPrice={PREMIUM_MIN} maxPrice={PREMIUM_MAX} />
       <ProductSection title="Hàng mới về" slug="hang-moi-ve" />
       <CategorySections />
       <section className="flex flex-col gap-[22px] bg-white px-4 py-[30px]">

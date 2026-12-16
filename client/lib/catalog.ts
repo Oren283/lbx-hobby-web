@@ -64,9 +64,15 @@ export function categoryName(slug: string, cats: Category[]) {
  * Sản phẩm đang bán trong danh mục (gồm danh mục con), hoặc tat-ca / hang-moi-ve / hang-order.
  * CategoryView lọc và sắp xếp tiếp ở trình duyệt nên lấy tối đa 100 sản phẩm.
  * preorder: chỉ hàng đặt trước của danh mục slug (trang Hàng Order chọn thêm danh mục).
+ * minPrice / maxPrice: khoảng giá VND (block sản phẩm cao cấp trang chủ).
  */
-export const productsIn = (slug: string, q?: string, limit = 100, preorder = false): Promise<Product[]> =>
-  safe(async () => (await apiGet<ApiProduct[]>("/products", { category: slug, q, limit, ...(preorder ? { preorder: true } : {}) })).map(toProduct), [], `sản phẩm (${slug})`);
+type ProductFilter = { preorder?: boolean; minPrice?: number; maxPrice?: number };
+export const productsIn = (slug: string, q?: string, limit = 100, { preorder, minPrice, maxPrice }: ProductFilter = {}): Promise<Product[]> =>
+  safe(
+    async () => (await apiGet<ApiProduct[]>("/products", { category: slug, q, limit, ...(preorder ? { preorder: true } : {}), ...(minPrice ? { minPrice } : {}), ...(maxPrice ? { maxPrice } : {}) })).map(toProduct),
+    [],
+    `sản phẩm (${slug})`,
+  );
 
 export const featuredProducts = (limit = 6): Promise<Product[]> =>
   safe(async () => (await apiGet<ApiProduct[]>("/products", { featured: true, limit })).map(toProduct), [], "sản phẩm nổi bật");

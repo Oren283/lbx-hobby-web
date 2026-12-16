@@ -20,7 +20,7 @@ export default async function CategoryPage({ params, searchParams }: Props) {
   const preorder = slug === PREORDER;
   const categories = await getCategories();
   const sub = preorder ? categories.find((c) => c.slug === dm) : undefined;
-  const products = sub ? await productsIn(sub.slug, q, 100, true) : await productsIn(slug, q);
+  const products = sub ? await productsIn(sub.slug, q, 100, { preorder: true }) : await productsIn(slug, q);
   const cat = categories.find((c) => c.slug === slug);
   const kids = cat ? categories.filter((c) => c.parent === cat.id) : [];
   const subKids = sub ? categories.filter((c) => c.parent === sub.id) : [];
