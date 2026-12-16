@@ -21,7 +21,7 @@ export function ProductCard({ p, className, compact }: { p: Product; className?:
   const out = stock === 0;
   return (
     <div className={cx("group relative flex min-w-0 transition-transform hover:z-20 hover:-translate-y-0.5", className)}>
-      <div className={cx("relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-card bg-white shadow-card md:group-hover:rounded-b-none", out && "opacity-60")}>
+      <div className={cx("relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-card bg-white shadow-card md:group-hover:rounded-b-none")}>
         <Link href={`/san-pham/${p.slug}`} className="flex flex-1 flex-col">
           <ProductCardImage images={p.images} alt={p.name} />
           {p.isPreorder && !out && <span className="absolute left-2.5 top-2.5 rounded-tile bg-accent px-2.5 py-1 text-xs font-medium text-white">Đặt trước</span>}

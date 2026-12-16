@@ -125,12 +125,12 @@ const PREMIUM_MAX = 25_000_000;
 /**
  * Block nổi bật (4 thẻ nhỏ · 1 thẻ lớn ở giữa · 4 thẻ nhỏ), đặt trên "Hàng mới về": chỉ sản phẩm trong khoảng giá
  * (mặc định 6–25 triệu, mới nhất trước). Không có sản phẩm nào thì ẩn block.
- * Thẻ giữa: sản phẩm bật "Nổi bật" trong admin, không có thì mẫu mới nhất. Màn hẹp: thẻ lớn lên đầu, thẻ nhỏ xếp lưới.
+ * Thẻ giữa: sản phẩm giá cao nhất trong block. Màn hẹp: thẻ lớn lên đầu, thẻ nhỏ xếp lưới.
  */
 async function SpotlightBlock({ title, slug, minPrice, maxPrice }: { title: string; slug: string; minPrice?: number; maxPrice?: number }) {
   const items = await productsIn(slug, undefined, 9, { minPrice, maxPrice });
   if (!items.length) return null;
-  const main = items.find((p) => p.featured) ?? items[0];
+  const main = items.reduce((a, b) => (b.price > a.price ? b : a));
   const rest = items.filter((p) => p !== main).slice(0, 8);
   return (
     <section className="flex flex-col gap-[22px] px-4 py-[30px]">
