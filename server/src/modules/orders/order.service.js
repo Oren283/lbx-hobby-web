@@ -14,7 +14,10 @@ import { vnd, fmtDateVN, dateRange } from "../../utils/format.js";
 import { sha256 } from "../../utils/tokens.js";
 import { SHIP_STATUS, SHIP_LABEL, PAY_LABEL } from "../../constants/enums.js";
 import { env } from "../../config/env.js";
-import { vnpayEnabled, buildPayUrl, verifyParams, codeFromTxnRef, failMessage } from "./vnpay.js";
+import { vnpayEnabled, buildPayUrl, verifyParams, codeFromTxnRef, failMessage, txnRefFor } from "./vnpay.js";
+import { openPending, closePending, recordReceived, recordFailed, recordManual, kindFor } from "../payments/payment.service.js";
+import { linkPreorders } from "../preorders/preorder.link.js";
+import { sendOrderConfirmation } from "./order.mail.js";
 
 const notFound = () => new ApiError("NOT_FOUND", "Không tìm thấy đơn hàng.");
 const FLOW = { SHIP: ["PENDING", "PROCESSING", "SHIPPING", "DELIVERED"], PICKUP: ["PENDING", "PROCESSING", "DELIVERED"] };
@@ -38,7 +41,11 @@ export function toStorefront(order) {
 
 /* ───────────── Checkout ───────────── */
 
-export const quote = (input) => priceCart(input);
+export async function quote(input) {
+  const q = await priceCart(input);
+  await linkPreorders(q.items); // báo hết suất đặt trước ngay ở bước báo giá (§8.20)
+  return q;
+}
 
 /** POST /orders: tạo đơn trong 1 transaction, KHÔNG trừ kho (hàng chuyển sang "đang giữ", §8.3). `ip` dùng cho VNPay. */
 export async function createOrder(input, customer, ip) {
@@ -61,6 +68,9 @@ export async function createOrder(input, customer, ip) {
     }
     if (q.promo) await consumePromo(q.promo.code, session);
 
+    // Dòng đặt cọc của sản phẩm đang mở đợt đặt trước: gắn đợt + kiểm tra số suất (§8.20)
+    const preorderIds = await linkPreorders(q.items, session);
+
     const code = `WEB${await nextSeq("order", session)}`;
     const [doc] = await Order.create(
       [
@@ -74,7 +84,7 @@ export async function createOrder(input, customer, ip) {
           payment: input.payment,
           note: input.note,
           promoCode: q.promo?.code,
-          items: q.items.map(({ sku, name, price, qty, deposit }) => ({ sku, name, price, qty, deposit })),
+          items: q.items.map(({ sku, name, price, qty, deposit }) => ({ sku, name, price, qty, deposit, preorderId: preorderIds.get(sku) })),
           subtotal: q.subtotal,
           discount: q.discount,
           fee: q.fee,
@@ -86,12 +96,24 @@ export async function createOrder(input, customer, ip) {
       ],
       opts(session),
     );
+    // Giao dịch chờ chuyển khoản (§8.19)
+    if (doc.payment === "VIETQR") await openPending(doc, { method: "VIETQR" }, session);
     return doc;
   });
 
   const out = { ...toStorefront(order), accessKey };
-  if (order.payment === "VNPAY") out.paymentInfo = { vnpay: { payUrl: buildPayUrl({ code: order.code, amount: order.dueNow(), ip }) } };
+  // COD: đặt hàng thành công ngay → email khách + shop (gửi nền, §8.22). VNPay gửi khi thanh toán thành công.
+  if (order.payment === "COD") void sendOrderConfirmation(order.code);
+  if (order.payment === "VNPAY") out.paymentInfo = { vnpay: { payUrl: await vnpayAttempt(order, ip) } };
   return out;
+}
+
+/** Mỗi URL VNPay là một giao dịch PENDING riêng (ref = vnp_TxnRef), hết hạn sau 15 phút như URL. */
+async function vnpayAttempt(order, ip) {
+  const now = new Date();
+  const payUrl = buildPayUrl({ code: order.code, amount: order.dueNow(), ip, now });
+  await openPending(order, { method: "VNPAY", ref: txnRefFor(order.code, now.getTime()), expiresAt: new Date(now.getTime() + 15 * 60_000) });
+  return payUrl;
 }
 
 /* ───────────── Xem đơn (storefront) ───────────── */
@@ -119,7 +141,7 @@ export async function vnpayPayUrl(code, key, customer, ip) {
     throw new ApiError("INVALID_TRANSITION", "Đơn hàng không cần thanh toán qua VNPay.");
   }
   if (!vnpayEnabled()) throw new ApiError("PAYMENT_UNAVAILABLE");
-  return { payUrl: buildPayUrl({ code: order.code, amount: order.dueNow(), ip }) };
+  return { payUrl: await vnpayAttempt(order, ip) };
 }
 
 export async function listMine(customer, query) {
@@ -149,6 +171,7 @@ export async function cancelByCustomer(customer, code, reason) {
   order.cancelReason = reason;
   order.addLog(`Khách hủy đơn: ${reason}`, "Khách hàng");
   await order.save();
+  await closePending(order.code, "FAILED", "Đơn đã hủy");
   return toStorefront(order);
 }
 
@@ -247,8 +270,10 @@ export async function changeStatus(code, { ship: to, carrier, track }, staff) {
       staff.name,
     );
     const codDue = order.payment === "COD" && order.paid === "UNPAID";
+    let autoPaid = null;
     if (to === "DELIVERED" && env.COD_AUTO_PAID && (codDue || order.paid === "DEPOSITED")) {
       const collected = codDue ? order.total : order.total - order.dueNow();
+      autoPaid = { kind: kindFor(order.paid, "PAID"), amount: collected };
       order.paid = "PAID";
       order.addLog(`Xác nhận đã thu ${vnd(collected)}₫`, "Hệ thống");
     }
@@ -256,6 +281,7 @@ export async function changeStatus(code, { ship: to, carrier, track }, staff) {
     const needDeduct = OUT_STATES.includes(to) && !order.stockOut;
     if (needDeduct) order.stockOut = true;
     await order.save(); // kiểm tra phiên bản trước khi động vào kho
+    if (autoPaid) await recordManual(order, { ...autoPaid, by: "Hệ thống" }, session);
     if (needDeduct) await deductForOrder(order, session);
   });
   return { order: order.toApi({ admin: true }), from, to };
@@ -263,20 +289,26 @@ export async function changeStatus(code, { ship: to, carrier, track }, staff) {
 
 /** POST /admin/orders/:code/payment: UNPAID→DEPOSITED→PAID (chưa hủy), DEPOSITED|PAID→REFUNDED (đã hủy). */
 export async function setPayment(code, paid, staff) {
-  const order = await mutateOrder(code, async (order) => {
+  const order = await mutateOrder(code, async (order, session) => {
     const open = order.ship !== "CANCELLED";
     const deposited = order.paid === "DEPOSITED";
+    let amount;
     if (paid === "DEPOSITED" && order.paid === "UNPAID" && open && order.dueNow() < order.total) {
-      order.addLog(`Xác nhận đã nhận cọc ${vnd(order.dueNow())}₫`, staff.name);
+      amount = order.dueNow();
+      order.addLog(`Xác nhận đã nhận cọc ${vnd(amount)}₫`, staff.name);
     } else if (paid === "PAID" && (order.paid === "UNPAID" || deposited) && open) {
-      order.addLog(`Xác nhận đã thu ${vnd(deposited ? order.total - order.dueNow() : order.total)}₫`, staff.name);
+      amount = deposited ? order.total - order.dueNow() : order.total;
+      order.addLog(`Xác nhận đã thu ${vnd(amount)}₫`, staff.name);
     } else if (paid === "REFUNDED" && (order.paid === "PAID" || deposited) && !open) {
-      order.addLog(`Hoàn tiền ${vnd(deposited ? order.dueNow() : order.total)}₫`, staff.name);
+      amount = deposited ? order.dueNow() : order.total;
+      order.addLog(`Hoàn tiền ${vnd(amount)}₫`, staff.name);
     } else {
       throw new ApiError("INVALID_TRANSITION", "Không thể chuyển trạng thái thanh toán.");
     }
+    const kind = paid === "REFUNDED" ? "REFUND" : kindFor(order.paid, paid);
     order.paid = paid;
     await order.save();
+    await recordManual(order, { kind, amount, by: staff.name }, session); // giao dịch MANUAL (§8.19)
   });
   return order.toApi({ admin: true });
 }
@@ -291,6 +323,7 @@ export async function cancelByStaff(code, reason, staff) {
     order.stockOut = false;
     order.addLog(`Đơn hàng đã bị hủy${reason ? ` · ${reason}` : ""}`, staff.name);
     await order.save();
+    await closePending(order.code, "FAILED", "Đơn đã hủy", session);
     if (needRestock) await restockForOrder(order, session);
   });
   return order.toApi({ admin: true });
@@ -316,30 +349,44 @@ export function verifySignature(rawBody, signature) {
 }
 
 /**
- * Ghi nhận chuyển khoản. Idempotent theo transactionId.
- * @returns {Promise<{ duplicate?: true, result?: "PAID"|"IGNORED", order? }>}
+ * Ghi nhận chuyển khoản. Idempotent theo transactionId. Đơn UNPAID nhận đủ cọc / cả đơn; đơn DEPOSITED nhận phần còn lại
+ * (khách chuyển nốt sau khi hàng đặt trước về, §8.20). Mỗi lần ghi kèm giao dịch thanh toán (§8.19).
+ * @returns {Promise<{ duplicate?: true, result?: "PAID"|"IGNORED", reason?: string, order? }>}
  */
-export async function applyBankTransfer({ transactionId, amount, addInfo }) {
+export async function applyBankTransfer({ transactionId, amount, addInfo }, { source = "WEBHOOK" } = {}) {
   if (await PaymentEvent.exists({ transactionId })) return { duplicate: true };
   const orderCode = addInfo.toUpperCase().match(/WEB\d+/)?.[0];
+  const by = "Webhook";
 
   try {
     return await withTransaction(async (session) => {
       const order = orderCode ? await Order.findOne({ code: orderCode }, null, opts(session)) : null;
       let result = "IGNORED";
       let reason;
+      const prev = order?.paid;
+      const remainder = order && prev === "DEPOSITED" ? order.total - order.dueNow() : 0;
       if (!order) reason = "Không tìm thấy đơn";
-      else if (order.paid !== "UNPAID") reason = `Đơn đang ${order.paid}`;
       else if (order.ship === "CANCELLED") reason = "Đơn đã hủy";
+      else if (prev === "DEPOSITED" && amount >= remainder) {
+        order.paid = "PAID";
+        order.addLog(`VietQR: nhận ${vnd(amount)}₫ (phần còn lại)`, by);
+        result = "PAID";
+      } else if (prev !== "UNPAID") reason = `Đơn đang ${prev}`;
       else if (amount < order.dueNow()) reason = `Thiếu tiền: ${amount} < ${order.dueNow()}`;
       else {
         order.paid = order.paidStateFor(amount);
-        order.addLog(`VietQR: nhận ${vnd(amount)}₫`, "Webhook");
-        await order.save();
+        order.addLog(`VietQR: nhận ${vnd(amount)}₫`, by);
         result = "PAID"; // đã ghi nhận (đơn có thể là PAID hoặc DEPOSITED)
       }
+      if (result === "PAID") {
+        await order.save();
+        await recordReceived(order, { method: "VIETQR", kind: kindFor(prev, order.paid), amount, bankRef: transactionId, source, by }, session);
+      } else if (order) {
+        // Tiền đã về nhưng đơn không nhận → giao dịch thất bại có số tiền, hiện ở đối soát
+        await recordFailed(order, { method: "VIETQR", amount, bankRef: transactionId, reason, source, by }, session);
+      }
       await PaymentEvent.create([{ transactionId, amount, addInfo, orderCode, result, reason }], opts(session));
-      return { result, order };
+      return { result, reason, order };
     });
   } catch (err) {
     if (err.code === 11000) return { duplicate: true }; // giao dịch trùng gửi đồng thời
@@ -353,35 +400,57 @@ export async function applyBankTransfer({ transactionId, amount, addInfo }) {
  * Ghi nhận kết quả VNPay gửi về (dùng chung cho trang return và IPN). Idempotent theo vnp_TransactionNo.
  * @returns {Promise<{ status: "INVALID"|"NOT_FOUND"|"AMOUNT_MISMATCH"|"FAILED"|"PAID"|"ALREADY_PAID", order?, newlyPaid?: true, message?: string }>}
  */
-export async function applyVnpay(query) {
+export async function applyVnpay(query, { source = "IPN" } = {}) {
   if (!verifyParams(query)) return { status: "INVALID" };
-  const code = codeFromTxnRef(query.vnp_TxnRef);
-  const amount = Number(query.vnp_Amount) / 100;
-  const success = query.vnp_ResponseCode === "00" && query.vnp_TransactionStatus === "00";
-  const transactionId = `vnpay:${query.vnp_TransactionNo}`;
+  return vnpayResult(
+    {
+      code: codeFromTxnRef(query.vnp_TxnRef),
+      ref: query.vnp_TxnRef,
+      amount: Number(query.vnp_Amount) / 100,
+      success: query.vnp_ResponseCode === "00" && query.vnp_TransactionStatus === "00",
+      transactionNo: query.vnp_TransactionNo,
+      bankCode: query.vnp_BankCode,
+      responseCode: query.vnp_ResponseCode,
+    },
+    { source },
+  );
+}
+
+/** Phần xử lý sau khi đã xác thực chữ ký (IPN và trang trả về dùng chung). */
+export async function vnpayResult({ code, ref, amount, success, transactionNo, bankCode, responseCode }, { source = "IPN" } = {}) {
+  const transactionId = `vnpay:${transactionNo}`;
+  const by = "VNPay";
 
   const run = () =>
     withTransaction(async (session) => {
       const order = code ? await Order.findOne({ code }, null, opts(session)) : null;
       if (!order) return { status: "NOT_FOUND" };
       if (order.payment !== "VNPAY" || amount !== order.dueNow()) return { status: "AMOUNT_MISMATCH", order };
-      if (!success) return { status: "FAILED", order, message: failMessage(query.vnp_ResponseCode) };
+      if (!success) {
+        const message = failMessage(responseCode);
+        await recordFailed(order, { method: "VNPAY", ref, bankRef: transactionNo, reason: message, source, by }, session);
+        return { status: "FAILED", order, message };
+      }
       if (order.paid !== "UNPAID") return { status: "ALREADY_PAID", order };
 
       // Đơn đã hủy mà tiền vẫn về: vẫn ghi PAID để nhân viên hoàn tiền (PAID → REFUNDED chỉ cho đơn đã hủy)
       const cancelled = order.ship === "CANCELLED";
       order.paid = order.paidStateFor(amount);
-      order.addLog(`VNPay: nhận ${vnd(amount)}₫ · GD ${query.vnp_TransactionNo}${query.vnp_BankCode ? ` · ${query.vnp_BankCode}` : ""}${cancelled ? " (đơn đã hủy, cần hoàn tiền)" : ""}`, "VNPay");
+      order.addLog(`VNPay: nhận ${vnd(amount)}₫ · GD ${transactionNo}${bankCode ? ` · ${bankCode}` : ""}${cancelled ? " (đơn đã hủy, cần hoàn tiền)" : ""}`, by);
       await order.save();
       await PaymentEvent.create(
-        [{ provider: "vnpay", transactionId, amount, addInfo: query.vnp_TxnRef, orderCode: order.code, result: "PAID", reason: cancelled ? "Đơn đã hủy" : undefined }],
+        [{ provider: "vnpay", transactionId, amount, addInfo: ref, orderCode: order.code, result: "PAID", reason: cancelled ? "Đơn đã hủy" : undefined }],
         opts(session),
       );
+      await recordReceived(order, { method: "VNPAY", kind: kindFor("UNPAID", order.paid), amount, bankRef: transactionNo, ref, source, by }, session);
       return { status: "PAID", order, newlyPaid: true };
     });
 
   try {
-    return await run();
+    const result = await run();
+    // Thanh toán VNPay thành công (đơn chưa hủy) → email khách + shop, gửi nền sau khi đã lưu (§8.22)
+    if (result.newlyPaid && result.order.ship !== "CANCELLED") void sendOrderConfirmation(result.order.code);
+    return result;
   } catch (err) {
     // Return URL và IPN về cùng lúc: bên thua đọc lại đơn (đã PAID)
     if (err.code === 11000) return { status: "ALREADY_PAID", order: await Order.findOne({ code }) };

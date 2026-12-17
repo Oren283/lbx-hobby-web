@@ -17,6 +17,13 @@ import { Supplier } from "../src/modules/suppliers/supplier.model.js";
 import { Post } from "../src/modules/posts/post.model.js";
 import { Review } from "../src/modules/reviews/review.model.js";
 import { recomputeRating } from "../src/modules/reviews/review.service.js";
+import { BranchStock } from "../src/modules/branches/branchStock.model.js";
+import { StockTransfer } from "../src/modules/branches/stockTransfer.model.js";
+import { transferStock } from "../src/modules/branches/branch.service.js";
+import { PaymentTransaction } from "../src/modules/payments/paymentTransaction.model.js";
+import { WebhookLog } from "../src/modules/payments/webhookLog.model.js";
+import { Preorder } from "../src/modules/preorders/preorder.model.js";
+import { migratePayments, migratePreorders } from "../src/config/migrations.modules.js";
 import { slugify } from "../src/utils/slugify.js";
 import { vnd } from "../src/utils/format.js";
 
@@ -158,7 +165,8 @@ const DEMO_SPECS = [
 async function main() {
   await connectDB();
   await Promise.all(
-    [Category, Product, Staff, Customer, RefreshToken, Store, Promo, Order, PaymentEvent, StockMove, Counter, AuditLog, Supplier, Post, Review].map((M) => M.deleteMany({})),
+    [Category, Product, Staff, Customer, RefreshToken, Store, Promo, Order, PaymentEvent, StockMove, Counter, AuditLog, Supplier, Post, Review,
+      BranchStock, StockTransfer, PaymentTransaction, WebhookLog, Preorder].map((M) => M.deleteMany({})),
   );
 
   // Danh mục: tạo gốc trước, con sau để có _id của cha
@@ -202,7 +210,16 @@ async function main() {
   await customer.setPassword("12345678");
   await customer.save();
 
-  const stores = await Store.insertMany(STORES.map((s) => ({ ...s, status: "OPEN" })));
+  // Chi nhánh: tạo lần lượt để createdAt tăng dần (chi nhánh đầu tiên là chi nhánh mặc định, API.md §8.21)
+  const stores = [];
+  for (const s of STORES) stores.push(await Store.create({ ...s, status: "OPEN" }));
+  // Tồn theo chi nhánh: chia tồn của mỗi sản phẩm ~50% / 30% / 20% (tổng = product.stock)
+  for (const p of await Product.find({ stock: { $gt: 0 } })) {
+    const a = Math.ceil(p.stock * 0.5);
+    const b = Math.min(p.stock - a, Math.ceil(p.stock * 0.3));
+    const parts = [a, b, p.stock - a - b];
+    await BranchStock.insertMany(parts.map((qty, i) => ({ sku: p.sku, storeId: stores[i]._id, qty })).filter((x) => x.qty > 0));
+  }
   await Promo.insertMany(PROMOS.map((p) => ({ ...p, expiresAt: new Date(p.expiresAt) })));
 
   const productBySku = new Map((await Product.find()).map((p) => [p.sku, p]));
@@ -230,7 +247,7 @@ async function main() {
   const supplierByCode = new Map(suppliers.map((s) => [s.code, s._id]));
   for (const [slip, date, dir, type, sku, qty, unitCost, note, by, orderCode] of STOCK_MOVES) {
     const t = vnDate(date);
-    await StockMove.create({ slip, dir, type, sku, qty, unitCost, note, by, orderCode, supplierId: supplierByCode.get(note), createdAt: t });
+    await StockMove.create({ slip, dir, type, sku, qty, unitCost, note, by, orderCode, supplierId: supplierByCode.get(note), storeId: stores[0]._id, createdAt: t });
   }
   // Số phiếu tiếp theo nối tiếp dữ liệu mẫu: PN0014, XK3529, KK0005, TH0001, NCC004
   for (const [slug, title, excerpt, date, status, author] of POSTS) {
@@ -249,7 +266,14 @@ async function main() {
     { _id: "NCC", seq: 3 },
   ]);
 
-  console.log(`✅ Seed xong: ${CATEGORIES.length} danh mục, ${PRODUCTS.length} sản phẩm, ${STAFF.length} nhân viên (admin123), 1 khách (khach@lbxhobby.vn / 12345678), ${STORES.length} chi nhánh, ${PROMOS.length} mã giảm giá, ${ORDERS.length} đơn hàng, ${SUPPLIERS.length} nhà cung cấp, ${STOCK_MOVES.length} phiếu kho, ${POSTS.length} bài viết, ${REVIEWS.length} đánh giá`);
+  // Module mới: giao dịch thanh toán từ các đơn mẫu, đợt đặt trước cho hàng ORDER có cọc, một phiếu chuyển kho mẫu
+  const pay = await migratePayments();
+  const pre = await migratePreorders();
+  await Preorder.updateOne({ sku: "MB0355" }, { $set: { slots: 20, cancelPolicy: { refundPercent: 50, note: "Hủy trước khi hàng về hoàn 50% cọc; hàng đã về không hoàn cọc." } } });
+  await Preorder.updateOne({ sku: "MB0322" }, { $set: { slots: 5, cancelPolicy: { refundPercent: 100, note: "Hoàn toàn bộ cọc nếu NCC trễ hẹn quá 30 ngày." } } });
+  const tr = await transferStock({ fromStoreId: stores[0]._id, toStoreId: stores[1]._id, lines: [{ sku: "BDI2318", qty: 2 }], note: "Bổ sung hàng trưng bày" }, { name: "Văn Tài" });
+
+  console.log(`✅ Seed xong: ${CATEGORIES.length} danh mục, ${PRODUCTS.length} sản phẩm, ${STAFF.length} nhân viên (admin123), 1 khách (khach@lbxhobby.vn / 12345678), ${STORES.length} chi nhánh, ${PROMOS.length} mã giảm giá, ${ORDERS.length} đơn hàng, ${SUPPLIERS.length} nhà cung cấp, ${STOCK_MOVES.length} phiếu kho, ${POSTS.length} bài viết, ${REVIEWS.length} đánh giá, ${pay.created} giao dịch thanh toán, ${pre.created} đợt đặt trước, phiếu chuyển kho ${tr.slip}`);
   await disconnectDB();
 }
 

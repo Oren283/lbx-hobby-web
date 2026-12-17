@@ -139,7 +139,7 @@ export default function ProductsPage() {
     // "+ ý" hay "- ý" đều được: bỏ dấu đầu dòng
     const features = d.featuresText.split(/\r?\n/).map((l) => l.trim().replace(/^[+\-•*]\s*/, "")).filter(Boolean);
     const specs = parseSpecs(d.specsText);
-    if (features.length > 30 || specs.length > 30) return setErr("Tối đa 30 ý thông tin và 30 dòng đặc điểm.");
+    if (features.length > 100 || specs.length > 100) return setErr("Tối đa 100 ý thông tin và 100 dòng đặc điểm.");
     setBusy(true);
     const e = await saveProduct(
       {

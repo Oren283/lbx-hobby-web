@@ -20,6 +20,9 @@ import * as customerAdmin from "../modules/customers/customerAdmin.routes.js";
 import * as dashboard from "../modules/dashboard/dashboard.routes.js";
 import * as chat from "../modules/chat/chat.routes.js";
 import * as chatbot from "../modules/chat/chatbot.routes.js";
+import * as payments from "../modules/payments/payment.routes.js";
+import * as preorders from "../modules/preorders/preorder.routes.js";
+import * as branches from "../modules/branches/branch.routes.js";
 
 const router = Router();
 
@@ -68,6 +71,9 @@ router.use("/admin/customers", customerAdmin.adminRouter);
 router.use("/admin/uploads", uploadRoutes);
 router.use("/admin/assistant", chat.adminRouter);
 router.use("/admin/chatbot", chatbot.adminRouter);
+router.use("/admin/payments", payments.adminRouter);
+router.use("/admin/preorders", preorders.adminRouter);
+router.use("/admin", branches.adminRouter); // /admin/branches, /admin/stock/branches, /admin/stock/transfers, /admin/stock/exports
 router.use("/admin", dashboard.adminRouter); // /admin/dashboard, /admin/notifications
 router.use("/admin", inventory.adminRouter); // /admin/inventory, /admin/stock-moves, /admin/stock/*
 router.use("/admin", staffRoutes); // /admin/auth/*, /admin/me, /admin/roles

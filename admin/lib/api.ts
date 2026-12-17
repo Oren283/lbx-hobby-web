@@ -139,7 +139,12 @@ export const POST_FROM_API = { PUBLISHED: "Đã đăng", DRAFT: "Nháp", SCHEDUL
 export const PROMO_FROM_API = { ACTIVE: "Hoạt động", PAUSED: "Tạm dừng", EXPIRED: "Hết hạn" } as const;
 export const STORE_FROM_API = { OPEN: "Mở cửa", CLOSED: "Đóng cửa" } as const;
 export const SUPPLIER_FROM_API = { ACTIVE: "Đang hợp tác", INACTIVE: "Ngừng hợp tác" } as const;
-export const MOVE_TYPE_FROM_API = { PURCHASE: "Nhập mua", SALE: "Xuất bán", RETURN: "Khách trả hàng", STOCKTAKE: "Kiểm kho" } as const;
+export const MOVE_TYPE_FROM_API = { PURCHASE: "Nhập mua", SALE: "Xuất bán", RETURN: "Khách trả hàng", STOCKTAKE: "Kiểm kho", TRANSFER: "Chuyển kho", ISSUE: "Xuất khác" } as const;
+export const PAY_TX_STATUS_FROM_API = { PENDING: "Đang chờ", SUCCESS: "Thành công", FAILED: "Thất bại", EXPIRED: "Hết hạn" } as const;
+export const WEBHOOK_RESULT_FROM_API = {
+  PAID: "Đã ghi nhận", IGNORED: "Bỏ qua", DUPLICATE: "Trùng lặp", INVALID: "Sai chữ ký", FAILED: "Thất bại", NOT_FOUND: "Không thấy đơn", MISMATCH: "Lệch số tiền", ERROR: "Lỗi",
+} as const;
+export const PREORDER_FROM_API = { OPEN: "Đang nhận cọc", CLOSED: "Chờ phát hành", RELEASED: "Đã phát hành", ARRIVED: "Hàng đã về", COMPLETED: "Hoàn tất", CANCELLED: "Đã hủy" } as const;
 export const invert = <K extends string, V extends string>(m: Record<K, V>) =>
   Object.fromEntries(Object.entries(m).map(([k, v]) => [v, k])) as Record<V, K>;
 

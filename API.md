@@ -110,7 +110,11 @@ The API uses **English uppercase codes**, and the UI shows Vietnamese labels. Th
 | `StoreStatus` | `OPEN` Mở cửa · `CLOSED` Đóng cửa |
 | `SupplierStatus` | `ACTIVE` Đang hợp tác · `INACTIVE` Ngừng hợp tác |
 | `StockDir` | `IN` · `OUT` · `ADJ` |
-| `StockMoveType` | `PURCHASE` Nhập mua · `SALE` Xuất bán · `RETURN` Khách trả hàng · `STOCKTAKE` Kiểm kho |
+| `StockMoveType` | `PURCHASE` Nhập mua · `SALE` Xuất bán · `RETURN` Khách trả hàng · `STOCKTAKE` Kiểm kho · `TRANSFER` Chuyển kho · `ISSUE` Xuất khác |
+| `PaymentTxStatus` | `PENDING` Chờ thanh toán · `SUCCESS` Thành công · `FAILED` Thất bại · `EXPIRED` Hết hạn (§8.19) |
+| `PaymentTxKind` | `FULL` Thanh toán đủ · `DEPOSIT` Tiền cọc · `REMAINDER` Phần còn lại · `REFUND` Hoàn tiền |
+| `PaymentTxMethod` | the three `PaymentMethod` codes plus `CASH` Tiền mặt · `BANK` Chuyển khoản (staff-recorded) |
+| `PreorderStatus` | `OPEN` Đang nhận cọc · `CLOSED` Chờ phát hành · `RELEASED` Đã phát hành · `ARRIVED` Hàng đã về · `COMPLETED` Hoàn tất · `CANCELLED` Đã hủy (§8.20) |
 | `Role` | `owner` Chủ shop · `manager` Quản lý · `sales` Nhân viên bán hàng · `warehouse` Kho / giao hàng · `editor` Biên tập tin tức |
 
 ### 1.6 CORS and cookies
@@ -144,8 +148,8 @@ Each model shows its MongoDB collection and the JSON shape the API returns. Fiel
   flashSale?: boolean; flashPrice?: number; flashStartsAt?: string; flashEndsAt?: string; // admin only
   images: string[];         // absolute URLs; [] → UI shows placeholder
   description?: string;     // HTML or markdown
-  features: string[];       // "Thông tin sản phẩm" bullets on the product page, up to 30 × 1000 chars
-  specs: { label: string; value: string }[]; // extra rows of the "Đặc điểm" box (e.g. Chiều cao, Chất liệu, Phụ kiện), up to 30; label ≤ 100, value ≤ 1000 chars. Thương hiệu, Mã sản phẩm and Tình trạng are added by the UI from the product itself
+  features: string[];       // "Thông tin sản phẩm" bullets on the product page, up to 100 × 1000 chars
+  specs: { label: string; value: string }[]; // extra rows of the "Đặc điểm" box (e.g. Chiều cao, Chất liệu, Phụ kiện), up to 100; label ≤ 100, value ≤ 1000 chars. Thương hiệu, Mã sản phẩm and Tình trạng are added by the UI from the product itself
   isNew: boolean;           // "Hàng mới về"
   featured: boolean;        // home page carousel
   isPreorder: boolean;      // "[ HÀNG ORDER ]" (today derived from the name; store it explicitly)
@@ -192,7 +196,7 @@ Categories form a tree of up to 5 levels (`parent` absent = root). The storefron
   track: string;            // tracking number, required when moving to SHIPPING
   note: string;             // customer note
   promoCode?: string;
-  items: { sku: string; name: string; price: number; qty: number; deposit?: number }[];   // name/price/deposit are snapshots
+  items: { sku: string; name: string; price: number; qty: number; deposit?: number; preorderId?: string /* (admin) pre-order campaign of a deposit line, §8.20 */ }[];   // name/price/deposit are snapshots
   subtotal: number;
   discount: number;
   fee: number;              // shipping fee
@@ -256,8 +260,10 @@ The storefront receives the same shape without `stockOut`. `log` entries authore
 ```ts
 { id: string; slip: string /* PN0012 import, XK3528 sale out, TH… return, KK0004 stocktake */; createdAt: string;
   dir: "IN"|"OUT"|"ADJ"; type: StockMoveType; sku: string; qty: number /* signed: + in, − out */; unitCost: number;
-  note: string /* supplier code, order code or free text */; by: string; supplierId?: string; orderCode?: string }
+  note: string /* supplier code, order code or free text */; by: string; supplierId?: string; orderCode?: string;
+  storeId?: string /* branch the move happened at (§8.21); legacy moves get the default branch */ }
 ```
+Slip prefixes also include `CK` (transfer between branches) and `XH` (other export, e.g. damaged or gift).
 
 ### 2.11 Staff: `staff` *(admin only)*
 
@@ -279,15 +285,93 @@ The `action` and `target` strings are the Vietnamese ones the admin UI already w
 
 ### 2.14 Chat settings: `chat_settings` *(single document, edited in the admin)*
 
-`enabled` (true), `dailyPerIp` (100, 0 = unlimited), `dailyTokens` (1,000,000, 0 = unlimited), `minScore` (0.65, 0–1, cosine threshold for retrieved chunks), `topK` (5, 1–10), `maxOutputTokens` (2048, 256–8192). Missing values fall back to these defaults (`minScore` / `topK` to `RAG_MIN_SCORE` / `RAG_TOP_K`). Cached 15 s in the server.
+`enabled` (true), `dailyPerIp` (100, 0 = unlimited), `dailyTokens` (1,000,000, 0 = unlimited), `minScore` (0.65, 0–1, cosine threshold for retrieved chunks), `topK` (5, 1–10), `maxOutputTokens` (2048, 256–8192), AI admin assistant (§7.16): `adminEnabled` (true), `adminDailyPerStaff` (200 questions per staff member per day, 0 = unlimited), `adminDailyTokens` (2,000,000, 0 = unlimited). Emergency kill switch (§8.14, owner only, never through `PUT /settings`): `killSwitch` (false), `killSwitchBy`, `killSwitchAt`, `killSwitchReason`. Missing values fall back to these defaults (`minScore` / `topK` to `RAG_MIN_SCORE` / `RAG_TOP_K`). Cached 15 s in the server, except `killSwitch`, which is read from the database on every question.
 
 ### 2.15 Chat usage: `chat_usage` *(one document per day, written by the server)*
 
-`day` (`YYYY-MM-DD`, Vietnam time, unique), `requests` (answered), `tokensIn`, `tokensOut`, `flagged` (blocked as injection or leaked prompt), `blocked` (refused by quota or switched off), `failures` (Gemini failures).
+`day` (`YYYY-MM-DD`, Vietnam time, unique), `requests` (answered), `tokensIn`, `tokensOut`, `flagged` (blocked as injection or leaked prompt), `blocked` (refused by quota or switched off), `failures` (Gemini failures). Admin assistant, counted apart: `adminRequests`, `adminTokensIn`, `adminTokensOut`, `adminFlagged`, `adminBlocked`.
 
 ### 2.16 Knowledge document: `knowledge_docs` *(admin-written text for the bot)*
 
 `{ id, title, body, enabled, createdAt, updatedAt }`. Chunked and embedded into `knowledge_chunks` under the key `custom:{id}` by the sync (§7.17); disabled or deleted documents are removed from the vectors.
+
+### 2.17 Payment transaction: `payment_transactions` *(admin only, written by the server)*
+
+```ts
+{ id: string; code: string /* unique, "GD000001" */; orderCode: string;
+  kind: PaymentTxKind; method: PaymentTxMethod;
+  source: "CHECKOUT" | "WEBHOOK" | "IPN" | "RETURN" | "MANUAL" | "MIGRATION";
+  ref?: string /* provider reference, e.g. vnp_TxnRef */; bankRef?: string /* bank / gateway transaction id (mã giao dịch ngân hàng) */;
+  amountDue: number /* what this attempt asks for */; amountReceived: number /* what actually arrived (0 while pending) */;
+  status: PaymentTxStatus /* stored */; effectiveStatus: PaymentTxStatus /* PENDING past expiresAt reads EXPIRED (§8.19) */;
+  expiresAt?: string; paidAt?: string; reason?: string /* why it failed / expired */; note: string;
+  reconciled: boolean; reconciledAt?: string; reconciledBy?: string; reconcileNote?: string;
+  by: string /* staff name, "Webhook", "VNPay", "Hệ thống" */; createdAt: string; updatedAt: string }
+```
+
+### 2.18 Payment webhook log: `payment_webhook_logs` *(admin only, append-only, written by the server)*
+
+Every call that reaches `POST /webhooks/vietqr`, `GET /webhooks/vnpay/ipn`, or `GET /orders/vnpay-return`, including rejected ones:
+```ts
+{ id: string; provider: "vietqr" | "vnpay"; channel: "WEBHOOK" | "IPN" | "RETURN";
+  transactionId?: string; orderCode?: string; amount?: number; signatureOk: boolean;
+  result: "PAID" | "IGNORED" | "DUPLICATE" | "INVALID" | "FAILED" | "NOT_FOUND" | "MISMATCH" | "ERROR";
+  message: string; payload: object /* request body / query, vnp_SecureHash removed */; ip?: string; createdAt: string }
+```
+Kept 365 days (TTL index).
+
+### 2.19 Pre-order campaign: `preorder_campaigns` *(admin only)*
+
+```ts
+{ id: string; code: string /* unique, "DT0001" */; sku: string; productName: string; image?: string; price: number /* current product price */;
+  status: PreorderStatus; slots: number /* 0 = unlimited */; deposit: number /* per unit, < price */;
+  expectedAt: string /* expected arrival date, YYYY-MM-DD */;
+  cancelPolicy: { refundPercent: number /* 0–100 of the deposit received, refunded when a deposit is cancelled before delivery */; note: string };
+  note: string; openedAt: string; closedAt?: string; releasedAt?: string; arrivedAt?: string; notifiedAt?: string; completedAt?: string;
+  createdBy: string; createdAt: string; updatedAt: string;
+  // computed on read
+  reserved: number /* Σ qty of linked orders not cancelled */; remainingSlots: number | null /* null when slots = 0 */;
+  orderCount: number; depositReceived: number /* Σ received on linked orders */; remainingDue: number /* Σ (total − received) of linked orders not cancelled */ }
+```
+
+### 2.20 Branch stock: `branch_stocks` *(admin only)*
+
+`{ sku, storeId, qty }`, unique on `(sku, storeId)`. A missing row means 0. `product.stock` is kept equal to Σ `qty` over all branches (§8.21).
+
+### 2.21 Stock transfer: `stock_transfers` *(admin only, append-only)*
+
+```ts
+{ id: string; slip: string /* "CK0001" */; fromStoreId: string; toStoreId: string; fromName: string; toName: string;
+  lines: { sku: string; name: string; qty: number }[]; note: string; by: string; createdAt: string }
+```
+
+### 2.22 Chat tool log: `chat_tool_logs` *(written by the server, append-only)*
+
+One row per LBX Bot tool execution (§6.8 Tool execution log):
+```ts
+{ id: string; conversationId: string; intent: string; tool: string /* registry group, e.g. "AttributeSearchTool" */;
+  name: string /* function, e.g. "tim_theo_dac_diem" */; source: "router" | "model";
+  args: object /* validated arguments, strings cut to 200 chars */; ok: boolean; error?: string; ms: number;
+  count?: number /* items returned, when the result is a list */; createdAt: string }
+```
+Deleted 90 days after `createdAt` (TTL index). Arguments are passed through DLP (§8.14) before they are stored.
+
+### 2.23 AI security event: `ai_security_events` *(written by the server, append-only)*
+
+Security Audit Log of both AIs (LBX Bot and the admin assistant):
+```ts
+{ id: string; t: string; realm: "client" | "admin";
+  type: "PROMPT_INJECTION" | "INDIRECT_INJECTION" | "TOOL_DENIED" | "TOOL_INVALID_ARGS" | "TOOL_LIMIT" | "AUTH_REVOKED"
+      | "DLP_REDACTED" | "OUTPUT_BLOCKED" | "RATE_LIMITED" | "KILL_SWITCH" | "ANOMALY";
+  severity: "low" | "medium" | "high" | "critical";
+  actor: string /* "staff:<id>" | "customer:<id>" | "ip:<first 8 hex of sha256(ip)>" */; actorName?: string /* staff only */;
+  role?: string; tool?: string; detail: string /* ≤ 300 chars, never message content, values or raw IPs */ }
+```
+Deleted 180 days after `t` (TTL index).
+
+### 2.24 Admin assistant tool log: `assistant_tool_logs` *(written by the server, append-only)*
+
+One row per tool the admin assistant ran or refused: `{ id, staffId, role, name, args /* DLP-masked, strings ≤ 100 chars */, ok, denied: null | "not_allowed" | "invalid_args" | "limit" | "revoked", error?, ms, count?, createdAt }`. Results and questions are never stored. TTL 90 days. The admin assistant keeps no conversation on the server: history lives only in the staff member's browser tab.
 
 ---
 
@@ -335,6 +419,9 @@ Permissions are keyed by **admin page** (`AdminPage`). This matrix must match `R
 | `staff` | ✓ | ✓ (lock only) | | | |
 | `audit` | ✓ | ✓ | | | |
 | `chatbot` | ✓ | ✓ | | | |
+| `payments` | ✓ | ✓ | ✓ | | |
+| `preorders` | ✓ | ✓ | ✓ | ✓ | |
+| `branchStock` | ✓ | ✓ | | ✓ | |
 | `profile` | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 Action-level rules that go beyond page access. These are already enforced in the UI and **must** also be enforced on the server:
@@ -349,6 +436,11 @@ Action-level rules that go beyond page access. These are already enforced in the
 | Lock / unlock a staff account | owner; manager (only `sales`, `warehouse`, `editor`) |
 | Create, update or delete promos | owner, manager (sales is read-only) |
 | Reset demo data (`ho-so`) | owner (demo only, removed with the backend) |
+| Record a payment, refund (`payments`) | owner, manager, sales |
+| Reconcile transactions, read the reconciliation report | owner, manager |
+| Open, edit, close / reopen, complete or cancel a pre-order campaign | owner, manager |
+| Confirm a deposit, cancel a deposit, notify customers to pay the rest (`preorders`) | owner, manager, sales |
+| Mark a pre-order released by the supplier, receive its goods into stock | owner, manager, warehouse |
 
 Backend implementation: use `requireStaff()` middleware, then `requirePage("orders")`, then optional `requireRole([...])`. A missing token gives `401 UNAUTHENTICATED`. A role without access gives `403 FORBIDDEN`. Each admin endpoint below lists its **Perm**.
 
@@ -397,6 +489,7 @@ Every non-2xx response has this shape:
 | 422 | `PROMO_MIN_ORDER` | subtotal < minOrder | Đơn hàng tối thiểu 500.000₫ để dùng mã này. |
 | 422 | `TRACKING_REQUIRED` | moving to SHIPPING without `track` | Cần nhập mã vận đơn trước khi giao. |
 | 422 | `ORDER_NOT_CANCELLABLE` | customer cancels after PENDING | Đơn hàng đã được xử lý, không thể hủy. |
+| 422 | `INSUFFICIENT_STOCK` | transfer or export more than a branch holds. `details.items: [{sku, available}]` | Chi nhánh không đủ hàng. |
 | 429 | `RATE_LIMITED` | | Bạn thao tác quá nhanh, vui lòng thử lại sau. |
 | 429 | `CHAT_QUOTA` | LBX Bot daily limit reached (per IP or shop token budget) | LBX Bot đã hết lượt hỏi hôm nay. Bạn quay lại ngày mai, hoặc gọi hotline / nhắn Zalo 0326186094 nhé. |
 | 503 | `PAYMENT_UNAVAILABLE` | `payment: "VNPAY"` while `VNPAY_TMN_CODE` / `VNPAY_HASH_SECRET` are not set | Thanh toán VNPay đang tạm ngưng, vui lòng chọn phương thức khác. |
@@ -565,6 +658,7 @@ Guest checkout is allowed. When a customer token is sent, the order is linked to
 - VietQR: `qrUrl = https://img.vietqr.io/image/{bin}-{account}-compact2.png?amount={total}&addInfo={code}&accountName=…`. The bank details come from server env, replacing the hard-coded `BANK` in `client/app/thanh-toan/page.tsx`.
 - VNPay: `paymentInfo.vnpay.payUrl` is returned **only on this response** (a signed URL that expires after 15 minutes, see §8.15). The checkout sends the browser to it right away. Without VNPay config, `payment: "VNPAY"` returns `503 PAYMENT_UNAVAILABLE` before anything is created.
 - Validation: `items` 1–50 lines and `qty` ≥ 1. `customer.name`, `phone` (VN) and `email` are required. `province` and `address` are required when `SHIP`, and `storeId` (an OPEN store) is required when `PICKUP`. `note` ≤ 500 chars.
+- A `COD` order emails the customer and the shop as soon as it is created (§8.22).
 
 #### `GET /orders/:code`. Auth: optional
 Used by `/dat-hang-thanh-cong/[code]`. Requires **either** `?key=<accessKey>` **or** a customer token that owns the order. Otherwise returns `404`, never `403`, so order codes can't be enumerated. → `{ data: Order }`.
@@ -603,7 +697,7 @@ This is called by the bank or payment gateway, not by the frontends.
 ```
 Errors: `401 UNAUTHENTICATED` (missing or wrong signature, or no secret configured), `400 VALIDATION_ERROR`. Each `transactionId` is stored in `payment_events` (unique), so a repeated delivery returns `200 { ok: true }` without changing anything. The order code is the first `WEB\d+` match in `addInfo`.
 
-Verify the HMAC signature header (`X-Signature`, secret in env), then match on `addInfo` = order code and the amount. If `amount ≥ depositDue ?? total` and the order is `UNPAID`, set it to `PAID` (`DEPOSITED` when `amount < total`, §8.17), append `"VietQR: nhận {amount}₫"` by `"Webhook"`, and write an audit entry. The endpoint must be idempotent on the provider's transaction id. Respond `200 { "ok": true }`.
+Verify the HMAC signature header (`X-Signature`, secret in env), then match on `addInfo` = order code and the amount. If `amount ≥ depositDue ?? total` and the order is `UNPAID`, set it to `PAID` (`DEPOSITED` when `amount < total`, §8.17), append `"VietQR: nhận {amount}₫"` by `"Webhook"`, and write an audit entry. The endpoint must be idempotent on the provider's transaction id. Respond `200 { "ok": true }`. If the order is already `DEPOSITED` and `amount ≥ total − received`, it becomes `PAID` and the log reads `"VietQR: nhận {amount}₫ (phần còn lại)"` (§8.20). Every call, including ones rejected for a bad signature, a bad body, a duplicate or an unknown order, is written to the webhook history (§2.18), and a matched payment closes the order's `PENDING` transaction as `SUCCESS`, or records a `FAILED` one when the amount is short (§8.19).
 
 #### `GET /webhooks/vnpay/ipn`
 VNPay's IPN call (query `vnp_*`, signed with HMAC-SHA512 over the sorted, URL-encoded params, key = env `VNPAY_HASH_SECRET`). The reply is **not** wrapped in the usual envelope; VNPay expects `200 { "RspCode", "Message" }`:
@@ -617,7 +711,7 @@ VNPay's IPN call (query `vnp_*`, signed with HMAC-SHA512 over the sorted, URL-en
 | `97` | bad signature |
 | `99` | unexpected error |
 
-On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ · GD {vnp_TransactionNo} · {vnp_BankCode}"` by `"VNPay"`, and an audit entry is written by `"VNPay"`. Register `{server}/api/v1/webhooks/vnpay/ipn` as the IPN URL in the VNPay merchant portal.
+On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ · GD {vnp_TransactionNo} · {vnp_BankCode}"` by `"VNPay"`, and an audit entry is written by `"VNPay"`. Register `{server}/api/v1/webhooks/vnpay/ipn` as the IPN URL in the VNPay merchant portal. IPN and return calls are also written to the webhook history; a failed payment records a `FAILED` transaction (§8.19).
 
 ### 6.8 AI chat (LBX Bot)
 
@@ -625,10 +719,50 @@ On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ ·
 ```json
 { "messages": [ { "role": "user", "content": "Gợi ý Gundam dưới 1 triệu" } ], "conversationId": "3f1c…(optional uuid)" }
 ```
-`role` is `user` or `assistant`. An `assistant` message may carry `skus` (up to 6): the product cards shown under it (`detail` first, then `products`). The server looks them up (active products only, names from the database, never from the client) and appends `[Thẻ sản phẩm đã hiện cho khách: <name> (SKU <sku>); …]` to that message, and adds the names of the latest ones to the retrieval query, so a follow-up such as "tư vấn sản phẩm này" resolves to that product and calls `chi_tiet_san_pham`. The model is told never to repeat that line, and the server strips it from the reply. 1–12 messages, each up to 8000 characters, and the last one from `user`. The client still sends the context it wants the model to see; the server never reads stored history back into the prompt.
+`role` is `user` or `assistant`. An `assistant` message may carry `skus` (up to 6): the product cards shown under it (`detail` first, then `products`). The server looks them up (active products only, names from the database, never from the client) and appends `[Thẻ sản phẩm đã hiện cho khách: <name> (SKU <sku>, <price>₫); …]` to that message, and adds the names of the latest ones to the retrieval query, so a follow-up such as "tư vấn sản phẩm này" resolves to that product and calls `chi_tiet_san_pham`. The model is told never to repeat that line, and the server strips it from the reply. 1–12 messages, each up to 8000 characters, and the last one from `user`. The client still sends the context it wants the model to see; the server never reads stored history back into the prompt.
 **Image search.** The body may carry `image: { mimeType: "image/jpeg" | "image/png" | "image/webp", data: base64 }` (at most 900,000 base64 characters; the storefront resizes to 768 px first). It belongs to the last user message, which still needs `content`. The model identifies the kit in the picture and searches the catalog with its tools; it also receives the names of up to 100 products on sale to match against. Matching is by name, not by visual similarity to product photos. That list marks sold-out products, and the model is told to search without `inStock`; stock status always comes from a tool result of the same turn. The image is sent to Gemini and **not stored**: the conversation log only prefixes the question with `[Ảnh]`.
 
-**Spec questions.** `tim_san_pham` takes `dacDiem` (e.g. "xuất xứ Nhật Bản") and keeps only products with one `specs` row ("label value") or `features` line containing every word of it, accent- and case-insensitive; every result row carries its `specs` as "label: value" strings. Filler words ("đã", "loại", "mẫu", "có"…) are ignored. When no line holds every word, it returns up to 12 products whose best line holds at least half of them, with `chiKhopGanDung: true` and, per product, `dongKhop` (its 3 best-matching lines), so the model judges by meaning (e.g. "lắp ráp sẵn" ↔ "Tình trạng: Mô hình hoàn thiện sẵn"). Only when nothing comes close does it return `khongMauNaoCoDacDiem: true`; it never suggests unrelated models. All `specs` rows are sent (up to 30). The bot is told to answer origin, material, height, scale, category… questions this way, never from the brand name.
+**Spec questions.** `tim_san_pham` takes `dacDiem` (e.g. "xuất xứ Nhật Bản") and keeps only products with one `specs` row ("label value") or `features` line containing every word of it, accent- and case-insensitive; every result row carries its `specs` as "label: value" strings. Filler words ("đã", "loại", "mẫu", "có"…) are ignored. When no line holds every word, it returns up to 12 products whose best line holds at least half of them, with `chiKhopGanDung: true` and, per product, `dongKhop` (its 3 best-matching lines), so the model judges by meaning (e.g. "lắp ráp sẵn" ↔ "Tình trạng: Mô hình hoàn thiện sẵn"). Only when nothing comes close does it return `khongMauNaoCoDacDiem: true`; it never suggests unrelated models. The product's category name counts as one more line (`Danh mục: Mô hình hoàn thiện`). Questions about pre-assembled models ("lắp sẵn", "lắp ráp sẵn", "ráp sẵn", "không cần lắp", "thành phẩm", "hoàn thiện"…) are matched by meaning, not word by word: only lines or a category saying "hoàn thiện sẵn", "mô hình hoàn thiện", "không cần lắp ráp", "lắp sẵn", "thành phẩm" or "action figure" count (so a kit's "Mô hình lắp ráp" never matches), and such questions are routed to `tim_san_pham` without RAG. All `specs` rows are sent (up to 30). The bot is told to answer origin, material, height, scale, category… questions this way, never from the brand name.
+
+**Loose keywords.** When `tim_san_pham`'s keyword matches nothing as a substring, the server retries word by word over up to 100 products on sale (name, brand, SKU, specs values): every word must match a word of the product exactly, as a prefix (3+ letters) or with one typo (5+ letters, two from 8+), in any order, accent-insensitive; `mb` reads as "metal build". Products matching every word are returned as normal results; if none, those matching at least half the words come back with `ganDung: true` so the bot asks "có phải bạn tìm …". Only then does it fall back to `khongKhopTuKhoa`.
+
+**Compare.** `so_sanh_san_pham({ danhSach: [SKU or name, …] })` takes 2–4 products (each found by exact SKU, then keyword, then loose match) and returns their price, stock status, brand, category, all `specs` and the first 6 `features`. When at least two are found, the response carries them as `compare` (same order) and the storefront shows a comparison table (price, status, brand, then up to 10 spec labels, those shared by several products first); they are not repeated in `products`. Unknown names come back in `khongThay`.
+
+**Similar and alternatives.** `san_pham_tuong_tu({ q })` (SKU or name) ranks up to 100 other products on sale: same category +3, same brand +2, price within ±50 % +2, each shared value of "Dòng sản phẩm", "Series", "Tỷ lệ" or "Phân loại" +1, in stock +1; returns the top 5 (`goc` = the product asked about, with its status, so the bot offers alternatives when it is sold out).
+
+**Intent classification.** Before calling Gemini, the server classifies the last user message with accent-insensitive rules (no extra model call): `don_hang`, `so_sanh`, `tuong_tu`, `ton_kho`, `dat_truoc`, `khuyen_mai`, `nguoi_moi`, `dung_cu`, `bao_quan`, `ngan_sach`, `moi`, `ban_chay`, `dac_diem`, `cua_hang`, `chinh_sach`, `chi_tiet`, `tim_kiem`, else `khac`. A follow-up with no clear intent of its own ("con kia thì sao") takes the previous question's intent. The intent and its suggested tools are added to the system prompt as a hint, returned as `intent`, and decide whether retrieval runs (see token use). `suggestions` holds up to 4 follow-up questions the storefront shows as buttons under the latest answer, built from the intent and the products shown (e.g. "Còn hàng không?", "Có mẫu nào rẻ hơn không?", "So sánh hai mẫu đầu", budget ranges); empty on a refusal.
+
+**Hybrid search.** When the keyword (substring, then loose) search of `tim_san_pham` finds fewer than 3 products, the server adds products whose RAG chunks are semantically closest to the keyword (same vector search as retrieval, at least `minScore`), still passing the price, category and stock filters; they are marked `theoNghia: true` so the bot presents them as related, not as the model asked for.
+
+**Tool registry.** Every tool lives in one registry (`server/src/modules/chat/tools/`). A registry entry is one Gemini function, grouped under one of 15 tools:
+
+| Tool | Functions (Gemini name) | What it does |
+|---|---|---|
+| `ProductSearchTool` | `danh_muc` (+ internal keyword / loose search) | categories; substring, then loose word match on name, brand, SKU, spec values |
+| `AttributeSearchTool` | `tim_theo_dac_diem` | products matching **every** listed attribute (`danhSachDacDiem`, e.g. `["khung xương hợp kim", "tỷ lệ 1/100"]`) in `specs`, `features` or the category name, with price / category / stock filters; concepts such as "lắp sẵn" by meaning (Spec questions) |
+| `SemanticSearchTool` | `tim_theo_nghia` | products whose RAG chunks are closest in meaning to a free description (vector search, ≥ `minScore`), same filters |
+| `HybridSearchTool` | `tim_san_pham` | keyword + loose + semantic fill (Hybrid search), `dacDiem` hands over to `AttributeSearchTool` |
+| `ProductDetailTool` | `chi_tiet_san_pham`, `danh_gia_san_pham` | full description, specs, features (→ `detail`); reviews |
+| `ProductCompareTool` | `so_sanh_san_pham` | 2–4 products side by side (→ `compare`) |
+| `RecommendationTool` | `goi_y_san_pham`, `san_pham_tuong_tu` | in-stock picks for a budget / beginners (easy kits first); similar and alternative models |
+| `InventoryTool` | `kiem_tra_ton_kho` | per product: status, `available`, and the open branches that hold it (§8.21, names only, no quantities) |
+| `PricingTool` | `gia_ban` | current price, regular / old price, flash sale and its end, deposit and release month |
+| `PromotionTool` | `san_pham_flash_sale`, `ma_giam_gia` | running flash sales; public promo codes |
+| `CartTool` | `tinh_tien`, `san_pham_yeu_thich` | price and shipping quote of a cart (nothing is ordered); the caller's wishlist |
+| `OrderTool` | `don_hang_cua_toi` | the caller's own orders (Own orders) |
+| `PaymentTool` | `thanh_toan_don_hang` | for the caller's own orders: method, payment status, amount received, still due, deposit, whether VNPay can be retried; plus the payment methods the shop accepts. Never pays anything |
+| `KnowledgeBaseTool` | `tra_cuu_kien_thuc`, `tin_tuc` | RAG over documents (no product chunks); news |
+| `PolicyTool` | `chinh_sach`, `danh_sach_cua_hang` | shipping fees, payment methods, deposit / COD rules and the matching policy documents; open stores |
+
+**Tool arguments.** Every function has a zod schema; arguments Gemini (or the router) sends are validated first (types, lengths, 1–4 items…); invalid ones return `{ error: "Tham số không hợp lệ: …" }` to the model without querying. A tool that throws returns `{ error: "Không tra cứu được dữ liệu." }`, so one failed lookup never fails the answer.
+
+**Tool router.** After intent classification and before Gemini, a deterministic router runs the tools an intent needs, with arguments parsed from the message (accent-insensitive): price (`dưới 3 triệu`, `từ 1 đến 3tr`, `500k`, `khoảng 2 triệu` = ±20 %), `còn hàng`, scale (`1/100`), and attribute phrases (the message split on `,` `;` `và` `với`, question words and price removed, e.g. "Có mô hình nào có khung xương hợp kim, tỷ lệ 1/100, giá dưới 3 triệu không?" → `tim_theo_dac_diem({ danhSachDacDiem: ["khung xuong hop kim", "ty le 1/100"], maxPrice: 3000000 })`). Rules: a message with attribute phrases under `dac_diem`, `ngan_sach`, `nguoi_moi`, `tim_kiem`, `moi`, `ban_chay` or `khac` → `tim_theo_dac_diem` with its price and stock filters, and the intent becomes `dac_diem` (and `goi_y_san_pham` in the same price range when no product matches every attribute; with no attribute but a product on screen → `chi_tiet_san_pham`); `ngan_sach`, `nguoi_moi` → `goi_y_san_pham`; `khuyen_mai` → `san_pham_flash_sale` + `ma_giam_gia`; `don_hang` → `don_hang_cua_toi` (+ `thanh_toan_don_hang` when the message is about paying / deposit / money); `chinh_sach` → `chinh_sach`; `cua_hang` → `danh_sach_cua_hang`; `moi` / `ban_chay` / `dat_truoc` → `tim_san_pham` sorted `newest` / `bestselling` / category `hang-order`; `ton_kho`, `tuong_tu`, `chi_tiet` on the product last shown → `kiem_tra_ton_kho` / `san_pham_tuong_tu` / `chi_tiet_san_pham`; `so_sanh` with no names and 2+ products shown → `so_sanh_san_pham`. Not with an image. Results (at most 8,000 characters) go into the system prompt as `<ket_qua_cong_cu>` data the answer must rely on; products found count for the cards like any tool result. Gemini can still call any tool for more.
+
+**Tool execution log.** Every execution (router or model) is written to `chat_tool_logs` (§2.22) after the answer, in one insert; a failure to write is logged and never fails the request. Order and payment tools log no customer data (their only argument is an order code).
+
+**Token use.** Messages older than the last 4 are cut to 600 characters; retrieval (embedding + documents) is skipped for intents that only need live data (`don_hang`, `so_sanh`, `tuong_tu`, `ton_kho`, `khuyen_mai`, `ngan_sach`, `moi`, `ban_chay`, `dac_diem`) unless an image is sent; documents in the prompt are capped at 6,000 characters; tool results carry only the fields the bot needs.
+
+**Intents.** The system prompt maps customer intents to tools: search (name, SKU, brand, category, series, scale, with spelling and abbreviation fixes), details, price and stock, compare, budget advice (asks the budget, and interests / experience, once when missing), beginners (low price, in stock, easy kits from `specs`), similar / alternatives, new (`sort: newest`), best sellers, promotions (flash sale and promo codes), accessories / material / size / origin (`dacDiem`), pre-order (`category: hang-order`, deposit and release month), and tools / assembly / care (knowledge documents; general hobby tips are labelled as general, shop products only from tools). Follow-ups use the shown-cards note, which also carries each product's price: "con này" = the first, "con kia" / "mẫu thứ hai" = the second, "mẫu rẻ hơn" = search below its price, "còn hàng không" = fresh `chi_tiet_san_pham`.
 
 **Stock answers.** Product tools return `status` (`Còn hàng`, `Hết hàng`, or a pre-order state). When `tim_san_pham` is called with `inStock: true` and the keyword only matches sold-out products, it returns those products with `dungMauNhungHetHang: true` instead of suggesting other models, so the bot says the model is sold out. "Còn hàng không?" always triggers a fresh `chi_tiet_san_pham` call. `products` holds only the products the reply names: by SKU, or by a two-word run of the name that no other candidate shares (generic words such as "mô hình", "lắp ráp", "chính hãng" are ignored, so a shortened name still counts). Candidates are the tool results, the retrieved products and, for image search, the product list. When the reply names none, the tool results are returned as before.
 
@@ -636,7 +770,7 @@ On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ ·
 
 `conversationId` is optional (uuid). Omit it to start a conversation; send back the one the server returned to continue it.
 ```json
-{ "data": { "reply": "…", "products": [ /* up to 5 ProductPublic */ ], "detail": { /* ProductPublic, optional */ }, "conversationId": "3f1c…" } }
+{ "data": { "reply": "…", "products": [ /* up to 5 ProductPublic */ ], "detail": { /* ProductPublic, optional */ }, "compare": [ /* 2–4 ProductPublic, optional */ ], "intent": "so_sanh", "suggestions": [ "Còn hàng cả hai không?" ], "conversationId": "3f1c…" } }
 ```
 **Product detail.** When the customer asks for the details of one product, the model calls `chi_tiet_san_pham` (which returns `features` and `specs`) and the response carries that product as `detail`. The storefront shows it as the same "Đặc điểm" box as the product page (images, Thương hiệu / Mã sản phẩm / Tình trạng, then `specs`, then `features`), so `reply` stays a short sentence (price, stock) and never invents specs. `detail` is not repeated in `products`.
 **Conversation log (§2.13):** each answered turn appends the last user message and the reply to `chat_conversations` (upsert by `conversationId`, at most 100 messages kept, deleted 90 days after the last turn), with Gemini token counts and latency. A failure to save is logged and never fails the request. No IP, account or contact data is stored; the id is the only handle.
@@ -693,7 +827,7 @@ Revenue counts orders with `ship ≠ CANCELLED`, grouped by the VN calendar day 
 ### 7.3 Notifications
 
 #### `GET /admin/notifications`. Perm: profile
-This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), shown reviews with no reply yet (`reviews`), `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`), and customer accounts created in the last 7 days (`customers`, kind `customer`, href `/khach-hang?tab=new`). Up to 20 of each:
+This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), shown reviews with no reply yet (`reviews`), `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`), customer accounts created in the last 7 days (`customers`, kind `customer`, href `/khach-hang?tab=new`), and AI security alerts of severity high / critical from the last 24 h (`chatbot`, kind `security`, href `/chatbot?tab=security`, up to 10, listed first, §8.14). Up to 20 of each:
 ```json
 { "data": [ { "kind": "order", "key": "WEB13531", "msg": "Đơn mới WEB13531 · Hoàng Long", "href": "/don-hang/WEB13531" },
             { "kind": "review", "key": "r3", "msg": "Đánh giá 5★ chưa phản hồi của Đỗ Nam", "href": "/danh-gia" },
@@ -792,6 +926,8 @@ Slip numbers: prefix plus a zero-padded sequence from the `counters` collection.
 
 Concurrency: an import uses `$inc`, so parallel imports add up correctly. A stocktake only applies if `stock` is still the value it read; otherwise it returns `409 VERSION_CONFLICT`.
 
+Branches (§8.21): both bodies accept an optional `storeId` (an existing store, `VALIDATION_ERROR` on `fields.storeId` otherwise). Without it the default branch is used. An import adds to that branch; a stocktake counts that branch only (`diff = actual − branch qty`, product `stock += diff`) and its audit detail becomes `{slip} · {sku} @ {branch}: {old} → {actual}`. Moves carry `storeId`, and `GET /admin/stock-moves` accepts `&storeId=`.
+
 ### 7.8 Suppliers
 
 | Method | Path | Perm | Notes |
@@ -841,7 +977,7 @@ Audit (target "Tin tức"): "Thêm bài viết", "Cập nhật bài viết", "X�
 | `GET` | `/admin/stores` | stores | |
 | `POST` | `/admin/stores` | stores | `{ name, province, address, phone, mapQuery, status }` |
 | `PATCH` | `/admin/stores/:id` | stores | partial |
-| `DELETE` | `/admin/stores/:id` | stores | `409 IN_USE` if `PICKUP` orders reference it and are not finished. Otherwise `204` |
+| `DELETE` | `/admin/stores/:id` | stores | `409 IN_USE` if `PICKUP` orders reference it and are not finished, or the branch still holds stock (§8.21). Otherwise `204` |
 
 `mapQuery` defaults to the address. Audit (target "Cửa hàng"): "Thêm cửa hàng", "Cập nhật cửa hàng", "Xóa cửa hàng".
 
@@ -879,7 +1015,43 @@ Guards (`409 CONFLICT`, Vietnamese message): you can't deactivate yourself or ch
 ### 7.16 AI assistant
 
 #### `POST /admin/assistant`. Perm: profile
-Same body, limits and errors as `POST /chat` (§6.8). Response: `{ "data": { "reply": "…" } }`. Read-only. The server only offers Gemini the tools the caller's role can access: overview (`dashboard`), recent orders (`orders`), low stock (`products`, `inventory` or `dashboard`), product search and running flash sales (`products` or `inventory`), pending reviews (`reviews`), and the audit log (`audit`, so owner and manager only). The audit tool (`nhat_ky`) takes `q`, `by`, `action`, `target` and `days` (1–90, default 7) and returns up to 30 newest entries (time in Vietnam time, staff name, action, target, detail) plus counts per staff member and per action; the IP is not returned, and phone numbers and emails inside `detail` are masked as `[sđt]` / `[email]`. Customer names, phones and emails from the database are never sent to Gemini; what staff type is.
+Body `{ messages: [{ role: "user" | "assistant", content (1–8000) }] }` (strict: no other keys, 1–12 messages, the last from `user`). Response: `{ "data": { "reply": "…", "blocks": Block[] } }`.
+
+The admin assistant is **separate from LBX Bot**: its own tool registry (`server/src/modules/chat/admin/assistant.tools.js`), its own knowledge base (static how-to guides, not the RAG vectors), its own quotas, usage counters and tool log (§2.24), and no server-side history. It is read-only and only reads through the read-only business service `admin/insights.service.js`; no tool takes a raw MongoDB query, runs a command or reads files.
+
+Tools (shown to Gemini only when the role can open one of the pages; checked again on every call):
+
+| Tool | Pages | Args (zod, strict) | Returns |
+|---|---|---|---|
+| `tong_quan_hom_nay` | dashboard | — | today vs yesterday: revenue, orders, confirmed, items and models sold, gross profit + margin (only roles that can see cost: `products` or `inventory`), tasks (pending orders, low stock, unreplied reviews, refunds due, per role) |
+| `doanh_thu_theo_thang` | dashboard | `months` 2–12 (6) | revenue, orders, gross profit (cost roles) per month, change vs last month |
+| `tong_quan` | dashboard | — | 14-day revenue, pending, shipping, top products |
+| `ban_chay` | dashboard | `period` month\|days, `days` 1–90, `limit` 1–10 | best sellers by quantity |
+| `don_hang` | orders | `ship`, `paid`, `code` (`^[A-Z0-9-]{3,20}$`), `limit` 1–20 | latest orders, no customer data |
+| `don_can_uu_tien` | orders | `hours` 1–168 (24), `limit` 1–10 | paid but unconfirmed, pending / processing too long, scored |
+| `hang_sap_het` | products, inventory | `limit` 1–30 | available ≤ minStock + suggested import (30-day velocity, advisory) |
+| `tim_san_pham` | products, inventory | `q` 1–100 | product details, no cost |
+| `flash_sale` | products, inventory, promos | — | running sales + quantity / revenue sold today at the flash price |
+| `ton_lau_de_xuat_giam_gia` | products, inventory | `days` 30–365, `limit` 1–20 | unsold stock + margin + max discount keeping ≥ 10 % margin |
+| `tinh_loi_nhuan` | products, inventory, promos | `sku` or `price` + `cost`, `discountPct` 0–90 | profit before / after discount; looking up cost by SKU needs a cost role |
+| `thanh_toan_hom_nay` | payments | — | received today by method, transactions, unpaid, failed, refunds due |
+| `dat_truoc` | preorders | `limit` 1–10 | pre-order orders, deposits received, remaining, waiting deposit, campaigns |
+| `ma_giam_gia` | promos | `mode` active\|top\|expiring, `days` 1–60, `limit` 1–20 | promo codes and conditions |
+| `hieu_qua_khuyen_mai` | promos | `days` 1–90 | orders with vs without a code, discount given, per code |
+| `danh_gia` | reviews | `mode` negative\|unreplied\|lowest\|overview, `days`, `limit` | reviews without reviewer name / email |
+| `nhat_ky` | audit | `q`, `by`, `action`, `target`, `days` 1–90 (7) | ≤ 30 entries + counts per staff / action; no IP |
+| `hoat_dong_bat_thuong` | audit | `hours` 1–168 | bursts of risky actions, actions 23h–6h, AI security alerts |
+| `tai_khoan_bi_khoa` | staff | — | locked accounts (name, role), no email |
+| `quyen_vai_tro` | profile | `role` (other roles need `staff`) | pages and rules of a role |
+| `chatbot_thong_ke` | chatbot | `days` 1–30 | conversations, questions, tokens, blocked, cost estimate when `GEMINI_PRICE_IN_USD` / `GEMINI_PRICE_OUT_USD` are set |
+| `chatbot_nhu_cau` | chatbot | `days` 1–30, `limit` | top intents, most shown products, unanswered questions (masked), budget buckets |
+| `huong_dan` | profile | `topic` | how-to steps, filtered by role |
+
+Before **every** tool execution the server: rejects names outside the registry; re-verifies the bearer JWT; reloads the staff member (still active, same role) — otherwise the whole answer stops with `401` / `403 ACCOUNT_DISABLED`; checks the role against the tool's pages; validates the arguments with zod `.strict()`; and allows at most 6 tool calls per question. Every refusal is written to §2.23. Results go through DLP and indirect-injection neutralisation (§8.14), are cut to 12,000 JSON characters, and carry no customer name, phone, email or address (customer names appear only in `blocks`, which never go to Gemini).
+
+`blocks` are built by the server from the tool results of this answer (never from model text), validated against a schema, at most 4: `stats` (KPI cards), `bars` (labels + up to 3 series), `ranking`, `orders` (order cards with a warning line), `table`, `donut` (payments by method), `tasks` (links inside the admin), `steps`, `calculator` (interactive discount / profit calculator) and `note`. The reply is plain text, sanitised (§8.14).
+
+Limits: `chatLimiter` per IP, plus per staff member 10 questions / minute (`429 RATE_LIMITED`), `adminDailyPerStaff` per day and `adminDailyTokens` for all staff (`429 CHAT_QUOTA`). `503 AI_UNAVAILABLE` when Gemini fails, `adminEnabled` is false or the kill switch is on. A staff member flagged as `ANOMALY` gets `429 RATE_LIMITED` for 10 minutes. Prompt-injection attempts return `200` with a fixed refusal, no Gemini call.
 
 ### 7.17 Chatbot (LBX Bot management)
 
@@ -899,8 +1071,62 @@ Perm: `chatbot` (owner, manager). Every mutation is audited with target "Chatbot
 | PUT | `/admin/chatbot/documents/:id` | partial update, same fields. Audit "Cập nhật tài liệu chatbot" |
 | DELETE | `/admin/chatbot/documents/:id` | removes the document and its chunks. Audit "Xóa tài liệu chatbot" |
 | POST | `/admin/chatbot/sync` | run the sync now (products, posts, stores, files, documents) → `{ total, embedded, removed }`. `503 AI_UNAVAILABLE` when Gemini fails. Audit "Đồng bộ kho kiến thức" |
+| GET | `/admin/chatbot/tools?days=7` | the registry: `[{ tool, description, functions: [{ name, description, routed: boolean }], calls, errors, avgMs, router, model }]` (15 tools; counts over the last `days`, 1–90) |
+| GET | `/admin/chatbot/tool-logs?tool&name&source&ok&conversationId&page&limit=20` | tool executions (§2.22), newest first; `ok=false` only failures |
+| POST | `/admin/chatbot/kill-switch` | **owner only.** `{ active: boolean, reason (required when active, ≤ 200) }` → the settings. Takes effect on the next question of both AIs. Audit "Tắt khẩn cấp chatbot AI" / "Bật lại chatbot AI", plus a `KILL_SWITCH` security event |
+| GET | `/admin/chatbot/security-events?type&realm&severity&q&page&limit=20` | the AI Security Audit Log (§2.23), newest first |
 
 Syncs never run in parallel: they queue. Products, posts and stores are read-only here; change them on their own admin pages and sync.
+
+### 7.18 Payments
+
+Perm: `payments`. Rules in §8.19. Audit target "Thanh toán".
+
+| Method | Path | Role | Notes |
+|---|---|---|---|
+| `GET` | `/admin/payments` | | `?q` (transaction code, order code, bank ref) `&status=` (on `effectiveStatus`) `&kind&method&source&reconciled=true\|false&from&to&page&limit`, sorted `-createdAt`. `meta.counts: { all, PENDING, SUCCESS, FAILED, EXPIRED }` (all filters but status), `meta.sums: { received, refunded }` (SUCCESS only) |
+| `GET` | `/admin/payments/orders/:code` | | `{ orderCode, payment, paid, ship, total, depositDue, dueNow, received, refunded, remaining, transactions: PaymentTx[] }`. `received` = Σ SUCCESS non-refund `amountReceived`, `remaining = max(0, total − received)` (0 once cancelled) |
+| `POST` | `/admin/payments/orders/:code/collect` | owner, manager, sales | `{ method, amount, bankRef?, note? }` → `201 { transaction, order: OrderPaymentSummary }`. Audit "Ghi nhận thanh toán" · `{code} · {order} · {amount}₫` |
+| `POST` | `/admin/payments/refunds` | owner, manager, sales | `{ orderCode, amount, method, bankRef?, reason }` (`reason` 1–200) → `201 { transaction, order }`. Audit "Hoàn tiền" |
+| `POST` | `/admin/payments/:id/reconcile` | owner, manager | `{ reconciled: boolean, note? }` → the transaction. Audit "Đối soát giao dịch" (or "Bỏ đối soát giao dịch") |
+| `GET` | `/admin/payments/reconciliation` | owner, manager | `?from&to` (date of `paidAt` / `createdAt`, default last 30 days, VN days). → `{ from, to, byMethod: [{ method, count, received, refunded, net }], totals: { count, received, refunded, net, reconciled, unreconciled }, issues: [{ type, orderCode?, txCode?, txId?, amount, message, at }] }` |
+| `GET` | `/admin/payments/webhooks` | | `?provider&result&q` (order code, transaction id) `&page&limit` → `Paged<WebhookLog>` newest first |
+
+Issue `type`s: `AMOUNT_MISMATCH` (SUCCESS, received ≠ due), `MONEY_NOT_APPLIED` (FAILED transaction that received money), `UNMATCHED` (webhook money with no order, or ignored), `ORDER_WITHOUT_TX` (order PAID/DEPOSITED without a SUCCESS transaction), `REFUND_DUE` (cancelled order still PAID/DEPOSITED).
+
+### 7.19 Pre-orders
+
+Perm: `preorders`. Rules in §8.20. Audit target "Đặt trước".
+
+| Method | Path | Role | Notes |
+|---|---|---|---|
+| `GET` | `/admin/preorders` | | `?status&q` (code, sku, product name) → `PreorderCampaign[]` newest first, with the computed fields |
+| `GET` | `/admin/preorders/:id` | | the campaign + `orders: [{ code, createdAt, customer, qty, total, depositDue, received, remaining, paid, ship, notified: boolean }]` |
+| `POST` | `/admin/preorders` | owner, manager | `{ sku, slots, deposit, expectedAt, cancelPolicy: { refundPercent, note? }, note? }` → `201`. Audit "Mở đợt đặt trước" |
+| `PATCH` | `/admin/preorders/:id` | owner, manager | partial `{ slots, deposit, expectedAt, cancelPolicy, note }`. Audit "Cập nhật đợt đặt trước" |
+| `POST` | `/admin/preorders/:id/status` | see §4 | `{ status: "OPEN" \| "CLOSED" \| "RELEASED" }`. Audit "Mở lại nhận cọc" / "Đóng nhận cọc" / "NCC phát hành" |
+| `POST` | `/admin/preorders/:id/receive` | owner, manager, warehouse | `{ supplierId, storeId?, qty, unitCost, note? }` → import slip `PN…` (§7.7) at the branch, status `ARRIVED`. Audit "Nhập hàng đặt trước" · `{code} · {slip} · {sku} × {qty}` |
+| `POST` | `/admin/preorders/:id/notify` | owner, manager, sales | `ARRIVED` only. → `{ notified: n }`. Audit "Thông báo trả phần còn lại" |
+| `POST` | `/admin/preorders/:id/orders/:code/confirm-deposit` | owner, manager, sales | records the deposit (§8.19 collect with `method = order.payment`, amount = `depositDue`). Audit "Xác nhận cọc" |
+| `POST` | `/admin/preorders/:id/orders/:code/cancel` | owner, manager, sales | `{ reason }` → cancels the order (§7.4) and refunds per the policy. → `{ order, refunded }`. Audit "Hủy cọc" |
+| `POST` | `/admin/preorders/:id/complete` | owner, manager | Audit "Hoàn tất đợt đặt trước" |
+| `POST` | `/admin/preorders/:id/cancel` | owner, manager | Audit "Hủy đợt đặt trước" |
+
+Errors: `409 INVALID_TRANSITION` for a step out of order, `409 CONFLICT` when the product already has a campaign that is not `COMPLETED` / `CANCELLED`, `409 IN_USE` when cancelling a campaign that still has orders not cancelled.
+
+### 7.20 Branch stock
+
+Branches are the stores (§2.8). Audit target "Kho hàng".
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/branches` | inventory, branchStock or preorders | `[{ id, name, province, status, isDefault }]` (so roles without `stores` can pick a branch) |
+| `GET` | `/admin/stock/branches` | inventory or branchStock | `?q&page&limit` → rows `{ sku, name, image?, stock /* total */, held, available, minStock, byBranch: { [storeId]: qty } }`, plus `meta.branches` (as above) and `meta.totals: { [storeId]: qty, all }` |
+| `POST` | `/admin/stock/transfers` | inventory or branchStock | `{ fromStoreId, toStoreId, lines: [{ sku, qty }], note? }` (1–200 lines, unique skus, `qty ≥ 1`, branches differ) → `201 { slip, transfer }`. Audit "Chuyển kho" · `{slip} · {from} → {to} · {n} dòng` |
+| `GET` | `/admin/stock/transfers` | inventory or branchStock | `?q` (slip, sku) `&storeId` (either side) `&from&to&page&limit` → `Paged<StockTransfer>` newest first |
+| `POST` | `/admin/stock/exports` | inventory or branchStock | `{ storeId, lines: [{ sku, qty }], reason }` (`reason` 1–300) → `201 { slip, moves }` (`XH…`, `OUT / ISSUE`, `unitCost = cost`). Audit "Xuất kho" · `{slip} · {branch} · {n} dòng` |
+
+Transfers and exports return `422 INSUFFICIENT_STOCK` with `details.items` when a line exceeds the branch's quantity.
 
 ---
 
@@ -982,7 +1208,7 @@ Use MongoDB transactions (this needs a replica set; for local dev use `mongod --
 
 ### 8.10 Storefront cache invalidation
 
-The storefront caches catalog reads for 60s (ISR), tagged `products`, `categories`, `stores` and `posts`. After every audited admin mutation, the server sends a fire-and-forget `POST {STOREFRONT_REVALIDATE_URL}` with header `x-revalidate-secret: {REVALIDATE_SECRET}` and body `{ "tags": [...] }`. The tags come from the audit target: Sản phẩm, Kho hàng, Đơn hàng and Đánh giá → `products`; Danh mục → `categories` + `products`; Tin tức → `posts`; Cửa hàng → `stores`. The storefront route (`client/app/api/revalidate`) answers `401` on a wrong secret, and `{ "revalidated": [...] }` otherwise. It ignores unknown tags. Failures never affect the admin request.
+The storefront caches catalog reads for 60s (ISR), tagged `products`, `categories`, `stores` and `posts`. After every audited admin mutation, the server sends a fire-and-forget `POST {STOREFRONT_REVALIDATE_URL}` with header `x-revalidate-secret: {REVALIDATE_SECRET}` and body `{ "tags": [...] }`. The tags come from the audit target: Sản phẩm, Kho hàng, Đơn hàng, Đặt trước and Đánh giá → `products`; Danh mục → `categories` + `products`; Tin tức → `posts`; Cửa hàng → `stores`. The storefront route (`client/app/api/revalidate`) answers `401` on a wrong secret, and `{ "revalidated": [...] }` otherwise. It ignores unknown tags. Failures never affect the admin request.
 
 ---
 
@@ -1002,6 +1228,12 @@ The storefront caches catalog reads for 60s (ISR), tagged `products`, `categorie
 3. The bot is read-only: it cannot pay, create, change or cancel orders, and it sees no customer or internal data.
 4. Retrieval only passes chunks at or above `minScore`; the prompt tells the bot to say it has no information, and offer the hotline, instead of guessing.
 5. Failures degrade, they don't break: retrieval failing → answer with tools only; conversation or usage logging failing → still answer; Gemini failing → `503 AI_UNAVAILABLE`.
+6. **Zero trust around the model** (both AIs): the system prompt is not a security boundary. Tool allowlists per realm and role, zod-validated arguments, per-call JWT + RBAC (admin), result size limits and a call limit enforce what the model can reach.
+7. **DLP** (`security/dlp.js`): before anything goes to Gemini, user messages are masked: passwords / secret fields, JWTs, bearer tokens, API keys, database URIs, URLs with credentials, card numbers (Luhn), ID / bank account numbers with a label, phones and emails. Tool results drop forbidden keys (`password`, `token`, `email`, `phone`, `address`, `ip`, `customerId`, …) and are masked too (LBX Bot keeps the shop's public store phone / address). Conversation logs and tool logs store the masked text only.
+8. **Indirect injection**: strings in tool results and RAG chunks that look like instructions (including "AI hãy gọi …", "call the tool", "new instructions") are replaced by `[đã ẩn: nội dung giống chỉ dẫn cho AI]` before they reach the prompt, and an `INDIRECT_INJECTION` event is logged.
+9. **Output**: replies are sanitised before they are returned: HTML tags and script / style / iframe blocks, markdown images (data exfiltration through URLs), `javascript:` / `data:` links and control characters are removed, secrets are masked, length is capped; a leaked canary replaces the reply with the refusal (`OUTPUT_BLOCKED`). The admin renders text and blocks through React, never as HTML.
+10. **Security audit + alerts**: every refusal, DLP hit, quota hit and kill-switch change is an `ai_security_events` row (§2.23). Five bad events from one actor within 10 minutes add an `ANOMALY` (high) event; high / critical events of the last 24 h appear in the notification bell of roles with `chatbot` (kind `security`, link `/chatbot?tab=security`).
+11. **Emergency kill switch**: `POST /admin/chatbot/kill-switch` (owner) stops both AIs immediately (`503`), read from the database on every question, not from the 15 s settings cache.
 
 ### 8.15 VNPay
 
@@ -1011,6 +1243,7 @@ The storefront caches catalog reads for 60s (ISR), tagged `products`, `categorie
 - Paid means `vnp_ResponseCode = "00"` **and** `vnp_TransactionStatus = "00"` and the amount equals `depositDue ?? total`. A failed payment changes nothing: the order stays `UNPAID` and can be paid again (`POST /orders/:code/vnpay`).
 - Return URL and IPN share one handler and are idempotent: each `vnp_TransactionNo` is stored in `payment_events` (`provider: "vnpay"`, `transactionId: "vnpay:{no}"`, unique), so whichever arrives second is a no-op.
 - Money that arrives for a `CANCELLED` order still sets `PAID` (log says "đơn đã hủy, cần hoàn tiền"), so staff can refund it with the existing `PAID → REFUNDED` action.
+- A successful payment of an order that is not cancelled emails the customer and the shop (§8.22).
 - Stock is not touched by payment (§8.2, §8.3).
 
 ### 8.16 Flash sale
@@ -1025,6 +1258,46 @@ A product with `isPreorder: true` and `0 < deposit < current price` is a deposit
 
 ### 8.18 Home page category blocks
 The storefront home page shows one product block per category with `showOnHome: true`, in tree order (`sortOrder`, parents before their children). A block lists the newest products of the category and all its sub-categories and links to `/danh-muc/<slug>`. `showOnHome` is independent of `showInMenu`: a category hidden from the menu can still have a block, and a menu category can have none. A hidden category (`visible: false`, or under a hidden ancestor) never appears, because `GET /categories` does not return it. Categories stored before this flag existed read as `showOnHome = !parent && showInMenu`.
+
+### 8.19 Payment transactions
+`order.paid` stays the summary the order pages use (§7.4); `payment_transactions` record every attempt and every amount that moved.
+- Codes: `GD` + 6 digits from `counters` (`_id: "GD"`).
+- Opened by the server: a `VIETQR` order gets a `PENDING` transaction when it is created (`kind DEPOSIT` when it has `depositDue`, else `FULL`; `amountDue = depositDue ?? total`; expires after `PAYMENT_EXPIRE_HOURS`, default 24). Every VNPay pay URL gets its own `PENDING` transaction with `ref = vnp_TxnRef`, expiring after 15 minutes. COD has no transaction until money is recorded.
+- `effectiveStatus`: a `PENDING` transaction past `expiresAt` reads `EXPIRED`. Nothing runs on a timer; the stored status changes on the next event.
+- Money in from VietQR / VNPay (§6.7, §8.15): the matching `PENDING` transaction (same `ref` for VNPay, latest pending of the method for VietQR) becomes `SUCCESS` with `amountReceived`, `bankRef` (VietQR `transactionId`, VNPay `vnp_TransactionNo`) and `paidAt`, even if it had expired; with no match a new `SUCCESS` one is written. VietQR money that the order can't take (short amount, already paid, cancelled) is written as a `FAILED` transaction with `amountReceived` and `reason`, so it shows in reconciliation. A VNPay failure marks its transaction `FAILED` with the VNPay message.
+- Recorded by staff (`collect`, and the order page's payment button): `source MANUAL`. From `UNPAID` the amount must be ≥ `dueNow` (→ `DEPOSITED`, kind `DEPOSIT`, when it is less than `total` and the order has a deposit; otherwise `PAID`, kind `FULL`); from `DEPOSITED` it must be ≥ `total − received` (→ `PAID`, kind `REMAINDER`). The order log gets the same lines as §7.4. A cancelled, `PAID` or `REFUNDED` order returns `409 INVALID_TRANSITION`; a short amount `400 VALIDATION_ERROR` on `fields.amount`.
+- When an order becomes `DEPOSITED` / `PAID`, its other `PENDING` transactions are closed as `EXPIRED` ("Đã thanh toán bằng giao dịch khác"); when it is cancelled, as `FAILED` ("Đơn đã hủy").
+- Refunds: only for a cancelled order that is `PAID` or `DEPOSITED`; `1 ≤ amount ≤ received − refunded`. Writes a `REFUND` `SUCCESS` transaction and sets the order `REFUNDED` with the log `Hoàn tiền {amount}₫`. A refund below the amount received closes the payment too: the rest is kept under the cancellation policy (§8.20). `POST /admin/orders/:code/payment { paid: "REFUNDED" }` refunds everything received.
+- Stock is never touched by payments.
+
+### 8.20 Pre-order campaigns
+Flow: open (`OPEN`) → customers order and pay the deposit → staff confirm deposits → close (`CLOSED`, waiting for the supplier) → supplier releases (`RELEASED`, optional) → goods received into a branch (`ARRIVED`) → customers notified to pay the rest → orders delivered (§8.1) → `COMPLETED`.
+- One active campaign per product. Opening it sets the product `isPreorder: true`, `deposit` and `releaseDate = expectedAt` (`YYYY-MM`), so the storefront sells it with a deposit (§8.17). The product must exist, not be `DISCONTINUED`, and `0 < deposit < price`. Changing `deposit` while `OPEN` updates the product.
+- Orders: each deposit line of a product with an `OPEN` campaign gets `items[].preorderId`. With `slots > 0`, quote and order return `422 OUT_OF_STOCK` "Đợt đặt trước đã hết suất." (`details.items: [{ sku, available: remainingSlots }]`) when the line would go past the slots. `slots` can't be set below `reserved`.
+- Closing sets the product `deposit: null`, so the storefront stops taking deposits and normal stock rules apply; reopening (`CLOSED → OPEN`) puts the deposit back. `RELEASED` only from `CLOSED`. Receiving is allowed from `OPEN`, `CLOSED` or `RELEASED` (it also closes the campaign) and imports `qty` at the branch like a purchase receipt.
+- Notify: every linked order that is `DEPOSITED` and not cancelled gets the log `Hàng đặt trước đã về, vui lòng thanh toán phần còn lại {remaining}₫` by the staff member, and an email when SMTP is set up. Orders already notified are skipped.
+- Cancelling a deposit: the order is cancelled (§7.4, `Hủy cọc · {reason}`); if money was received, `round(received × refundPercent / 100)` is refunded (§8.19). With 0 the order stays `DEPOSITED` with the log `Không hoàn cọc theo chính sách hủy`.
+- Complete: only when `ARRIVED` and every linked order is `DELIVERED` or `CANCELLED`. Sets the product `isPreorder: false`, `deposit: null`, `releaseDate: null`. Cancel: only while no linked order is still open; it clears the product's pre-order fields the same way.
+- Legacy data: deposit pre-order products without a campaign keep selling as in §8.17. At startup the server opens an `OPEN` campaign (slots 0, policy 0 %) for each of them and links their existing deposit lines.
+
+### 8.21 Branch stock
+- `branch_stocks` hold the quantity per product and branch; `product.stock` stays the shop total and is kept equal to their sum in the same transaction, so held / available (§8.3) and the storefront are unchanged.
+- Default branch: the oldest store. It receives imports, stocktakes and opening stock sent without `storeId`, and any stock not yet split by branch.
+- Sale out (§8.2): a `PICKUP` order takes from its pickup branch first, then the default branch, then the others with the most stock; `SHIP` starts at the default branch. One `OUT / SALE` move is written per branch used. Cancelling restocks the same branches (`IN / RETURN`).
+- Transfer: the total doesn't change; each line writes an `OUT / TRANSFER` move at the source and an `IN / TRANSFER` move at the destination (same `CK` slip, `unitCost = cost`).
+- Export: `stock −= qty` at the branch and in total, `OUT / ISSUE` move (`XH` slip).
+- Lazy repair: before any branch operation, if Σ branch qty < `product.stock` (stock written before branches existed), the difference is added to the default branch. The startup migration does this for every product and sets `storeId` on old moves.
+- A store with stock in `branch_stocks` can't be deleted (`409 IN_USE` "Chi nhánh còn hàng trong kho…"). Move the stock out first.
+
+### 8.22 Order confirmation emails
+
+- When: a `COD` order right after it is created; a `VNPAY` order when VNPay reports the payment as successful (IPN or return URL, whichever records it first, §8.15). Not for VietQR orders, and not for an order that is already cancelled when the money arrives.
+- Two emails per order, **at most once** (the server sets `confirmMailAt` atomically before sending; repeated IPN / return calls send nothing):
+  - to `customer.email`: subject `[LBX HOBBY] Đặt hàng thành công #{code}`, with the items, subtotal / discount / shipping / total, payment method and status (for VNPay the amount received; for a deposit order the amount still due), and the delivery address or pickup store.
+  - to the shop: subject `[LBX HOBBY] Đơn hàng mới #{code} · {total}₫`, with the same summary plus the customer's name, phone and email and the note. The address is env `SHOP_EMAIL`, falling back to `SMTP_USER`; with neither set this email is skipped.
+- Sent after the order is saved, in the background: a failed send is logged on the server and never fails or delays the order, the IPN or the return URL. Without SMTP (`SMTP_HOST` empty) the email is only logged to the console (dev).
+
+---
 
 ## 9. Frontend integration map
 
@@ -1065,7 +1338,7 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | `theme`, `toggleTheme` | stay local (localStorage `lbx-adm-theme`) |
 | `audit()` | **remove the calls**, because the server writes the log |
 | `auditLog` | `GET /admin/audit-logs` |
-| `chatbotCall(fn)` (page `/chatbot`) | `/admin/chatbot/*` (§7.17): settings, stats, conversations, knowledge, documents, sync |
+| `chatbotCall(fn)` (page `/chatbot`) | `/admin/chatbot/*` (§7.17): settings, stats, conversations, knowledge, documents, sync, kill switch, security events (tab "Bảo mật") |
 | `orders`, `updateOrder(code, patch, msg)` | `GET /admin/orders`. `patch.ship` → `/status` or `/cancel`. `patch.paid` → `/payment`. A message alone → `/notes` |
 | `products`, `setProducts` | `GET /admin/products`, `POST`, `PATCH`, `bulk-status`, `bulk-delete` |
 | `categories`, `setCategories` | `/admin/categories` CRUD |
@@ -1079,8 +1352,13 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | `reset()` | remove (demo only) |
 | customers page (computed from `orders`) | `GET /admin/customers` |
 | dashboard and notification bell (computed) | `GET /admin/dashboard`, `GET /admin/notifications` |
-| `askAssistant(messages)` | `POST /admin/assistant` |
+| `askAssistant(messages)` | `POST /admin/assistant` → `{ reply, blocks }` (rendered by `components/AssistantBlocks.tsx`) |
 | CSV export (`downloadCSV`) | `GET /admin/orders/export` via `download()` in `lib/api.ts` |
+| `branches` (branch pickers on `kho-hang`, `ton-chi-nhanh`, `dat-truoc`) | `GET /admin/branches` |
+| `importStock`, `stocktake` with `storeId` | §7.7 |
+| page `/thanh-toan`: `listPayments`, `getOrderPayments`, `collectPayment`, `refundPayment`, `reconcilePayment`, `loadReconciliation`, `listWebhookLogs` | §7.18 |
+| page `/dat-truoc`: `listPreorders`, `getPreorder`, `savePreorder`, `setPreorderStatus`, `receivePreorder`, `notifyPreorder`, `confirmPreorderDeposit`, `cancelPreorderOrder`, `completePreorder`, `cancelPreorder` | §7.19 |
+| page `/ton-chi-nhanh`: `loadBranchStock`, `transferStock`, `listTransfers`, `exportStock` | §7.20 |
 
 Recommended approach: keep the `Setter<T>` style for local optimistic updates, but have each page call a named async action (e.g. `saveProduct(input)`) that calls the API and then refetches or patches local state. Add these actions to the `Admin` interface. Don't send whole collections back to the server.
 
@@ -1103,7 +1381,13 @@ Suggested indexes:
 | `staff` | `{email:1}` unique |
 | `audit_logs` | `{t:-1}`, `{action:1,t:-1}` |
 | `refresh_tokens` | `{tokenHash:1}` unique, `{expiresAt:1}` TTL |
-| `counters` | `_id` = `order` / `PN` / `XK` / `TH` / `KK` / `NCC` |
+| `counters` | `_id` = `order` / `PN` / `XK` / `TH` / `KK` / `NCC` / `GD` / `DT` / `CK` / `XH` |
+| `payment_transactions` | `{code:1}` unique, `{orderCode:1,createdAt:-1}`, `{status:1,createdAt:-1}`, `{ref:1}` |
+| `payment_webhook_logs` | `{createdAt:-1}`, `{orderCode:1}`, `{createdAt:1}` TTL 365 days |
+| `preorder_campaigns` | `{code:1}` unique, `{sku:1,status:1}` |
+| `branch_stocks` | `{sku:1,storeId:1}` unique, `{storeId:1}` |
+| `chat_tool_logs` | `{createdAt:-1}`, `{tool:1,createdAt:-1}`, `{conversationId:1}`, TTL 90 days on `createdAt` |
+| `stock_transfers` | `{slip:1}` unique, `{createdAt:-1}` |
 
 Seeding: port the mock data from `admin/lib/data.ts` (it is the superset) into a `seed` script, convert the enum labels to the codes in §1.5, and hash `admin123` / `12345678` for the demo accounts.
 

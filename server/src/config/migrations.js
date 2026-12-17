@@ -2,6 +2,7 @@
 import mongoose from "mongoose";
 import { slugify } from "../utils/slugify.js";
 import { recomputeRating } from "../modules/reviews/review.service.js";
+import { migrateBranchStock, migratePayments, migratePreorders } from "./migrations.modules.js";
 
 export async function runMigrations() {
   // Đường dẫn bài viết tự tạo từng bị dư "-" ở cuối (không lưu lại được khi sửa bài).
@@ -35,5 +36,13 @@ export async function runMigrations() {
 
   if (renamed.modifiedCount || fixed.modifiedCount) {
     console.log(`🛠  Migration sản phẩm: đổi isNew→newArrival ${renamed.modifiedCount}, bù createdAt/updatedAt ${fixed.modifiedCount}`);
+  }
+
+  // Module mới (API.md §8.19–8.21): tồn chung → tồn theo chi nhánh, đơn đã trả → giao dịch, hàng đặt cọc → đợt đặt trước
+  const branch = await migrateBranchStock();
+  const pay = await migratePayments();
+  const pre = await migratePreorders();
+  if (branch.split || branch.moves || pay.created || pay.logs || pre.created) {
+    console.log(`🛠  Migration: chia ${branch.split} SP vào chi nhánh mặc định, gắn chi nhánh ${branch.moves} phiếu kho, ${pay.created} giao dịch, ${pay.logs} lịch sử webhook, ${pre.created} đợt đặt trước`);
   }
 }

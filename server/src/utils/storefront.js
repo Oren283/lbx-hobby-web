@@ -8,7 +8,8 @@ const TAGS_BY_TARGET = {
   "Danh mục": ["categories", "products"],
   "Kho hàng": ["products"], // tồn kho → "Hết hàng" / số lượng có thể bán
   "Đơn hàng": ["products"], // xuất / hoàn kho, số đã bán
-  "Đánh giá": ["products"], // điểm sao trung bình
+  "Đánh giá": ["products"],
+  "Đặt trước": ["products"], // mở / đóng đợt đặt trước đổi tiền cọc của sản phẩm // điểm sao trung bình
   "Tin tức": ["posts"],
   "Cửa hàng": ["stores"],
 };

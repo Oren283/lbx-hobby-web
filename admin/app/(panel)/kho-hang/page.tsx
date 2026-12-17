@@ -1,7 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ClipboardCheck, Download, PackagePlus } from "lucide-react";
+import { Boxes, ClipboardCheck, Download, PackagePlus } from "lucide-react";
 import { vnd, cx } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, Field, Modal, PageHead, Search, Stat, Table, Tabs, Thumb, downloadCSV, inputCls } from "@/components/ui";
@@ -9,11 +9,15 @@ import { Badge, Btn, Card, Field, Modal, PageHead, Search, Stat, Table, Tabs, Th
 type Tab = "stock" | "moves";
 
 export default function InventoryPage() {
-  const { products, orders, moves, suppliers, importStock, stocktake } = useAdmin();
+  const { products, orders, moves, suppliers, importStock, stocktake, branches, branchCall, can } = useAdmin();
   const [tab, setTab] = useState<Tab>("stock");
   const [q, setQ] = useState("");
-  const [imp, setImp] = useState<{ supplierId: string; lines: { sku: string; qty: string; unitCost: string }[] } | null>(null);
-  const [adj, setAdj] = useState<{ sku: string; actual: string; note: string } | null>(null);
+  const [imp, setImp] = useState<{ supplierId: string; storeId: string; lines: { sku: string; qty: string; unitCost: string }[] } | null>(null);
+  const [adj, setAdj] = useState<{ sku: string; storeId: string; actual: string; note: string } | null>(null);
+  /** Tồn của sản phẩm tại chi nhánh đang kiểm (null khi đang tải / chưa có chi nhánh). */
+  const [branchQty, setBranchQty] = useState<number | null>(null);
+  const defaultBranch = branches.find((b) => b.isDefault)?.id ?? branches[0]?.id ?? "";
+  const branchName = (id?: string) => branches.find((b) => b.id === id)?.name;
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,12 +31,28 @@ export default function InventoryPage() {
   const rows = products.filter((p) => !q || (p.name + p.sku).toLowerCase().includes(q.toLowerCase()));
   const nameOf = (sku: string) => products.find((p) => p.sku === sku)?.name ?? sku;
 
+  // Kiểm kho theo chi nhánh: tồn hệ thống là tồn của chi nhánh đó (API.md §8.21)
+  const adjSku = adj?.sku;
+  const adjStore = adj?.storeId;
+  useEffect(() => {
+    if (!adjSku || !adjStore) return;
+    let live = true;
+    setBranchQty(null);
+    branchCall((api) => api.matrix({ q: adjSku, page: 1, limit: 20 })).then((r) => {
+      if (!live) return;
+      const qty = r.data?.data.find((x) => x.sku === adjSku)?.byBranch[adjStore] ?? 0;
+      setBranchQty(qty);
+      setAdj((a) => (a && a.sku === adjSku && a.storeId === adjStore ? { ...a, actual: String(qty) } : a));
+    });
+    return () => { live = false; };
+  }, [adjSku, adjStore, branchCall]);
+
   // Số phiếu (PN…, KK…) do server cấp; tồn kho và giá vốn cập nhật ở server rồi tải lại.
   const doImport = async () => {
     if (!imp) return;
     const lines = imp.lines.filter((l) => l.sku && +l.qty > 0).map((l) => ({ sku: l.sku, qty: +l.qty, unitCost: +l.unitCost || 0 }));
     setBusy(true);
-    const r = await importStock({ supplierId: imp.supplierId, lines });
+    const r = await importStock({ supplierId: imp.supplierId, storeId: imp.storeId || undefined, lines });
     setBusy(false);
     setErr(r.error ?? "");
     if (r.error) return;
@@ -43,7 +63,7 @@ export default function InventoryPage() {
   const doAdjust = async () => {
     if (!adj) return;
     setBusy(true);
-    const r = await stocktake({ sku: adj.sku, actual: +adj.actual, note: adj.note.trim() || undefined });
+    const r = await stocktake({ sku: adj.sku, actual: +adj.actual, note: adj.note.trim() || undefined, storeId: adj.storeId || undefined });
     setBusy(false);
     setErr(r.error ?? "");
     if (r.error) return;
@@ -58,8 +78,9 @@ export default function InventoryPage() {
         sub="Tồn kho, phiếu nhập / xuất / kiểm kho"
         right={
           <>
-            <Btn icon={ClipboardCheck} disabled={!first} onClick={() => { setErr(""); setAdj({ sku: first.sku, actual: String(first.stock), note: "" }); }}>Kiểm kho</Btn>
-            <Btn kind="primary" icon={PackagePlus} disabled={!activeSup.length || !first} onClick={() => { setErr(""); setImp({ supplierId: activeSup[0]?.id ?? "", lines: [{ sku: first.sku, qty: "1", unitCost: String(first.cost) }] }); }}>
+            {can("branchStock") && <Btn icon={Boxes} href="/ton-chi-nhanh">Tồn chi nhánh</Btn>}
+            <Btn icon={ClipboardCheck} disabled={!first} onClick={() => { setErr(""); setAdj({ sku: first.sku, storeId: defaultBranch, actual: String(first.stock), note: "" }); }}>Kiểm kho</Btn>
+            <Btn kind="primary" icon={PackagePlus} disabled={!activeSup.length || !first} onClick={() => { setErr(""); setImp({ supplierId: activeSup[0]?.id ?? "", storeId: defaultBranch, lines: [{ sku: first.sku, qty: "1", unitCost: String(first.cost) }] }); }}>
               Nhập hàng
             </Btn>
           </>
@@ -81,7 +102,7 @@ export default function InventoryPage() {
         <div className="flex flex-wrap gap-2">
           <Search value={q} onChange={setQ} placeholder="Tên hoặc mã sản phẩm" />
           {tab === "moves" && (
-            <Btn icon={Download} className="ml-auto" onClick={() => downloadCSV("the-kho", ["Phiếu", "Thời gian", "Loại", "Mã SP", "Sản phẩm", "SL", "Đơn giá", "Ghi chú", "Người tạo"], moves.map((m) => [m.slip, m.t, m.type, m.sku, nameOf(m.sku), m.qty, m.unitCost, m.note, m.by]))}>
+            <Btn icon={Download} className="ml-auto" onClick={() => downloadCSV("the-kho", ["Phiếu", "Thời gian", "Loại", "Mã SP", "Sản phẩm", "SL", "Đơn giá", "Chi nhánh", "Ghi chú", "Người tạo"], moves.map((m) => [m.slip, m.t, m.type, m.sku, nameOf(m.sku), m.qty, m.unitCost, branchName(m.storeId) ?? "", m.note, m.by]))}>
               Xuất Excel
             </Btn>
           )}
@@ -101,7 +122,7 @@ export default function InventoryPage() {
           />
         ) : (
           <Table
-            minWidth={980}
+            minWidth={1100}
             rows={moves.filter((m) => !q || (m.sku + nameOf(m.sku) + m.slip).toLowerCase().includes(q.toLowerCase()))}
             cols={[
               { h: "Phiếu", w: "90px", r: (m) => <span className="font-semibold text-a-link">{m.slip}</span> },
@@ -110,6 +131,7 @@ export default function InventoryPage() {
               { h: "Sản phẩm", r: (m) => <span className="line-clamp-1">{nameOf(m.sku)}</span> },
               { h: "SL", w: "60px", align: "center", r: (m) => <b className={m.qty > 0 ? "text-t-ok" : "text-t-bad"}>{m.qty > 0 ? "+" : ""}{m.qty}</b> },
               { h: "Đơn giá", w: "110px", align: "right", r: (m) => vnd(m.unitCost) },
+              { h: "Chi nhánh", w: "130px", r: (m) => <span className="text-[13px]">{branchName(m.storeId) ?? "—"}</span> },
               { h: "Ghi chú", w: "140px", r: (m) => <span className="text-[13px] text-a-muted">{m.note} · {m.by}</span> },
             ]}
           />
@@ -124,6 +146,13 @@ export default function InventoryPage() {
                 {activeSup.map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}
               </select>
             </Field>
+            {branches.length > 0 && (
+              <Field label="Nhập về chi nhánh">
+                <select value={imp.storeId} onChange={(e) => setImp({ ...imp, storeId: e.target.value })} className={inputCls}>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}{b.isDefault ? " (mặc định)" : ""}</option>)}
+                </select>
+              </Field>
+            )}
             {imp.lines.map((l, i) => (
               <div key={i} className="grid grid-cols-[minmax(0,1fr)_80px_130px] gap-2">
                 <select value={l.sku} onChange={(e) => { const lines = [...imp.lines]; lines[i] = { ...l, sku: e.target.value, unitCost: String(products.find((p) => p.sku === e.target.value)?.cost ?? 0) }; setImp({ ...imp, lines }); }} className={inputCls}>
@@ -148,8 +177,17 @@ export default function InventoryPage() {
                 {products.map((p) => <option key={p.sku} value={p.sku}>{p.sku} · {p.name}</option>)}
               </select>
             </Field>
+            {branches.length > 0 && (
+              <Field label="Chi nhánh kiểm">
+                <select value={adj.storeId} onChange={(e) => setAdj({ ...adj, storeId: e.target.value })} className={inputCls}>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}{b.isDefault ? " (mặc định)" : ""}</option>)}
+                </select>
+              </Field>
+            )}
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Tồn trên hệ thống"><input disabled value={products.find((p) => p.sku === adj.sku)?.stock ?? 0} className={inputCls} /></Field>
+              <Field label={adj.storeId ? "Tồn hệ thống tại chi nhánh" : "Tồn trên hệ thống"}>
+                <input disabled value={adj.storeId ? (branchQty ?? "…") : products.find((p) => p.sku === adj.sku)?.stock ?? 0} className={inputCls} />
+              </Field>
               <Field label="Tồn thực tế"><input type="number" min={0} value={adj.actual} onChange={(e) => setAdj({ ...adj, actual: e.target.value })} className={inputCls} /></Field>
             </div>
             <Field label="Ghi chú"><input value={adj.note} onChange={(e) => setAdj({ ...adj, note: e.target.value })} className={inputCls} placeholder="Lý do chênh lệch" /></Field>

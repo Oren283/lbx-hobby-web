@@ -45,10 +45,10 @@ export async function embed(texts, taskType) {
 
 /**
  * `usage` (tùy chọn, { in, out }) được cộng dồn số token Gemini đã dùng.
- * @param {{ system: string, messages: {role: "user"|"assistant", content: string, image?: {mimeType: string, data: string}}[], tools: {name, description, parameters?, run}[], usage?: {in: number, out: number}, maxOutputTokens?: number }} input
+ * @param {{ system: string, messages: {role: "user"|"assistant", content: string, image?: {mimeType: string, data: string}}[], tools: {name, description, parameters?, run}[], usage?: {in: number, out: number}, maxOutputTokens?: number, dispatch?: (name: string, args: object) => Promise<object> }} input
  * @returns {Promise<string>} câu trả lời cuối cùng
  */
-export async function converse({ system, messages, tools, usage, maxOutputTokens }) {
+export async function converse({ system, messages, tools, usage, maxOutputTokens, dispatch }) {
   if (!env.GEMINI_API_KEY) throw new ApiError("AI_UNAVAILABLE");
   const contents = messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [...(m.image ? [{ inlineData: m.image }] : []), { text: m.content }] }));
   const declarations = tools.map(({ run: _run, ...d }) => d);
@@ -80,8 +80,10 @@ export async function converse({ system, messages, tools, usage, maxOutputTokens
       const tool = tools.find((t) => t.name === name);
       let result;
       try {
-        result = tool ? await tool.run(args ?? {}) : { error: "Không có công cụ này." };
+        // dispatch (Trợ lý admin): MỌI tên hàm model gọi, kể cả không khai báo, đi qua runtime để bị từ chối + ghi nhật ký bảo mật
+        result = tool ? await tool.run(args ?? {}) : dispatch ? await dispatch(name, args ?? {}) : { error: "Không có công cụ này." };
       } catch (err) {
+        if (err.fatal) throw err; // vd. phiên nhân viên bị thu hồi giữa chừng: dừng cả câu trả lời
         console.error(`Công cụ chat ${name}:`, err.message);
         result = { error: "Không tra cứu được dữ liệu." };
       }

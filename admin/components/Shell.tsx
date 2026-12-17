@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  Bell, ExternalLink, FolderTree, LayoutDashboard, LogOut, Menu, Moon, Newspaper, Package, PanelLeftClose, PanelLeftOpen, Receipt, ScrollText,
+  Bell, ChevronDown, FolderTree, LayoutDashboard, LogOut, Menu, Moon, Newspaper, Package, PanelLeftClose, PanelLeftOpen, Receipt, ScrollText,
   RefreshCw, Search, ShieldCheck, Star, Store, Sun, TicketPercent, Truck, Users, Warehouse, type LucideIcon, Bot,
+  Boxes, CalendarClock, CreditCard, UserRound,
 } from "lucide-react";
 import { ROLES, type AdminPage } from "@/lib/data";
 import { Logo } from "@/components/Logo";
@@ -13,24 +14,70 @@ import { PAGE_PATH, pageOf, useAdmin } from "@/lib/store";
 import { Btn, inputCls } from "./ui";
 import { Assistant } from "./Assistant";
 
-const NAV: [AdminPage, string, LucideIcon][] = [
-  ["dashboard", "Tổng quan", LayoutDashboard],
-  ["orders", "Đơn hàng", Receipt],
-  ["products", "Sản phẩm", Package],
-  ["categories", "Danh mục", FolderTree],
-  ["inventory", "Kho hàng", Warehouse],
-  ["suppliers", "Nhà cung cấp", Truck],
-  ["news", "Tin tức", Newspaper],
-  ["customers", "Khách hàng", Users],
-  ["reviews", "Đánh giá", Star],
-  ["stores", "Cửa hàng", Store],
-  ["promos", "Khuyến mãi", TicketPercent],
-  ["staff", "Nhân viên & phân quyền", ShieldCheck],
-  ["chatbot", "Chatbot AI", Bot],
-  ["audit", "Nhật ký thao tác", ScrollText],
+type NavItem = [AdminPage, string, LucideIcon];
+const HOME: NavItem = ["dashboard", "Tổng quan", LayoutDashboard];
+/** Nhóm menu sidebar; bấm tiêu đề để đóng / mở nhóm (ghi nhớ trong localStorage). */
+const NAV_GROUPS: { key: string; label: string; items: NavItem[] }[] = [
+  { key: "sales", label: "Bán hàng", items: [["orders", "Đơn hàng", Receipt], ["payments", "Thanh toán", CreditCard], ["preorders", "Pre-order", CalendarClock]] },
+  {
+    key: "stock",
+    label: "Sản phẩm & kho",
+    items: [["products", "Sản phẩm", Package], ["categories", "Danh mục", FolderTree], ["inventory", "Kho hàng", Warehouse], ["branchStock", "Tồn chi nhánh", Boxes], ["suppliers", "Nhà cung cấp", Truck]],
+  },
+  { key: "marketing", label: "Marketing", items: [["customers", "Khách hàng", Users], ["reviews", "Đánh giá", Star], ["promos", "Mã giảm giá", TicketPercent], ["news", "Tin tức", Newspaper]] },
+  { key: "system", label: "Hệ thống", items: [["stores", "Cửa hàng", Store], ["chatbot", "AI Assistant", Bot], ["staff", "Nhân viên & phân quyền", ShieldCheck], ["audit", "Nhật ký thao tác", ScrollText]] },
 ];
+const CLOSED_KEY = "lbx-adm-nav-closed";
 
-const STORE_URL = process.env.NEXT_PUBLIC_STORE_URL ?? "http://localhost:3000";
+
+/** Ô tài khoản ở góc phải thanh trên: bấm mở menu Hồ sơ / Đăng xuất. */
+function AccountMenu() {
+  const { user, logout } = useAdmin();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  if (!user) return null;
+  const item = "flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm text-a-ink hover:bg-a-hover";
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Tài khoản"
+        className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2 hover:bg-a-hover"
+      >
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-a-hover text-[13px] font-semibold text-a-ink">{user.name[0]}</span>
+        <span className="hidden min-w-0 flex-col text-left leading-tight md:flex">
+          <span className="max-w-[140px] truncate text-sm font-medium text-a-ink">{user.name}</span>
+          <span className="text-xs text-a-muted">{ROLES[user.role].label}</span>
+        </span>
+        <ChevronDown size={16} className="text-a-muted" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 overflow-hidden rounded-[10px] border border-a-line bg-a-surface py-1 shadow-[0_12px_32px_rgba(0,0,0,0.18)]">
+          <div className="border-b border-a-line px-3.5 py-2.5">
+            <div className="truncate text-sm font-semibold text-a-ink">{user.name}</div>
+            <div className="text-xs text-a-muted">{ROLES[user.role].label}</div>
+          </div>
+          <Link role="menuitem" href="/ho-so" onClick={() => setOpen(false)} className={item}><UserRound size={16} />Hồ sơ</Link>
+          <button role="menuitem" type="button" onClick={async () => { setOpen(false); await logout(); router.replace("/login"); }} className={cx(item, "text-t-bad")}>
+            <LogOut size={16} />Đăng xuất
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Khóa localStorage lưu các thông báo nhân viên này đã xem (thông báo do server tính, không có trạng thái đọc). */
 const seenKey = (staffId: string) => `lbx-adm-notif-seen:${staffId}`;
@@ -89,7 +136,7 @@ function NotifBell() {
 }
 
 export function Shell({ children }: { children: React.ReactNode }) {
-  const { ready, user, can, logout, theme, toggleTheme, orders, syncing, syncError, reload } = useAdmin();
+  const { ready, user, can, theme, toggleTheme, orders, syncing, syncError, reload } = useAdmin();
   const router = useRouter();
   const path = usePathname();
   const [side, setSide] = useState(false);
@@ -100,6 +147,36 @@ export function Shell({ children }: { children: React.ReactNode }) {
     localStorage.setItem("lbx-adm-sidebar", mini ? "full" : "mini");
     setMini(!mini);
   };
+  // Nhóm đang đóng
+  const [closed, setClosed] = useState<Set<string>>(() => {
+    if (typeof window === "undefined") return new Set();
+    try {
+      return new Set(JSON.parse(localStorage.getItem(CLOSED_KEY) ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const saveClosed = (next: Set<string>) => {
+    localStorage.setItem(CLOSED_KEY, JSON.stringify([...next]));
+    setClosed(next);
+  };
+  const toggleGroup = (key: string) => {
+    const next = new Set(closed);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    saveClosed(next);
+  };
+  // Chuyển tới trang nằm trong nhóm đang đóng (link, tìm đơn…) thì mở nhóm đó một lần; sau đó vẫn bấm đóng được
+  useEffect(() => {
+    const g = NAV_GROUPS.find((x) => x.items.some(([k]) => PAGE_PATH[k] === path || path.startsWith(`${PAGE_PATH[k]}/`)));
+    setClosed((c) => {
+      if (!g || !c.has(g.key)) return c;
+      const next = new Set(c);
+      next.delete(g.key);
+      localStorage.setItem(CLOSED_KEY, JSON.stringify([...next]));
+      return next;
+    });
+  }, [path]);
   useEffect(() => {
     if (ready && !user) router.replace("/login");
   }, [ready, user, router]);
@@ -109,6 +186,24 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const cur = pageOf(path);
   const allowed = can(cur);
   const pending = orders.filter((o) => o.ship === "Chờ xác nhận").length;
+  /** Một mục menu: chấm nhỏ khi sidebar đầy đủ (như mẫu), icon khi thu gọn. `home`: luôn có icon. */
+  const navLink = ([k, l, I]: NavItem, home: boolean) => {
+    const on = cur === k;
+    return (
+      <Link key={k} href={PAGE_PATH[k]} title={mini ? l : undefined} className={cx("relative flex shrink-0 items-center gap-3 rounded-md px-3 py-2 text-sm", mini && "lg:justify-center", on ? "bg-t-bad/13 font-semibold text-t-bad" : "text-a-ink hover:bg-a-hover")}>
+        {home ? (
+          <I size={18} className="shrink-0" />
+        ) : (
+          <>
+            <I size={18} className={cx("hidden shrink-0", mini && "lg:block")} />
+            <span className={cx("flex w-[18px] shrink-0 justify-center", mini && "lg:hidden")}><span className={cx("size-1.5 rounded-full", on ? "bg-t-bad" : "bg-a-muted")} /></span>
+          </>
+        )}
+        <span className={cx("flex-1", mini && "lg:sr-only")}>{l}</span>
+        {k === "orders" && pending > 0 && <span className={cx("min-w-5 rounded-[10px] bg-brand px-1.5 text-center text-xs font-semibold leading-5 text-white", mini && "lg:absolute lg:right-0 lg:top-0 lg:min-w-4 lg:px-1 lg:text-[10px] lg:leading-4")}>{pending}</span>}
+      </Link>
+    );
+  };
 
   return (
     <div className="flex min-h-screen">
@@ -124,27 +219,29 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <Link href="/" className={cx("inline-flex rounded-md bg-white px-2 py-1", mini && "lg:px-1")}><Logo textClassName={mini ? "lg:hidden" : ""} /></Link>
         </div>
         <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-3">
-          {NAV.filter(([k]) => can(k)).map(([k, l, I]) => {
-            const on = cur === k;
+          {can(HOME[0]) && navLink(HOME, true)}
+          {NAV_GROUPS.map((g) => {
+            const items = g.items.filter(([k]) => can(k));
+            if (!items.length) return null;
+            // Bấm tiêu đề để mở / đóng; thanh bên thu gọn (icon) luôn hiện đủ
+            const open = mini || !closed.has(g.key);
             return (
-              <Link key={k} href={PAGE_PATH[k]} title={mini ? l : undefined} className={cx("relative flex shrink-0 items-center gap-3 rounded-md px-3 py-2.5 text-sm", mini && "lg:justify-center", on ? "bg-t-bad/13 font-semibold text-t-bad" : "text-a-ink hover:bg-a-hover")}>
-                <I size={18} className="shrink-0" />
-                <span className={cx("flex-1", mini && "lg:sr-only")}>{l}</span>
-                {k === "orders" && pending > 0 && <span className={cx("min-w-5 rounded-[10px] bg-brand px-1.5 text-center text-xs font-semibold leading-5 text-white", mini && "lg:absolute lg:right-0 lg:top-0 lg:min-w-4 lg:px-1 lg:text-[10px] lg:leading-4")}>{pending}</span>}
-              </Link>
+              <div key={g.key} className="mt-3 flex flex-col gap-0.5 first-of-type:mt-2">
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(g.key)}
+                  aria-expanded={open}
+                  className={cx("flex items-center justify-between px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-a-muted hover:text-a-ink", mini && "lg:hidden")}
+                >
+                  {g.label}
+                  <ChevronDown size={14} className={cx("transition-transform", !open && "-rotate-90")} />
+                </button>
+                {mini && <div className="mx-3 my-1 hidden border-t border-a-line lg:block" />}
+                {open && items.map((it) => navLink(it, false))}
+              </div>
             );
           })}
         </nav>
-        <div className={cx("flex items-center gap-2.5 border-t border-a-line p-3", mini && "lg:flex-col")}>
-          <Link href="/ho-so" title="Hồ sơ của tôi" className={cx("flex min-w-0 flex-1 items-center gap-2.5", mini && "lg:flex-none")}>
-            <span className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-a-hover text-[13px] font-semibold">{user.name[0]}</span>
-            <span className={cx("flex min-w-0 flex-col", mini && "lg:sr-only")}>
-              <span className="truncate text-sm font-medium">{user.name}</span>
-              <span className="text-xs text-a-muted">{ROLES[role].label}</span>
-            </span>
-          </Link>
-          <Btn kind="quiet" icon={LogOut} title="Đăng xuất" onClick={async () => { await logout(); router.replace("/login"); }} />
-        </div>
         <div className={cx("hidden border-t border-a-line px-3 py-2 lg:flex", mini ? "justify-center" : "justify-end")}>
           <Btn kind="quiet" icon={mini ? PanelLeftOpen : PanelLeftClose} onClick={toggleMini} title={mini ? "Mở rộng thanh bên" : "Thu gọn thanh bên"} />
         </div>
@@ -169,7 +266,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <Btn kind="quiet" icon={RefreshCw} title={syncing ? "Đang tải…" : "Tải lại dữ liệu"} onClick={reload} disabled={syncing} />
             <NotifBell />
             <Btn kind="quiet" icon={theme === "dark" ? Sun : Moon} onClick={toggleTheme} title="Đổi giao diện sáng/tối" />
-            <Btn kind="quiet" icon={ExternalLink} title="Mở website" onClick={() => window.open(STORE_URL, "_blank")} />
+            <AccountMenu />
           </div>
         </header>
         <main className="mx-auto flex w-full max-w-[1360px] flex-col gap-5 px-3 pb-12 pt-4 md:px-7 md:pt-6">

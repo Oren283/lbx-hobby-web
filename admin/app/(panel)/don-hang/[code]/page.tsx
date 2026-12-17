@@ -1,6 +1,6 @@
 "use client";
 import { use, useState } from "react";
-import { Banknote, Check, PackageCheck, Printer, Truck, Undo2, X, type LucideIcon } from "lucide-react";
+import { Banknote, Check, CreditCard, PackageCheck, Printer, Truck, Undo2, X, type LucideIcon } from "lucide-react";
 import { METHOD_LABEL, PAYMENT_LABEL, SHIP_FLOW, type ShipStatus } from "@/lib/data";
 import { vnd, cx } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
@@ -10,7 +10,7 @@ const CARRIERS = ["GHN", "GHTK", "Viettel Post", "J&T"];
 
 export default function OrderDetail({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
-  const { orders, products, syncing, setOrderStatus, setOrderPayment, cancelOrder, addOrderNote, printInvoice, user } = useAdmin();
+  const { orders, products, syncing, setOrderStatus, setOrderPayment, cancelOrder, addOrderNote, printInvoice, user, can } = useAdmin();
   const o = orders.find((x) => x.code === code);
   const [track, setTrack] = useState("");
   const [carrier, setCarrier] = useState("GHN");
@@ -62,6 +62,7 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
         sub={`Tạo lúc ${o.date} · Website`}
         right={
           <>
+            {can("payments") && <Btn icon={CreditCard} href={`/thanh-toan?q=${o.code}`}>Giao dịch</Btn>}
             <Btn icon={Printer} onClick={async () => setErr((await printInvoice(o.code)) ?? "")}>In hóa đơn</Btn>
             {canCancel && o.ship !== "Đã hủy" && o.ship !== "Đã giao hàng" && <Btn kind="danger" icon={X} disabled={busy} onClick={() => { setReason(""); setConfirm(true); }}>Hủy đơn</Btn>}
             {next && (

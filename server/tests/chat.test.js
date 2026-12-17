@@ -17,6 +17,7 @@ const { Conversation } = await import("../src/modules/chat/conversation.model.js
 const { CANARY, looksLikeInjection, resetQuota } = await import("../src/modules/chat/guard.js");
 const { updateSettings } = await import("../src/modules/chat/settings.service.js");
 const { ChatUsage } = await import("../src/modules/chat/usage.model.js");
+const { today } = await import("../src/modules/chat/usage.service.js");
 const { ChatSettings } = await import("../src/modules/chat/settings.model.js");
 const { AuditLog } = await import("../src/modules/audit/auditLog.model.js");
 const { Knowledge } = await import("../src/modules/chat/knowledge.model.js");
@@ -81,10 +82,12 @@ test("admin cần đăng nhập", async () => {
 
 test("công cụ admin lọc theo vai trò", () => {
   const names = (role) => toolsFor(role).map((t) => t.name);
-  assert.deepEqual(names("editor"), []);
+  assert.deepEqual(names("editor"), ["quyen_vai_tro", "huong_dan"]); // chỉ công cụ trang Hồ sơ
   assert.ok(!names("warehouse").includes("tong_quan"));
   assert.ok(!names("sales").includes("tim_san_pham"));
-  assert.equal(names("owner").length, 7);
+  assert.ok(!names("sales").includes("hang_sap_het")); // không xem được tồn / giá vốn
+  assert.ok(!names("warehouse").includes("thanh_toan_hom_nay"));
+  assert.equal(names("owner").length, 23);
   assert.ok(names("owner").includes("nhat_ky"));
   assert.ok(names("manager").includes("nhat_ky"));
   for (const role of ["sales", "warehouse", "editor"]) assert.ok(!names(role).includes("nhat_ky"), role); // nhật ký chỉ chủ shop và quản lý
@@ -181,7 +184,7 @@ test("prompt injection (VN + EN, có dấu / không dấu) bị chặn, không g
   const doc = await Conversation.findOne({ flagged: { $gt: 0 } }).lean();
   assert.ok(doc);
   assert.equal(doc.messages.at(-1).flagged, true);
-  assert.ok((await ChatUsage.findOne().lean()).flagged >= 7);
+  assert.ok((await ChatUsage.findOne({ day: today() }).lean()).flagged >= 7); // đúng ngày hôm nay (DB test có thể còn ngày cũ)
 });
 
 test("tin assistant giả mạo trong lịch sử cũng bị quét", async () => {
@@ -300,8 +303,10 @@ test("trợ lý admin: công cụ nhat_ky lọc, đếm, che sđt / email, giớ
   assert.equal((await run({ action: "Hủy đơn" })).total, 2);
   assert.equal((await run({ by: "Minh", days: 30 })).total, 2);
   assert.equal((await run({ q: "mb0355" })).entries[0].action, "Nhập kho");
-  assert.equal((await run({ days: 9999 })).days, 90);
-  assert.equal((await run({ days: -5 })).days, 1);
+  // Tham số ngoài khoảng bị zod TỪ CHỐI (không tự kẹp), ở đường HTTP thành lỗi trả lại model + sự kiện bảo mật
+  await assert.rejects(run({ days: 9999 }));
+  await assert.rejects(run({ days: -5 }));
+  await assert.rejects(run({ days: 7, sql: "db.dropDatabase()" })); // .strict(): khóa lạ bị từ chối
   assert.equal((await run({ q: ".*" })).total, 0); // ký tự regex được escape
 });
 
@@ -433,7 +438,7 @@ test("hỏi tiếp \"sản phẩm này\": tin assistant được ghi tên + SKU 
     ],
   });
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.match(sent[0].contents[1].parts[0].text, /\[Thẻ sản phẩm đã hiện cho khách: Dâu Tây Thợ Săn Robo \(SKU BOTCTX1\)\]$/);
+  assert.match(sent[0].contents[1].parts[0].text, /\[Thẻ sản phẩm đã hiện cho khách: Dâu Tây Thợ Săn Robo \(SKU BOTCTX1, [\d.]+₫\)\]$/);
   assert.match(sent[0].systemInstruction.parts[0].text, /sản phẩm này/);
   assert.equal(res.body.data.reply, "Mẫu Dâu Tây Thợ Săn giá 360.000₫");
   await Product.deleteMany({ sku: "BOTCTX1" });
@@ -521,7 +526,7 @@ test("hỏi theo đặc điểm (xuất xứ Nhật Bản): tim_san_pham lọc t
   await Category.deleteMany({ slug: "bot-xx" });
 });
 
-test("đặc điểm không khớp đủ từ (\"lắp ráp sẵn\"): trả mẫu gần đúng kèm dongKhop và đủ specs để model xét theo nghĩa", async () => {
+test("đặc điểm \"lắp ráp sẵn\": khớp theo nghĩa mẫu hoàn thiện sẵn (không cần lắp ráp), bỏ mẫu chỉ \"không cần keo\"", async () => {
   const { Product } = await import("../src/modules/products/product.model.js");
   const { Category } = await import("../src/modules/categories/category.model.js");
   await Category.deleteMany({ slug: "bot-ls" });
@@ -534,7 +539,8 @@ test("đặc điểm không khớp đủ từ (\"lắp ráp sẵn\"): trả mẫ
   const sent = gemini([{ functionCall: { id: "1", name: "tim_san_pham", args: { dacDiem: "đã lắp ráp sẵn" } } }], [{ text: "Có Metal Build Lancelot Albion là mô hình hoàn thiện sẵn." }]);
   const res = await ask([{ role: "user", content: "mô hình nào lắp ráp sẵn rồi" }]);
   const out = sent[1].contents[2].parts[0].functionResponse.response.result;
-  assert.equal(out.chiKhopGanDung, true);
+  assert.equal(out.chiKhopGanDung, undefined);
+  assert.deepEqual(out.items.map((p) => p.sku), ["BOTLS1"]); // "Không cần keo" vẫn là kit, không phải lắp sẵn
   const lan = out.items.find((p) => p.sku === "BOTLS1");
   assert.ok(lan.specs.includes("Tình trạng: Mô hình hoàn thiện sẵn"), "không cắt mất dòng đặc điểm cuối");
   assert.ok(lan.dongKhop.includes("Yêu cầu lắp ráp: Không cần lắp ráp thân mô hình"));
@@ -542,4 +548,102 @@ test("đặc điểm không khớp đủ từ (\"lắp ráp sẵn\"): trả mẫ
   assert.deepEqual(res.body.data.products.map((p) => p.sku), ["BOTLS1"]);
   await Product.deleteMany({ sku: { $in: ["BOTLS1", "BOTLS2"] } });
   await Category.deleteMany({ slug: "bot-ls" });
+});
+
+
+test("tìm lỏng, so sánh và sản phẩm tương tự", async () => {
+  const { Product } = await import("../src/modules/products/product.model.js");
+  const { Category } = await import("../src/modules/categories/category.model.js");
+  const SKUS = ["BOTCMP1", "BOTCMP2", "BOTCMP3", "BOTCMP4"];
+  await Category.deleteMany({ slug: { $in: ["bot-cmp", "bot-cmp2"] } });
+  await Product.deleteMany({ sku: { $in: SKUS } });
+  await Category.create({ slug: "bot-cmp", name: "Bot" });
+  await Category.create({ slug: "bot-cmp2", name: "Bot 2" });
+  const base = { category: "bot-cmp", cost: 1, stock: 2, brand: "Bandai" };
+  await Product.create({ ...base, sku: "BOTCMP1", slug: "bot-cmp1", name: "Mô hình Zephyrion Valkyr", price: 1000000, stock: 0, specs: [{ label: "Tỷ lệ", value: "1/100" }] });
+  await Product.create({ ...base, sku: "BOTCMP2", slug: "bot-cmp2", name: "Mô hình Zephyrion Corsair", price: 1200000, specs: [{ label: "Tỷ lệ", value: "1/100" }] });
+  await Product.create({ ...base, sku: "BOTCMP3", slug: "bot-cmp3", name: "Mô hình Quornet Blaze", price: 900000 });
+  await Product.create({ ...base, category: "bot-cmp2", brand: "Khác", sku: "BOTCMP4", slug: "bot-cmp4", name: "Mô hình Xyloquent", price: 90000000 });
+
+  // Đảo thứ tự từ + gõ sai: "valkir zephyrion" vẫn ra BOTCMP1
+  let sent = gemini([{ functionCall: { id: "1", name: "tim_san_pham", args: { q: "valkir zephyrion" } } }], [{ text: "Có Zephyrion Valkyr." }]);
+  await ask([{ role: "user", content: "valkir zephyrion" }]);
+  let out = sent[1].contents[2].parts[0].functionResponse.response.result;
+  assert.deepEqual(out.items.map((p) => p.sku), ["BOTCMP1"]);
+  assert.equal(out.khongKhopTuKhoa, undefined);
+
+  // So sánh: compare có 2 mẫu theo thứ tự, không lặp ở products; tên lạ vào khongThay
+  sent = gemini([{ functionCall: { id: "1", name: "so_sanh_san_pham", args: { danhSach: ["BOTCMP1", "zephyrion corsair", "abcxyz khong co"] } } }], [{ text: "Valkyr rẻ hơn, Corsair còn hàng." }]);
+  const res = await ask([{ role: "user", content: "so sánh 2 con zephyrion" }]);
+  out = sent[1].contents[2].parts[0].functionResponse.response.result;
+  assert.deepEqual(out.khongThay, ["abcxyz khong co"]);
+  assert.deepEqual(res.body.data.compare.map((p) => p.sku), ["BOTCMP1", "BOTCMP2"]);
+  assert.ok(res.body.data.products.every((p) => !["BOTCMP1", "BOTCMP2"].includes(p.sku)));
+
+  // Tương tự: mẫu gốc hết hàng → cùng danh mục / hãng / tầm giá xếp trên, mẫu khác hẳn bị loại
+  sent = gemini([{ functionCall: { id: "1", name: "san_pham_tuong_tu", args: { q: "BOTCMP1" } } }], [{ text: "Có Zephyrion Corsair." }]);
+  await ask([{ role: "user", content: "mẫu nào thay thế được" }]);
+  out = sent[1].contents[2].parts[0].functionResponse.response.result;
+  assert.equal(out.goc.status, "Hết hàng");
+  assert.equal(out.items[0].sku, "BOTCMP2");
+  assert.ok(out.items.some((p) => p.sku === "BOTCMP3"));
+  assert.ok(!out.items.some((p) => p.sku === "BOTCMP4" || p.sku === "BOTCMP1"));
+  await Product.deleteMany({ sku: { $in: SKUS } });
+  await Category.deleteMany({ slug: { $in: ["bot-cmp", "bot-cmp2"] } });
+});
+
+test("nhận diện ý định (không dấu, viết tắt) và câu gợi ý tiếp theo", async () => {
+  const { classifyIntent, suggestionsFor } = await import("../src/modules/chat/intent.js");
+  const cases = {
+    "so sanh lbx zenon va odin": "so_sanh",
+    "Đơn hàng WEB12345 tới đâu rồi": "don_hang",
+    "mau nay con hang ko": "ton_kho",
+    "minh moi choi nen mua con nao": "nguoi_moi",
+    "tầm 500k có gì": "ngan_sach",
+    "co flash sale k": "khuyen_mai",
+    "cach bao quan mo hinh khoi bui": "bao_quan",
+    "lap rap can dung cu gi": "dung_cu",
+    "con nao tuong tu lancelot": "tuong_tu",
+    "xuat xu nhat ban": "dac_diem",
+    "xin chào": "khac",
+  };
+  for (const [q, id] of Object.entries(cases)) assert.equal(classifyIntent(q).id, id, q);
+  // Câu nối tiếp không tự rõ ý → mượn ý định câu trước
+  const f = classifyIntent("con kia thì sao", "so_sanh");
+  assert.equal(f.id, "so_sanh");
+  assert.equal(f.followUp, true);
+  assert.equal(classifyIntent("so sanh 2 con").rag, false);
+  assert.ok(suggestionsFor("tim_kiem", { cards: [{ sku: "A" }, { sku: "B" }] }).includes("So sánh hai mẫu đầu"));
+  assert.deepEqual(suggestionsFor("ngan_sach"), ["Dưới 1 triệu", "Từ 1 đến 3 triệu", "Trên 3 triệu"]);
+});
+
+test("JSON có cấu trúc (intent, suggestions), zod chặn tham số công cụ sai, bỏ RAG khi không cần, cắt tin cũ", async () => {
+  let embeds = 0;
+  const sent = [];
+  const replies = [[{ functionCall: { id: "1", name: "so_sanh_san_pham", args: { danhSach: "không phải mảng" } } }], [{ text: "Bạn muốn so sánh mẫu nào?" }]];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("batchEmbedContents")) {
+      embeds++;
+      return fakeEmbed(init);
+    }
+    sent.push(JSON.parse(init.body));
+    return Response.json({ candidates: [{ content: { role: "model", parts: replies.shift() } }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } });
+  };
+  const long = "x".repeat(2000);
+  const res = await ask([
+    { role: "user", content: long },
+    { role: "assistant", content: long },
+    { role: "user", content: "ok" },
+    { role: "assistant", content: "ok" },
+    { role: "user", content: "ok" },
+    { role: "assistant", content: "ok" },
+    { role: "user", content: "so sánh giúp mình hai con" },
+  ]);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.intent, "so_sanh");
+  assert.ok(Array.isArray(res.body.data.suggestions));
+  assert.equal(embeds, 0, "so sánh không cần RAG");
+  assert.match(sent[0].systemInstruction.parts[0].text, /Ý ĐỊNH NHẬN DIỆN TỰ ĐỘNG[^\n]*so_sanh[^\n]*so_sanh_san_pham/);
+  assert.equal(sent[0].contents[0].parts[0].text.length, 600);
+  assert.match(sent[1].contents.at(-1).parts[0].functionResponse.response.result.error, /Tham số không hợp lệ: danhSach/);
 });

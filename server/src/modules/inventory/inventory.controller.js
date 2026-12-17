@@ -24,6 +24,6 @@ export async function importStock(req, res) {
 export async function stocktake(req, res) {
   const r = await service.stocktake(req.body, req.staff);
   if (!r.slip) return ok(res, { slip: null });
-  await audit(req, "Kiểm kho", T, `${r.slip} · ${r.sku}: ${r.old} → ${r.actual}`);
+  await audit(req, "Kiểm kho", T, `${r.slip} · ${r.sku}${r.branch ? ` @ ${r.branch.name}` : ""}: ${r.old} → ${r.actual}`);
   created(res, { slip: r.slip, move: r.move });
 }

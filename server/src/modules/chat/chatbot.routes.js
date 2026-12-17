@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireStaff, requirePage } from "../../middlewares/auth.js";
+import { requireStaff, requirePage, requireRole } from "../../middlewares/auth.js";
 import { validate } from "../../middlewares/validate.js";
 import { ok, created, noContent, paged } from "../../utils/response.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -8,6 +8,8 @@ import { paginationSchema } from "../../utils/query.js";
 import { audit } from "../audit/audit.service.js";
 import { getSettings, updateSettings } from "./settings.service.js";
 import * as svc from "./chatbot.service.js";
+import { listEvents, securityEvent } from "./security/security.service.js";
+import { SECURITY_EVENT_TYPES } from "./security/securityEvent.model.js";
 
 const T = "Chatbot"; // chuỗi audit target
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, { error: "Mã không hợp lệ." });
@@ -22,6 +24,9 @@ const settingsBody = z
     minScore: z.number().min(0).max(1),
     topK: z.number().int().min(1).max(10),
     maxOutputTokens: z.number().int().min(256).max(8192),
+    adminEnabled: z.boolean(),
+    adminDailyPerStaff: z.number().int().min(0).max(100_000),
+    adminDailyTokens: z.number().int().min(0).max(1_000_000_000),
   })
   .partial()
   .strict()
@@ -116,6 +121,60 @@ adminRouter.delete("/documents/:id", validate({ params: idParams }), async (req,
   const d = await svc.deleteDocument(req.params.id);
   await audit(req, "Xóa tài liệu chatbot", T, d.title);
   noContent(res);
+});
+
+/**
+ * @openapi
+ * /admin/chatbot/kill-switch:
+ *   post: { tags: [Admin · Chatbot], security: [{ bearerAuth: [] }], summary: "Công tắc khẩn cấp (chỉ chủ shop): { active, reason } tắt / bật NGAY cả LBX Bot và Trợ lý admin", responses: { 200: { description: OK }, 403: { description: FORBIDDEN } } }
+ * /admin/chatbot/security-events:
+ *   get: { tags: [Admin · Chatbot], security: [{ bearerAuth: [] }], summary: "Security Audit Log của AI (type, realm, severity, q)", responses: { 200: { description: "Paged" } } }
+ */
+const killBody = z.object({ active: z.boolean(), reason: z.string().trim().max(200).default("") }).strict();
+adminRouter.post("/kill-switch", requireRole("owner"), validate({ body: killBody }), async (req, res) => {
+  const { active, reason } = req.body;
+  if (active && !reason) throw new ApiError("VALIDATION_ERROR", "Nhập lý do tắt khẩn cấp.", { fields: { reason: "Nhập lý do tắt khẩn cấp." } });
+  const s = await updateSettings({ killSwitch: active, killSwitchBy: req.staff.name, killSwitchAt: new Date(), killSwitchReason: active ? reason : "" });
+  await Promise.all([
+    audit(req, active ? "Tắt khẩn cấp chatbot AI" : "Bật lại chatbot AI", T, reason),
+    securityEvent({ realm: "admin", type: "KILL_SWITCH", severity: active ? "critical" : "high", actor: `staff:${req.staff._id}`, actorName: req.staff.name, role: req.staff.role, detail: active ? `Bật công tắc khẩn cấp: ${reason}` : "Tắt công tắc khẩn cấp" }),
+  ]);
+  ok(res, s);
+});
+
+const eventsQuery = z.object({
+  ...paginationSchema,
+  type: z.enum(SECURITY_EVENT_TYPES).optional(),
+  realm: z.enum(["client", "admin"]).optional(),
+  severity: z.enum(["low", "medium", "high", "critical"]).optional(),
+  q: z.string().trim().max(100).optional(),
+});
+adminRouter.get("/security-events", validate({ query: eventsQuery }), async (req, res) => {
+  const { items, total } = await listEvents(req.query);
+  paged(res, items, { ...req.query, total });
+});
+
+const toolsQuery = z.object({ days: z.coerce.number().int().min(1).max(90).default(7) });
+const toolLogsQuery = z.object({
+  ...paginationSchema,
+  tool: z.string().trim().max(40).optional(),
+  name: z.string().trim().max(40).optional(),
+  source: z.enum(["router", "model"]).optional(),
+  ok: z.enum(["true", "false"]).optional().transform((v) => (v === undefined ? undefined : v === "true")),
+  conversationId: z.uuid().optional(),
+});
+
+/**
+ * @openapi
+ * /admin/chatbot/tools:
+ *   get: { tags: [Admin · Chatbot], security: [{ bearerAuth: [] }], summary: "15 công cụ AI + thống kê chạy (days, mặc định 7)", responses: { 200: { description: OK } } }
+ * /admin/chatbot/tool-logs:
+ *   get: { tags: [Admin · Chatbot], security: [{ bearerAuth: [] }], summary: "Nhật ký thực thi công cụ (tool, name, source, ok, conversationId)", responses: { 200: { description: OK } } }
+ */
+adminRouter.get("/tools", validate({ query: toolsQuery }), async (req, res) => ok(res, await svc.toolCatalog(req.query.days)));
+adminRouter.get("/tool-logs", validate({ query: toolLogsQuery }), async (req, res) => {
+  const { items, total } = await svc.listToolLogs(req.query);
+  paged(res, items, { ...req.query, total });
 });
 
 /**

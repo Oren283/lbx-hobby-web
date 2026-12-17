@@ -282,6 +282,8 @@ export async function removeMany(skus) {
 
   await Promise.all([
     deleted.length && Product.deleteMany({ sku: { $in: deleted } }),
+    // Tồn theo chi nhánh của sản phẩm đã xóa hẳn (để không chặn xóa cửa hàng, §8.21)
+    deleted.length && mongoose.connection.collection("branch_stocks").deleteMany({ sku: { $in: deleted } }),
     discontinued.length && Product.updateMany({ sku: { $in: discontinued } }, { $set: { status: "DISCONTINUED" } }),
   ]);
   return { deleted, discontinued };

@@ -5,12 +5,14 @@ import { KnowledgeDoc } from "./knowledgeDoc.model.js";
 import { ChatUsage } from "./usage.model.js";
 import { today } from "./usage.service.js";
 import { sync } from "./rag.service.js";
+import { ChatToolLog } from "./tools/toolLog.model.js";
+import { TOOLS } from "./tools/index.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { escapeRegex, skipOf } from "../../utils/query.js";
 
 const notFound = (what) => new ApiError("NOT_FOUND", `Không tìm thấy ${what}.`);
 const SOURCES = ["file", "product", "post", "store", "custom"];
-const COUNTERS = ["requests", "tokensIn", "tokensOut", "flagged", "blocked", "failures"];
+const COUNTERS = ["requests", "tokensIn", "tokensOut", "flagged", "blocked", "failures", "adminRequests", "adminTokensIn", "adminTokensOut", "adminFlagged", "adminBlocked"];
 const zero = () => Object.fromEntries(COUNTERS.map((c) => [c, 0]));
 
 /* ───── Thống kê ───── */
@@ -117,3 +119,34 @@ export async function deleteDocument(id) {
 }
 
 export { sync };
+
+/* ───────────── Công cụ AI (API.md §6.8, §7.17) ───────────── */
+
+/** 15 nhóm công cụ + số lần chạy / lỗi / thời gian trung bình trong `days` ngày gần nhất. */
+export async function toolCatalog(days) {
+  const since = new Date(Date.now() - days * 864e5);
+  const rows = await ChatToolLog.aggregate([
+    { $match: { createdAt: { $gte: since } } },
+    { $group: { _id: "$tool", calls: { $sum: 1 }, errors: { $sum: { $cond: ["$ok", 0, 1] } }, ms: { $avg: "$ms" }, router: { $sum: { $cond: [{ $eq: ["$source", "router"] }, 1, 0] } } } },
+  ]);
+  const by = new Map(rows.map((r) => [r._id, r]));
+  return TOOLS.map((t) => {
+    const r = by.get(t.tool);
+    return { ...t, calls: r?.calls ?? 0, errors: r?.errors ?? 0, avgMs: Math.round(r?.ms ?? 0), router: r?.router ?? 0, model: (r?.calls ?? 0) - (r?.router ?? 0) };
+  });
+}
+
+/** Nhật ký thực thi công cụ, mới nhất trước. */
+export async function listToolLogs({ tool, name, source, ok, conversationId, ...page }) {
+  const filter = {};
+  if (tool) filter.tool = tool;
+  if (name) filter.name = name;
+  if (source) filter.source = source;
+  if (ok !== undefined) filter.ok = ok;
+  if (conversationId) filter.conversationId = conversationId;
+  const [items, total] = await Promise.all([
+    ChatToolLog.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skipOf(page)).limit(page.limit),
+    ChatToolLog.countDocuments(filter),
+  ]);
+  return { items: items.map((l) => l.toJSON()), total };
+}

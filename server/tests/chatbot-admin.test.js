@@ -72,7 +72,10 @@ describe("quản trị LBX Bot (cần MongoDB)", { skip: !dbOk && "không kết 
 
   test("cấu hình: mặc định, cập nhật một phần, kiểm tra khoảng giá trị, ghi nhật ký", async () => {
     const def = (await call("owner", "get", "/settings")).body.data;
-    assert.deepEqual(def, { enabled: true, dailyPerIp: 100, dailyTokens: 1_000_000, minScore: 0.65, topK: 5, maxOutputTokens: 2048 });
+    assert.deepEqual(def, {
+      enabled: true, dailyPerIp: 100, dailyTokens: 1_000_000, minScore: 0.65, topK: 5, maxOutputTokens: 2048,
+      adminEnabled: true, adminDailyPerStaff: 200, adminDailyTokens: 2_000_000, killSwitch: false, killSwitchBy: "", killSwitchAt: null, killSwitchReason: "",
+    });
 
     const res = await call("owner", "put", "/settings", { dailyPerIp: 20, minScore: 0.6 });
     assert.equal(res.status, 200);

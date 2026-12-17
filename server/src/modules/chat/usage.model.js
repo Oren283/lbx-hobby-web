@@ -10,6 +10,12 @@ const schema = new mongoose.Schema(
     flagged: { type: Number, default: 0 }, // bị chặn vì nghi prompt injection
     blocked: { type: Number, default: 0 }, // bị chặn vì hết hạn mức ngày / bot tắt
     failures: { type: Number, default: 0 }, // Gemini lỗi
+    // Trợ lý AI admin, đếm riêng (API.md §7.16)
+    adminRequests: { type: Number, default: 0 },
+    adminTokensIn: { type: Number, default: 0 },
+    adminTokensOut: { type: Number, default: 0 },
+    adminFlagged: { type: Number, default: 0 },
+    adminBlocked: { type: Number, default: 0 },
   },
   { collection: "chat_usage" },
 );

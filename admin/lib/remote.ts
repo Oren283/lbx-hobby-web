@@ -7,10 +7,12 @@
  */
 import {
   MOVE_TYPE_FROM_API, PAY_FROM_API, POST_FROM_API, PRODUCT_STATUS_FROM_API, PROMO_FROM_API, REVIEW_FROM_API, SHIP_FROM_API,
-  STORE_FROM_API, SUPPLIER_FROM_API, download, fromIso, invert, request, requestText, upload, type Paged,
+  STORE_FROM_API, SUPPLIER_FROM_API, PAY_TX_STATUS_FROM_API, PREORDER_FROM_API, WEBHOOK_RESULT_FROM_API,
+  download, fromIso, invert, request, requestText, upload, type Paged,
 } from "./api";
 import type {
-  Category, CustomerRow, Dashboard, Notice, Order, PayStatus, Post, Product, ProductStatus, Promo, Review, Role, ShipStatus, Staff, StockMove, Store, Supplier,
+  Branch, BranchStockRow, Category, CustomerRow, Dashboard, Notice, Order, OrderPayment, PayStatus, PayTxMethod, PaymentTx, Post, Preorder, PreorderOrder, Product, ProductStatus, Promo,
+  Reconciliation, Review, Role, ShipStatus, Staff, StockMove, StockTransfer, Store, Supplier, WebhookLog,
 } from "./data";
 
 /* ───────────── Kiểu dữ liệu server ───────────── */
@@ -74,8 +76,8 @@ const toCategory = (c: ApiCategory): Category => ({ id: c.id, slug: c.slug, name
 const toSupplier = (s: ApiSupplier): Supplier => ({ ...s, status: SUPPLIER_FROM_API[s.status as keyof typeof SUPPLIER_FROM_API] });
 
 const toMove = (m: ApiMove): StockMove => ({
-  id: m.id, slip: m.slip, t: fromIso(m.createdAt), dir: m.dir, type: MOVE_TYPE_FROM_API[m.type],
-  sku: m.sku, qty: m.qty, unitCost: m.unitCost, note: m.note, by: m.by,
+  id: m.id, slip: m.slip, t: fromIso(m.createdAt), dir: m.dir, type: MOVE_TYPE_FROM_API[m.type] ?? m.type,
+  sku: m.sku, qty: m.qty, unitCost: m.unitCost, note: m.note, by: m.by, storeId: m.storeId,
 });
 
 export type RemoteAudit = { id: string; ts: number; t: string; by: string; action: string; target: string; detail: string };
@@ -178,9 +180,9 @@ export const deleteSupplier = (id: string) => request<{ result: "deleted" | "dea
 
 /* ───────────── Kho (§7.7) ───────────── */
 
-export const importStock = (body: { supplierId: string; lines: { sku: string; qty: number; unitCost: number }[]; note?: string }) =>
+export const importStock = (body: { supplierId: string; storeId?: string; lines: { sku: string; qty: number; unitCost: number }[]; note?: string }) =>
   request<{ slip: string }>("/admin/stock/imports", { method: "POST", body });
-export const stocktake = (body: { sku: string; actual: number; note?: string }) =>
+export const stocktake = (body: { sku: string; actual: number; note?: string; storeId?: string }) =>
   request<{ slip: string | null }>("/admin/stock/adjustments", { method: "POST", body });
 
 /* ───────────── Đánh giá (§7.10) ───────────── */
@@ -291,11 +293,34 @@ export const uploadImage = async (file: File) => (await upload<{ url: string }>(
 /* ───────────── Trợ lý AI (§7.16) ───────────── */
 
 export type ChatMsg = { role: "user" | "assistant"; content: string };
-export const askAssistant = async (messages: ChatMsg[]) => (await request<{ reply: string }>("/admin/assistant", { method: "POST", body: { messages } })).reply;
+/** Khối giao diện server dựng từ dữ liệu công cụ (API.md §7.16 `blocks`), đã kiểm shape phía server. */
+export type BlockTone = "good" | "warn" | "bad" | "info" | "muted";
+export type AssistantBlock =
+  | { type: "stats"; title?: string; items: { label: string; value: string; note?: string; tone?: BlockTone }[] }
+  | { type: "bars"; title?: string; unit: "vnd" | "count"; labels: string[]; series: { name: string; color: "blue" | "green" | "red" | "orange"; values: number[] }[] }
+  | { type: "ranking"; title?: string; unit: string; items: { label: string; value: number; sub?: string }[] }
+  | { type: "orders"; title?: string; items: { code: string; amount: number; line: string; warn?: string }[] }
+  | { type: "table"; title?: string; columns: { label: string; align?: "left" | "right" }[]; rows: { v: string; tone?: BlockTone }[][]; note?: string }
+  | { type: "donut"; title?: string; total: string; caption: string; center: string; centerLabel: string; segments: { label: string; value: number; display: string }[]; rows: { label: string; value: string; tone?: BlockTone }[] }
+  | { type: "tasks"; title?: string; items: { icon: "clock" | "box" | "star" | "money" | "alert" | "user"; text: string; href?: string }[] }
+  | { type: "steps"; title: string; items: string[] }
+  | { type: "calculator"; title?: string; price: number; cost: number; discountPct: number }
+  | { type: "note"; label: string; text: string };
+export type AssistantReply = { reply: string; blocks: AssistantBlock[] };
+export const askAssistant = async (messages: ChatMsg[]) => {
+  const r = await request<AssistantReply>("/admin/assistant", { method: "POST", body: { messages } });
+  return { reply: r.reply, blocks: Array.isArray(r.blocks) ? r.blocks : [] };
+};
 
 /* ───────────── Chatbot / LBX Bot (§7.17) ───────────── */
 
-export type ChatSettings = { enabled: boolean; dailyPerIp: number; dailyTokens: number; minScore: number; topK: number; maxOutputTokens: number };
+export type ChatSettings = {
+  enabled: boolean; dailyPerIp: number; dailyTokens: number; minScore: number; topK: number; maxOutputTokens: number;
+  adminEnabled: boolean; adminDailyPerStaff: number; adminDailyTokens: number;
+  killSwitch: boolean; killSwitchBy: string; killSwitchAt: string | null; killSwitchReason: string;
+};
+/** Sự kiện Security Audit Log của AI (§2.23). */
+export type SecurityEvent = { id: string; t: string; realm: "client" | "admin"; type: string; severity: "low" | "medium" | "high" | "critical"; actor: string; actorName?: string; role?: string; tool?: string; detail: string };
 export type ChatUsage = { requests: number; tokensIn: number; tokensOut: number; flagged: number; blocked: number; failures: number };
 export type ChatStats = {
   today: ChatUsage & { day: string };
@@ -308,11 +333,20 @@ export type ChatConversation = { id: string; turns: number; tokensIn: number; to
 export type ChatMessage = { role: "user" | "assistant"; content: string; at: string; skus?: string[]; tokensIn?: number; tokensOut?: number; ms?: number; flagged?: boolean };
 export type KnowledgeChunk = { id: string; key: string; source: string; title: string; text: string; updatedAt: string };
 export type KnowledgeDoc = { id: string; title: string; body: string; enabled: boolean; updatedAt: string; indexed?: boolean };
+/** Một nhóm trong Tool Registry của LBX Bot (§6.8) + thống kê chạy. */
+export type ChatTool = { tool: string; description: string; functions: { name: string; description: string; routed: boolean }[]; calls: number; errors: number; avgMs: number; router: number; model: number };
+/** Một lần chạy công cụ (§2.22). */
+export type ChatToolLog = { id: string; conversationId: string; intent: string; tool: string; name: string; source: "router" | "model"; args: Record<string, unknown>; ok: boolean; error?: string; ms: number; count?: number; createdAt: string };
 
 const CB = "/admin/chatbot";
 export const chatbot = {
   settings: () => request<ChatSettings>(`${CB}/settings`),
-  saveSettings: (patch: Partial<ChatSettings>) => request<ChatSettings>(`${CB}/settings`, { method: "PUT", body: patch }),
+  saveSettings: (patch: Partial<Omit<ChatSettings, "killSwitch" | "killSwitchBy" | "killSwitchAt" | "killSwitchReason">>) => request<ChatSettings>(`${CB}/settings`, { method: "PUT", body: patch }),
+  killSwitch: (active: boolean, reason: string) => request<ChatSettings>(`${CB}/kill-switch`, { method: "POST", body: { active, reason } }),
+  securityEvents: async (query: { type?: string; realm?: string; severity?: string; page: number }) => {
+    const r = await request<Paged<SecurityEvent>>(`${CB}/security-events`, { query: { ...query, limit: 20 }, raw: true });
+    return { ...r, data: r.data.map((e) => ({ ...e, t: fromIso(e.t) })) };
+  },
   stats: (days: number) => request<ChatStats>(`${CB}/stats`, { query: { days } }),
   conversations: async (query: { q?: string; flagged?: boolean; page: number }) => {
     const r = await request<Paged<ChatConversation>>(`${CB}/conversations`, { query: { ...query, limit: 15 }, raw: true });
@@ -332,4 +366,123 @@ export const chatbot = {
   updateDocument: (id: string, d: Partial<{ title: string; body: string; enabled: boolean }>) => request<KnowledgeDoc>(`${CB}/documents/${id}`, { method: "PUT", body: d }),
   deleteDocument: (id: string) => request<void>(`${CB}/documents/${id}`, { method: "DELETE" }),
   sync: () => request<{ total: number; embedded: number; removed: number }>(`${CB}/sync`, { method: "POST" }),
+  tools: (days: number) => request<ChatTool[]>(`${CB}/tools`, { query: { days } }),
+  toolLogs: async (query: { tool?: string; source?: string; ok?: boolean; page: number }) => {
+    const r = await request<Paged<ChatToolLog>>(`${CB}/tool-logs`, { query: { ...query, limit: 20 }, raw: true });
+    return { ...r, data: r.data.map((l) => ({ ...l, createdAt: fromIso(l.createdAt) })) };
+  },
+};
+
+/* ───────────── Thanh toán (§7.18) ───────────── */
+
+type ApiPaymentTx = Omit<PaymentTx, "status" | "t"> & { status: string; effectiveStatus: keyof typeof PAY_TX_STATUS_FROM_API; createdAt: string };
+type ApiOrderPayment = Omit<OrderPayment, "paid" | "ship" | "transactions"> & { paid: string; ship: string; transactions: ApiPaymentTx[] };
+type ApiWebhookLog = Omit<WebhookLog, "result" | "t"> & { result: keyof typeof WEBHOOK_RESULT_FROM_API; createdAt: string };
+type ApiReconciliation = Omit<Reconciliation, "issues"> & { issues: (Omit<Reconciliation["issues"][number], "t"> & { at: string })[] };
+
+const opt = (iso?: string | null) => (iso ? fromIso(iso) : undefined);
+const toTx = (t: ApiPaymentTx): PaymentTx => ({
+  id: t.id, code: t.code, orderCode: t.orderCode, kind: t.kind, method: t.method, source: t.source, ref: t.ref, bankRef: t.bankRef,
+  amountDue: t.amountDue, amountReceived: t.amountReceived, status: PAY_TX_STATUS_FROM_API[t.effectiveStatus], expiresAt: opt(t.expiresAt), paidAt: opt(t.paidAt),
+  reason: t.reason, note: t.note ?? "", reconciled: t.reconciled, reconciledAt: opt(t.reconciledAt), reconciledBy: t.reconciledBy,
+  reconcileNote: t.reconcileNote, by: t.by, t: fromIso(t.createdAt),
+});
+const toOrderPayment = (o: ApiOrderPayment): OrderPayment => ({ ...o, paid: PAY_FROM_API[o.paid], ship: SHIP_FROM_API[o.ship], transactions: o.transactions.map(toTx) });
+export const PAY_TX_STATUS_TO_API = invert(PAY_TX_STATUS_FROM_API);
+export const WEBHOOK_RESULT_TO_API = invert(WEBHOOK_RESULT_FROM_API);
+
+export type PaymentQuery = { q?: string; status?: PaymentTx["status"]; kind?: string; method?: string; source?: string; reconciled?: boolean; from?: string; to?: string; page: number; limit?: number };
+export type PaymentMeta = { page: number; limit: number; total: number; totalPages: number; counts: Record<"all" | "PENDING" | "SUCCESS" | "FAILED" | "EXPIRED", number>; sums: { received: number; refunded: number } };
+
+const PAY = "/admin/payments";
+export const payments = {
+  list: async (q: PaymentQuery) => {
+    const r = await request<{ data: ApiPaymentTx[]; meta: PaymentMeta }>(PAY, {
+      query: { ...q, limit: q.limit ?? 20, status: q.status ? PAY_TX_STATUS_TO_API[q.status] : undefined, reconciled: q.reconciled }, raw: true,
+    });
+    return { data: r.data.map(toTx), meta: r.meta };
+  },
+  order: async (code: string) => toOrderPayment(await request<ApiOrderPayment>(`${PAY}/orders/${encodeURIComponent(code)}`)),
+  collect: async (code: string, body: { method: PayTxMethod; amount: number; bankRef?: string; note?: string }) => {
+    const r = await request<{ transaction: ApiPaymentTx; order: ApiOrderPayment }>(`${PAY}/orders/${encodeURIComponent(code)}/collect`, { method: "POST", body });
+    return { transaction: toTx(r.transaction), order: toOrderPayment(r.order) };
+  },
+  refund: async (body: { orderCode: string; amount: number; method: PayTxMethod; bankRef?: string; reason: string }) => {
+    const r = await request<{ transaction: ApiPaymentTx; order: ApiOrderPayment }>(`${PAY}/refunds`, { method: "POST", body });
+    return { transaction: toTx(r.transaction), order: toOrderPayment(r.order) };
+  },
+  reconcile: async (id: string, reconciled: boolean, note?: string) => toTx(await request<ApiPaymentTx>(`${PAY}/${id}/reconcile`, { method: "POST", body: { reconciled, note } })),
+  reconciliation: async (q: { from?: string; to?: string }): Promise<Reconciliation> => {
+    const r = await request<ApiReconciliation>(`${PAY}/reconciliation`, { query: q });
+    return { ...r, issues: r.issues.map(({ at, ...i }) => ({ ...i, t: at ? fromIso(at) : "" })) };
+  },
+  webhooks: async (q: { q?: string; provider?: string; result?: WebhookLog["result"]; page: number }) => {
+    const r = await request<Paged<ApiWebhookLog>>(`${PAY}/webhooks`, { query: { ...q, limit: 20, result: q.result ? WEBHOOK_RESULT_TO_API[q.result] : undefined }, raw: true });
+    return { ...r, data: r.data.map((l): WebhookLog => ({ ...l, result: WEBHOOK_RESULT_FROM_API[l.result], t: fromIso(l.createdAt) })) };
+  },
+};
+
+/* ───────────── Đặt trước (§7.19) ───────────── */
+
+type ApiPreorder = Omit<Preorder, "status"> & { status: keyof typeof PREORDER_FROM_API };
+type ApiPreorderOrder = Omit<PreorderOrder, "date" | "paid" | "ship"> & { createdAt: string; paid: string; ship: string };
+const ymdVN = (iso?: string) => (iso ? fromIso(iso) : undefined);
+const toPreorder = (c: ApiPreorder): Preorder => ({
+  id: c.id, code: c.code, sku: c.sku, productName: c.productName, image: c.image, price: c.price, status: PREORDER_FROM_API[c.status],
+  slots: c.slots, deposit: c.deposit, expectedAt: c.expectedAt, cancelPolicy: { refundPercent: c.cancelPolicy?.refundPercent ?? 0, note: c.cancelPolicy?.note ?? "" },
+  note: c.note ?? "", openedAt: ymdVN(c.openedAt), closedAt: ymdVN(c.closedAt), releasedAt: ymdVN(c.releasedAt), arrivedAt: ymdVN(c.arrivedAt),
+  notifiedAt: ymdVN(c.notifiedAt), completedAt: ymdVN(c.completedAt), receiveSlip: c.receiveSlip, createdBy: c.createdBy,
+  reserved: c.reserved, remainingSlots: c.remainingSlots, orderCount: c.orderCount, depositReceived: c.depositReceived, remainingDue: c.remainingDue,
+});
+const toPreorderOrder = (o: ApiPreorderOrder): PreorderOrder => ({ ...o, date: fromIso(o.createdAt), paid: PAY_FROM_API[o.paid], ship: SHIP_FROM_API[o.ship] });
+export const PREORDER_TO_API = invert(PREORDER_FROM_API);
+export type PreorderInput = { sku?: string; slots: number; deposit: number; expectedAt: string; cancelPolicy: { refundPercent: number; note: string }; note: string };
+
+const PRE = "/admin/preorders";
+const prePost = <T,>(path: string, body: unknown = {}) => request<T>(`${PRE}/${path}`, { method: "POST", body });
+export const preorders = {
+  list: async (q: { status?: Preorder["status"][]; q?: string } = {}) =>
+    (await request<ApiPreorder[]>(PRE, { query: { q: q.q, status: q.status?.map((s) => PREORDER_TO_API[s]) } })).map(toPreorder),
+  get: async (id: string) => {
+    const c = await request<ApiPreorder & { orders: ApiPreorderOrder[] }>(`${PRE}/${id}`);
+    return { ...toPreorder(c), orders: c.orders.map(toPreorderOrder) };
+  },
+  save: async (input: PreorderInput, id: string | null) => {
+    const { sku, ...patch } = input;
+    return toPreorder(id ? await request<ApiPreorder>(`${PRE}/${id}`, { method: "PATCH", body: patch }) : await request<ApiPreorder>(PRE, { method: "POST", body: input }));
+  },
+  setStatus: async (id: string, status: "Đang nhận cọc" | "Chờ phát hành" | "Đã phát hành") => toPreorder(await prePost<ApiPreorder>(`${id}/status`, { status: PREORDER_TO_API[status] })),
+  receive: async (id: string, body: { supplierId: string; storeId?: string; qty: number; unitCost: number; note?: string }) => {
+    const r = await prePost<{ campaign: ApiPreorder; slip: string }>(`${id}/receive`, body);
+    return { campaign: toPreorder(r.campaign), slip: r.slip };
+  },
+  notify: async (id: string) => (await prePost<{ notified: number }>(`${id}/notify`)).notified,
+  confirmDeposit: (id: string, code: string) => prePost<unknown>(`${id}/orders/${code}/confirm-deposit`),
+  cancelOrder: async (id: string, code: string, reason: string) => (await prePost<{ refunded: number }>(`${id}/orders/${code}/cancel`, { reason })).refunded,
+  complete: async (id: string) => toPreorder(await prePost<ApiPreorder>(`${id}/complete`)),
+  cancel: async (id: string) => toPreorder(await prePost<ApiPreorder>(`${id}/cancel`)),
+};
+
+/* ───────────── Tồn kho theo chi nhánh (§7.20) ───────────── */
+
+type ApiBranch = Omit<Branch, "status"> & { status: keyof typeof STORE_FROM_API };
+type ApiTransfer = Omit<StockTransfer, "t"> & { createdAt: string };
+const toBranch = (b: ApiBranch): Branch => ({ ...b, status: STORE_FROM_API[b.status] ?? "Mở cửa" });
+export const loadBranches = async () => (await request<ApiBranch[]>("/admin/branches")).map(toBranch);
+export type BranchMatrix = { data: BranchStockRow[]; meta: { page: number; limit: number; total: number; totalPages: number; branches: Branch[]; totals: Record<string, number> } };
+type Line = { sku: string; qty: number };
+
+export const branchStock = {
+  matrix: async (q: { q?: string; page: number; limit?: number }): Promise<BranchMatrix> => {
+    const r = await request<{ data: BranchStockRow[]; meta: Omit<BranchMatrix["meta"], "branches"> & { branches: ApiBranch[] } }>("/admin/stock/branches", { query: { ...q, limit: q.limit ?? 50 }, raw: true });
+    return { data: r.data, meta: { ...r.meta, branches: r.meta.branches.map(toBranch) } };
+  },
+  transfers: async (q: { q?: string; storeId?: string; page: number }) => {
+    const r = await request<Paged<ApiTransfer>>("/admin/stock/transfers", { query: { ...q, limit: 20 }, raw: true });
+    return { ...r, data: r.data.map((t): StockTransfer => ({ ...t, t: fromIso(t.createdAt) })) };
+  },
+  transfer: async (body: { fromStoreId: string; toStoreId: string; lines: Line[]; note?: string }) => (await request<{ slip: string }>("/admin/stock/transfers", { method: "POST", body })).slip,
+  export: async (body: { storeId: string; lines: Line[]; reason: string }) => (await request<{ slip: string }>("/admin/stock/exports", { method: "POST", body })).slip,
+  import: async (body: { supplierId: string; storeId: string; lines: { sku: string; qty: number; unitCost: number }[]; note?: string }) => (await importStock(body)).slip,
+  stocktake: async (body: { sku: string; actual: number; note?: string; storeId: string }) => (await stocktake(body)).slip,
 };

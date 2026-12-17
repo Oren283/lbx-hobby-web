@@ -1,6 +1,7 @@
 import { Store } from "./store.model.js";
 import { Order } from "../orders/order.model.js";
 import { ApiError } from "../../utils/ApiError.js";
+import { branchHasStock } from "../branches/branch.service.js";
 
 const notFound = () => new ApiError("NOT_FOUND", "Không tìm thấy cửa hàng.");
 
@@ -25,6 +26,9 @@ export async function remove(id) {
   if (!s) throw notFound();
   if (await Order.exists({ method: "PICKUP", storeId: s._id, ship: { $nin: ["DELIVERED", "CANCELLED"] } })) {
     throw new ApiError("IN_USE", "Cửa hàng còn đơn nhận tại cửa hàng chưa hoàn tất, không thể xóa. Hãy chuyển sang “Đóng cửa”.");
+  }
+  if (await branchHasStock(s._id)) {
+    throw new ApiError("IN_USE", "Chi nhánh còn hàng trong kho, không thể xóa. Hãy chuyển hết hàng sang chi nhánh khác trước.");
   }
   await s.deleteOne();
   return s;

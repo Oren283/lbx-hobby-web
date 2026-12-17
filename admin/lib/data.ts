@@ -117,7 +117,7 @@ export type Review = {
 export type Store = { id: string; name: string; province: string; address: string; phone: string; mapQuery: string; status: "Mở cửa" | "Đóng cửa" };
 export type Post = { slug: string; title: string; excerpt: string; date: string; body: string[]; cover?: string; status: "Đã đăng" | "Nháp" | "Lên lịch"; author: string };
 export type Supplier = { id: string; code: string; name: string; contact: string; phone: string; email: string; address: string; status: "Đang hợp tác" | "Ngừng hợp tác"; importCount?: number };
-export type StockMove = { id: string; slip: string; t: string; dir: "IN" | "OUT" | "ADJ"; type: string; sku: string; qty: number; unitCost: number; note: string; by: string };
+export type StockMove = { id: string; slip: string; t: string; dir: "IN" | "OUT" | "ADJ"; type: string; sku: string; qty: number; unitCost: number; note: string; by: string; storeId?: string };
 
 /** Số cấp danh mục tối đa (server kiểm tra lại, API.md §7.6). */
 export const MAX_CATEGORY_DEPTH = 5;
@@ -157,13 +157,14 @@ export const METHOD_LABEL = { SHIP: "Ship tận nơi ( Toàn quốc)", PICKUP: "
 export type Role = "owner" | "manager" | "sales" | "warehouse" | "editor";
 export type AdminPage =
   | "dashboard" | "orders" | "products" | "categories" | "inventory" | "suppliers" | "news"
-  | "customers" | "reviews" | "stores" | "promos" | "staff" | "audit" | "chatbot" | "profile";
+  | "customers" | "reviews" | "stores" | "promos" | "staff" | "audit" | "chatbot"
+  | "payments" | "preorders" | "branchStock" | "profile";
 
 export const ROLES: Record<Role, { label: string; pages: AdminPage[] }> = {
-  owner: { label: "Chủ shop", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "staff", "audit", "chatbot", "profile"] },
-  manager: { label: "Quản lý", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "staff", "audit", "chatbot", "profile"] },
-  sales: { label: "Nhân viên bán hàng", pages: ["dashboard", "orders", "customers", "reviews", "promos", "profile"] },
-  warehouse: { label: "Kho / giao hàng", pages: ["orders", "products", "categories", "inventory", "suppliers", "profile"] },
+  owner: { label: "Chủ shop", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "staff", "audit", "chatbot", "payments", "preorders", "branchStock", "profile"] },
+  manager: { label: "Quản lý", pages: ["dashboard", "orders", "products", "categories", "inventory", "suppliers", "news", "customers", "reviews", "stores", "promos", "staff", "audit", "chatbot", "payments", "preorders", "branchStock", "profile"] },
+  sales: { label: "Nhân viên bán hàng", pages: ["dashboard", "orders", "customers", "reviews", "promos", "payments", "preorders", "profile"] },
+  warehouse: { label: "Kho / giao hàng", pages: ["orders", "products", "categories", "inventory", "suppliers", "preorders", "branchStock", "profile"] },
   editor: { label: "Biên tập tin tức", pages: ["news", "stores", "profile"] },
 };
 
@@ -187,7 +188,7 @@ export type Dashboard = {
 };
 
 /** GET /admin/notifications (API.md §7.3). */
-export type Notice = { kind: "order" | "review" | "stock" | "customer"; key: string; msg: string; href: string };
+export type Notice = { kind: "order" | "review" | "stock" | "customer" | "security"; key: string; msg: string; href: string };
 /** Màu badge theo nhãn trạng thái (admin) */
 export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
   "Chờ xác nhận": "warn", "Đang xử lý": "info", "Đang giao": "info", "Đã giao hàng": "ok", "Đã hủy": "bad",
@@ -197,6 +198,11 @@ export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
   "Hoạt động": "ok", "Hết hạn": "muted", "Tạm dừng": "warn", "Tạm khóa": "bad",
   "Mở cửa": "ok", "Đóng cửa": "muted", "Đang hiện": "ok",
   "Đang hợp tác": "ok", "Ngừng hợp tác": "muted",
+  // Giao dịch thanh toán (§2.17) + lịch sử webhook (§2.18)
+  "Đang chờ": "warn", "Thành công": "ok", "Thất bại": "bad",
+  "Đã ghi nhận": "ok", "Bỏ qua": "muted", "Trùng lặp": "muted", "Sai chữ ký": "bad", "Không thấy đơn": "warn", "Lệch số tiền": "warn", "Lỗi": "bad",
+  // Đợt đặt trước (§2.19)
+  "Đang nhận cọc": "info", "Chờ phát hành": "warn", "Đã phát hành": "info", "Hàng đã về": "ok", "Hoàn tất": "ok",
 };
 
 export const SHIP_FLOW: ShipStatus[] = ["Chờ xác nhận", "Đang xử lý", "Đang giao", "Đã giao hàng", "Đã hủy"];
@@ -204,3 +210,59 @@ export const PAY_STATUS: PayStatus[] = ["Chờ thanh toán", "Đã đặt cọc"
 
 export const stockLabel = (p: Pick<Product, "status" | "stock">) =>
   p.status !== "Đang bán" ? p.status : p.stock === 0 ? "Hết hàng" : p.stock <= 3 ? "Sắp hết" : "Đang bán";
+
+/* ───────────── Thanh toán (API.md §2.17, §2.18, §7.18) ───────────── */
+export type PayTxStatus = "Đang chờ" | "Thành công" | "Thất bại" | "Hết hạn";
+export type PayTxKind = "FULL" | "DEPOSIT" | "REMAINDER" | "REFUND";
+export type PayTxMethod = "VIETQR" | "VNPAY" | "COD" | "CASH" | "BANK";
+export type PayTxSource = "CHECKOUT" | "WEBHOOK" | "IPN" | "RETURN" | "MANUAL" | "MIGRATION";
+export const PAY_TX_STATUS: PayTxStatus[] = ["Đang chờ", "Thành công", "Thất bại", "Hết hạn"];
+export const TX_KIND_LABEL: Record<PayTxKind, string> = { FULL: "Thanh toán đủ", DEPOSIT: "Tiền cọc", REMAINDER: "Phần còn lại", REFUND: "Hoàn tiền" };
+export const TX_METHOD_LABEL: Record<PayTxMethod, string> = { VIETQR: "VietQR", VNPAY: "VNPay", COD: "COD", CASH: "Tiền mặt", BANK: "Chuyển khoản" };
+export const TX_SOURCE_LABEL: Record<PayTxSource, string> = {
+  CHECKOUT: "Đặt hàng", WEBHOOK: "Webhook VietQR", IPN: "IPN VNPay", RETURN: "VNPay trả về", MANUAL: "Nhân viên", MIGRATION: "Dữ liệu cũ",
+};
+export type PaymentTx = {
+  id: string; code: string; orderCode: string; kind: PayTxKind; method: PayTxMethod; source: PayTxSource;
+  ref?: string; bankRef?: string; amountDue: number; amountReceived: number; status: PayTxStatus;
+  expiresAt?: string; paidAt?: string; reason?: string; note: string;
+  reconciled: boolean; reconciledAt?: string; reconciledBy?: string; reconcileNote?: string; by: string; t: string;
+};
+export type OrderPayment = {
+  orderCode: string; payment: PayTxMethod; paid: PayStatus; ship: ShipStatus; total: number; depositDue: number | null;
+  dueNow: number; received: number; refunded: number; remaining: number; transactions: PaymentTx[];
+};
+export type WebhookResult = "Đã ghi nhận" | "Bỏ qua" | "Trùng lặp" | "Sai chữ ký" | "Thất bại" | "Không thấy đơn" | "Lệch số tiền" | "Lỗi";
+export type WebhookLog = {
+  id: string; provider: "vietqr" | "vnpay"; channel: string; transactionId?: string; orderCode?: string; amount?: number;
+  signatureOk: boolean; result: WebhookResult; message: string; payload: Record<string, unknown>; ip?: string; t: string;
+};
+export type ReconIssueType = "AMOUNT_MISMATCH" | "MONEY_NOT_APPLIED" | "UNMATCHED" | "ORDER_WITHOUT_TX" | "REFUND_DUE";
+export const RECON_ISSUE_LABEL: Record<ReconIssueType, string> = {
+  AMOUNT_MISMATCH: "Lệch số tiền", MONEY_NOT_APPLIED: "Tiền về chưa ghi vào đơn", UNMATCHED: "Không khớp đơn", ORDER_WITHOUT_TX: "Đơn thiếu giao dịch", REFUND_DUE: "Chờ hoàn tiền",
+};
+export type Reconciliation = {
+  from: string; to: string;
+  byMethod: { method: PayTxMethod; count: number; received: number; refunded: number; net: number }[];
+  totals: { count: number; received: number; refunded: number; net: number; reconciled: number; unreconciled: number };
+  issues: { type: ReconIssueType; orderCode?: string; txCode?: string; txId?: string; amount: number; message: string; t: string }[];
+};
+
+/* ───────────── Đặt trước / hàng Order (API.md §2.19, §7.19) ───────────── */
+export type PreorderStatus = "Đang nhận cọc" | "Chờ phát hành" | "Đã phát hành" | "Hàng đã về" | "Hoàn tất" | "Đã hủy";
+export const PREORDER_FLOW: PreorderStatus[] = ["Đang nhận cọc", "Chờ phát hành", "Đã phát hành", "Hàng đã về", "Hoàn tất"];
+export type Preorder = {
+  id: string; code: string; sku: string; productName: string; image?: string; price: number | null; status: PreorderStatus;
+  slots: number; deposit: number; expectedAt: string /* YYYY-MM-DD */; cancelPolicy: { refundPercent: number; note: string }; note: string;
+  openedAt?: string; closedAt?: string; releasedAt?: string; arrivedAt?: string; notifiedAt?: string; completedAt?: string; receiveSlip?: string;
+  createdBy: string; reserved: number; remainingSlots: number | null; orderCount: number; depositReceived: number; remainingDue: number;
+};
+export type PreorderOrder = {
+  code: string; date: string; customer: { name: string; phone: string; email: string }; qty: number; total: number; depositDue: number | null;
+  received: number; remaining: number; paid: PayStatus; ship: ShipStatus; notified: boolean;
+};
+
+/* ───────────── Tồn kho theo chi nhánh (API.md §2.20, §2.21, §7.20) ───────────── */
+export type Branch = { id: string; name: string; province: string; status: Store["status"]; isDefault: boolean };
+export type BranchStockRow = { sku: string; name: string; image?: string; stock: number; held: number; available: number; minStock: number; byBranch: Record<string, number> };
+export type StockTransfer = { id: string; slip: string; fromStoreId: string; toStoreId: string; fromName: string; toName: string; lines: { sku: string; name: string; qty: number }[]; note: string; by: string; t: string };

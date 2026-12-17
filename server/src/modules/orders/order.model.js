@@ -4,7 +4,7 @@ import { SHIP_STATUS, PAY_STATUS, PAYMENT_METHOD, DELIVERY_METHOD } from "../../
 
 // API.md §2.3
 const itemSchema = new mongoose.Schema(
-  { sku: { type: String, required: true }, name: { type: String, required: true }, price: { type: Number, required: true }, qty: { type: Number, required: true, min: 1 }, deposit: Number },
+  { sku: { type: String, required: true }, name: { type: String, required: true }, price: { type: Number, required: true }, qty: { type: Number, required: true, min: 1 }, deposit: Number, preorderId: { type: mongoose.Schema.Types.ObjectId, ref: "Preorder" } },
   { _id: false },
 );
 const logSchema = new mongoose.Schema({ t: { type: Date, default: Date.now }, msg: String, by: String }, { _id: false });
@@ -39,6 +39,7 @@ const orderSchema = new mongoose.Schema(
     log: { type: [logSchema], default: [] }, // append-only
     cancelReason: String,
     accessKeyHash: { type: String, select: false }, // sha256 của accessKey cho khách vãng lai
+    confirmMailAt: { type: Date, default: null, select: false }, // đã gửi email xác nhận đặt hàng (§8.22)
   },
   // optimisticConcurrency: 2 người sửa cùng lúc → VersionError → 409 VERSION_CONFLICT
   { timestamps: true, collection: "orders", optimisticConcurrency: true },
@@ -50,6 +51,7 @@ orderSchema.index({ "customer.phone": 1 });
 orderSchema.index({ "customer.email": 1 });
 orderSchema.index({ "customer.customerId": 1 });
 orderSchema.index({ "items.sku": 1 });
+orderSchema.index({ "items.preorderId": 1 });
 orderSchema.plugin(toJSONPlugin);
 
 /** Số tiền cần thanh toán trước: tiền cọc nếu là đơn đặt trước, ngược lại là cả đơn. */
@@ -70,8 +72,14 @@ orderSchema.methods.addLog = function (msg, by) {
 orderSchema.methods.toApi = function ({ admin = false } = {}) {
   const o = this.toJSON();
   delete o.accessKeyHash;
+  delete o.confirmMailAt;
   if (o.customer?.customerId) o.customer.customerId = String(o.customer.customerId);
   if (o.storeId) o.storeId = String(o.storeId);
+  for (const it of o.items ?? []) {
+    if (!it.preorderId) continue;
+    if (admin) it.preorderId = String(it.preorderId);
+    else delete it.preorderId; // (admin) only
+  }
   if (!admin) delete o.stockOut;
   return o;
 };

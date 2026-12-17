@@ -13,7 +13,6 @@ const messages = z
   .min(1)
   .max(12)
   .refine((m) => m.at(-1)?.role === "user", "Tin nhắn cuối phải là câu hỏi.");
-const body = z.object({ messages });
 const image = z.object({ mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]), data: z.base64().max(900_000, { error: "Ảnh quá lớn." }) });
 const publicBody = z.object({
   messages,
@@ -32,7 +31,7 @@ const customerIfSent = (req, res, next) => (req.get("authorization") ? requireCu
  *     summary: LBX Bot tư vấn khách (Gemini)
  *     requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { messages: { type: array, items: { type: object } }, conversationId: { type: string, format: uuid }, image: { type: object, properties: { mimeType: { type: string }, data: { type: string, format: byte } } } } } } } }
  *     responses:
- *       200: { description: "{ data: { reply, products, conversationId } }" }
+ *       200: { description: "{ data: { reply, intent, products, detail?, compare?, suggestions, conversationId } }" }
  *       503: { description: AI_UNAVAILABLE }
  */
 export const publicRouter = Router();
@@ -44,13 +43,17 @@ publicRouter.post("/", chatLimiter, customerIfSent, validate({ body: publicBody 
  *   post:
  *     tags: [Chat AI]
  *     security: [{ bearerAuth: [] }]
- *     summary: Trợ lý nội bộ, chỉ đọc, theo quyền của vai trò
+ *     summary: Trợ lý AI nội bộ, chỉ đọc; công cụ theo quyền vai trò, JWT + RBAC kiểm lại trước mỗi lần gọi công cụ
  *     requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { messages: { type: array, items: { type: object } } } } } } }
  *     responses:
- *       200: { description: "{ data: { reply } }" }
- *       503: { description: AI_UNAVAILABLE }
+ *       200: { description: "{ data: { reply, blocks } }" }
+ *       429: { description: RATE_LIMITED / CHAT_QUOTA }
+ *       503: { description: AI_UNAVAILABLE (lỗi Gemini, trợ lý tắt hoặc công tắc khẩn cấp) }
  */
 export const adminRouter = Router();
-adminRouter.post("/", chatLimiter, requireStaff, requirePage("profile"), validate({ body }), async (req, res) =>
-  ok(res, await assistant.reply(req.body.messages, req.staff)),
+// Lịch sử admin: chỉ user/assistant, không nhận skus của LBX Bot; tối đa 12 tin
+const adminBody = z.object({ messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(8000) }).strict()).min(1).max(12).refine((m) => m.at(-1)?.role === "user", "Tin nhắn cuối phải là câu hỏi.") }).strict();
+const bearerOf = (req) => (req.get("authorization") ?? "").slice(7).trim();
+adminRouter.post("/", chatLimiter, requireStaff, requirePage("profile"), validate({ body: adminBody }), async (req, res) =>
+  ok(res, await assistant.reply(req.body.messages, req.staff, { token: bearerOf(req) })),
 );

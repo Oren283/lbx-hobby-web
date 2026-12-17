@@ -3,8 +3,8 @@ import { env } from "./env.js";
 
 export const smtpEnabled = Boolean(env.SMTP_HOST);
 
-// Không có SMTP (dev): dùng jsonTransport, email chỉ được log ra console.
-const transporter = smtpEnabled
+// Không có SMTP (dev) hoặc đang chạy test: dùng jsonTransport, không gửi email thật.
+const transporter = smtpEnabled && !env.isTest
   ? nodemailer.createTransport({
       host: env.SMTP_HOST,
       port: env.SMTP_PORT,

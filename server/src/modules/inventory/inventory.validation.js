@@ -5,6 +5,8 @@ import { paginationSchema } from "../../utils/query.js";
 // API.md §7.7
 const sku = z.string().trim().toUpperCase().min(1, { error: "Vui lòng chọn sản phẩm." });
 const isoDate = z.iso.date().or(z.iso.datetime());
+export const objectId = (error) => z.string().regex(/^[a-f\d]{24}$/i, { error });
+const storeId = objectId("Chi nhánh không hợp lệ.");
 
 export const inventoryQuery = z.object({
   ...paginationSchema,
@@ -15,6 +17,7 @@ export const inventoryQuery = z.object({
 export const movesQuery = z.object({
   ...paginationSchema,
   sku: sku.optional(),
+  storeId: storeId.optional(),
   q: z.string().trim().max(50).optional(),
   dir: z.string().optional().refine((s) => !s || s.split(",").every((x) => STOCK_DIR.includes(x)), { error: "dir không hợp lệ." }),
   type: z.string().optional().refine((s) => !s || s.split(",").every((x) => STOCK_MOVE_TYPE.includes(x)), { error: "type không hợp lệ." }),
@@ -24,6 +27,7 @@ export const movesQuery = z.object({
 
 export const importBody = z.object({
   supplierId: z.string().regex(/^[a-f\d]{24}$/i, { error: "Vui lòng chọn nhà cung cấp." }),
+  storeId: storeId.optional(), // không gửi = chi nhánh mặc định (§8.21)
   lines: z
     .array(
       z.object({
@@ -46,6 +50,7 @@ export const importBody = z.object({
 
 export const adjustmentBody = z.object({
   sku,
+  storeId: storeId.optional(),
   actual: z.number().int().min(0, { error: "Số lượng thực tế không được âm." }).max(1_000_000),
   note: z.string().trim().max(300).optional().default(""),
 });

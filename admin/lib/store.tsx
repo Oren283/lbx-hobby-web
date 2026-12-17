@@ -8,7 +8,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ROLES,
-  type AdminPage, type Category, type CustomerRow, type Dashboard, type Notice, type Order, type PayStatus, type Post, type Product, type ProductStatus, type Promo,
+  type AdminPage, type Branch, type Category, type CustomerRow, type Dashboard, type Notice, type Order, type PayStatus, type Post, type Product, type ProductStatus, type Promo,
   type Review, type ShipStatus, type Staff, type StockMove, type Store, type Supplier,
 } from "@/lib/data";
 import { ApiError, refreshSession, setAccessToken } from "@/lib/api";
@@ -62,13 +62,22 @@ type Admin = {
   customers: CustomerRow[];
   /** Gọi API quản trị chatbot (§7.17); lỗi trả về trong `error` (tiếng Việt). */
   chatbotCall: <T,>(fn: (api: typeof remote.chatbot) => Promise<T>) => Promise<{ error: Result; data?: T }>;
+  /**
+   * Thanh toán (§7.18), đặt trước (§7.19), tồn theo chi nhánh (§7.20): dữ liệu riêng của trang, gọi qua đây.
+   * `reload`: collection dùng chung cần tải lại sau khi ghi thành công (vd. đơn hàng, sản phẩm, thẻ kho).
+   */
+  paymentsCall: <T,>(fn: (api: typeof remote.payments) => Promise<T>, reload?: Remote[]) => Promise<{ error: Result; data?: T }>;
+  preordersCall: <T,>(fn: (api: typeof remote.preorders) => Promise<T>, reload?: Remote[]) => Promise<{ error: Result; data?: T }>;
+  branchCall: <T,>(fn: (api: typeof remote.branchStock) => Promise<T>, reload?: Remote[]) => Promise<{ error: Result; data?: T }>;
+  /** Chi nhánh (= cửa hàng) để chọn kho; cả vai trò không có quyền trang Cửa hàng cũng đọc được. */
+  branches: Branch[];
   getCustomer: (key: string) => Promise<{ error: Result; customer?: CustomerRow & { recentOrders: Order[] } }>;
 
   orders: Order[];
   /** Mở cửa sổ in hóa đơn do server tạo. Gọi trực tiếp trong onClick (cửa sổ phải mở trước khi chờ mạng để không bị chặn popup). */
   printInvoice: (code: string) => Promise<Result>;
   /** Hỏi trợ lý AI; lỗi trả về trong `error` (tiếng Việt). */
-  askAssistant: (messages: remote.ChatMsg[]) => Promise<{ reply: string } | { error: string }>;
+  askAssistant: (messages: remote.ChatMsg[]) => Promise<remote.AssistantReply | { error: string }>;
   setOrderStatus: (code: string, ship: ShipStatus, extra?: { carrier?: string; track?: string }) => Promise<Result>;
   setOrderPayment: (code: string, paid: PayStatus) => Promise<Result>;
   cancelOrder: (code: string, reason?: string) => Promise<Result>;
@@ -92,8 +101,8 @@ type Admin = {
   deleteSupplier: (id: string) => Promise<{ error: Result; result?: "deleted" | "deactivated" }>;
 
   moves: StockMove[];
-  importStock: (body: { supplierId: string; lines: { sku: string; qty: number; unitCost: number }[] }) => Promise<{ error: Result; slip?: string }>;
-  stocktake: (body: { sku: string; actual: number; note?: string }) => Promise<{ error: Result; slip?: string | null }>;
+  importStock: (body: { supplierId: string; storeId?: string; lines: { sku: string; qty: number; unitCost: number }[] }) => Promise<{ error: Result; slip?: string }>;
+  stocktake: (body: { sku: string; actual: number; note?: string; storeId?: string }) => Promise<{ error: Result; slip?: string | null }>;
 
   reviews: Review[];
   refreshReviews: () => Promise<Result>;
@@ -124,9 +133,9 @@ const STALE_KEYS = [
   "lbx-adm-audit", "lbx-adm-reviews", "lbx-adm-promos", "lbx-adm-posts", "lbx-adm-stores", "lbx-adm-staff",
 ];
 
-type Remote =
+export type Remote =
   | "orders" | "products" | "categories" | "suppliers" | "moves" | "reviews" | "posts" | "stores" | "promos" | "staff"
-  | "customers" | "dashboard" | "notifications";
+  | "customers" | "dashboard" | "notifications" | "branches";
 /** Collection nào cần tải, theo quyền của vai trò (server trả 403 nếu tải sai quyền). */
 const NEEDS: Record<Remote, AdminPage[]> = {
   orders: ["orders"],
@@ -142,6 +151,7 @@ const NEEDS: Record<Remote, AdminPage[]> = {
   customers: ["customers"],
   dashboard: ["dashboard"],
   notifications: ["profile"], // mọi vai trò; server tự lọc theo quyền
+  branches: ["inventory", "branchStock", "preorders"],
 };
 /** Số liệu tổng hợp thay đổi theo hầu hết thao tác ghi → tải lại sau mỗi lần ghi thành công. */
 const DERIVED: Remote[] = ["dashboard", "notifications", "customers"];
@@ -165,6 +175,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [notifications, setNotifications] = useState<Notice[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
   const [myActivity, setMyActivity] = useState<AuditEntry[]>([]);
   const [syncing, setSyncing] = useState(false);
@@ -222,6 +233,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       customers: async () => setCustomers(await remote.loadCustomers()),
       dashboard: async () => setDashboard(await remote.loadDashboard()),
       notifications: async () => setNotifications(await remote.loadNotifications()),
+      branches: async () => setBranches(await remote.loadBranches()),
     }),
     [],
   );
@@ -261,7 +273,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     if (user) {
       reload();
     } else {
-      for (const set of [setOrders, setProducts, setCategories, setSuppliers, setMoves, setReviews, setPosts, setStores, setPromos, setStaff, setCustomers, setNotifications] as ((v: never[]) => void)[]) set([]);
+      for (const set of [setOrders, setProducts, setCategories, setSuppliers, setMoves, setReviews, setPosts, setStores, setPromos, setStaff, setCustomers, setNotifications, setBranches] as ((v: never[]) => void)[]) set([]);
       setDashboard(null);
       setAuditLog([]);
       setMyActivity([]);
@@ -315,6 +327,28 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     refreshDerived();
   }), [run, reloadSome, refreshDerived]);
 
+  /** Gọi API riêng của trang; ghi thành công → tải lại `reload` + số liệu tổng hợp. */
+  const call = useCallback(
+    async <A, T>(api: A, fn: (api: A) => Promise<T>, reload?: Remote[]): Promise<{ error: Result; data?: T }> => {
+      try {
+        const data = await fn(api);
+        if (reload) {
+          await reloadSome(reload).catch(() => {});
+          refreshDerived();
+        }
+        return { error: null, data };
+      } catch (e) {
+        return { error: fail(e) };
+      }
+    },
+    [fail, reloadSome, refreshDerived],
+  );
+
+  // useCallback: các trang gọi trong useEffect khi mở trang / đổi bộ lọc
+  const paymentsCall = useCallback(<T,>(fn: (api: typeof remote.payments) => Promise<T>, reload?: Remote[]) => call(remote.payments, fn, reload), [call]);
+  const preordersCall = useCallback(<T,>(fn: (api: typeof remote.preorders) => Promise<T>, reload?: Remote[]) => call(remote.preorders, fn, reload), [call]);
+  const branchCall = useCallback(<T,>(fn: (api: typeof remote.branchStock) => Promise<T>, reload?: Remote[]) => call(remote.branchStock, fn, reload), [call]);
+
   /* ───── Context value ───── */
 
   const value = useMemo<Admin>(
@@ -362,6 +396,10 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
           return { error: fail(e) };
         }
       },
+      paymentsCall,
+      preordersCall,
+      branchCall,
+      branches,
       getCustomer: async (key) => {
         try {
           return { error: null, customer: await remote.loadCustomer(key) };
@@ -373,7 +411,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       orders,
       askAssistant: async (messages) => {
         try {
-          return { reply: await remote.askAssistant(messages) };
+          return await remote.askAssistant(messages);
         } catch (e) {
           return { error: fail(e) };
         }
@@ -477,11 +515,12 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         }),
 
       stores,
-      saveStore: (s, id) => mutate(() => remote.saveStore(s, id), ["stores"]),
+      saveStore: (s, id) => mutate(() => remote.saveStore(s, id), ["stores", "branches"]),
       deleteStore: (id) =>
         run(async () => {
           await remote.deleteStore(id);
           setStores((l) => l.filter((x) => x.id !== id));
+          reloadSome(["branches"]).catch(() => {});
         }),
 
       promos,
@@ -502,7 +541,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         }, ["staff"]),
       resetStaffPassword: (id, pw) => run(() => remote.resetStaffPassword(id, pw)),
     }),
-    [ready, user, can, fail, run, mutate, refreshDerived, refreshDashboard, refreshCustomers, dashboard, notifications, customers, theme, setTheme, syncing, syncError, reload, auditLog, refreshAuditLog, myActivity, refreshMyActivity,
+    [ready, user, can, fail, run, mutate, paymentsCall, preordersCall, branchCall, branches, reloadSome, refreshDerived, refreshDashboard, refreshCustomers, dashboard, notifications, customers, theme, setTheme, syncing, syncError, reload, auditLog, refreshAuditLog, myActivity, refreshMyActivity,
       orders, orderAction, products, categories, suppliers, moves, reviews, posts, stores, promos, staff],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -517,7 +556,8 @@ export function useAdmin() {
 export const PAGE_PATH: Record<AdminPage, string> = {
   dashboard: "/", orders: "/don-hang", products: "/san-pham", categories: "/danh-muc", inventory: "/kho-hang",
   suppliers: "/nha-cung-cap", news: "/tin-tuc", customers: "/khach-hang", reviews: "/danh-gia", stores: "/cua-hang",
-  promos: "/khuyen-mai", staff: "/nhan-vien", audit: "/nhat-ky", chatbot: "/chatbot", profile: "/ho-so",
+  promos: "/khuyen-mai", staff: "/nhan-vien", audit: "/nhat-ky", chatbot: "/chatbot",
+  payments: "/thanh-toan", preorders: "/dat-truoc", branchStock: "/ton-chi-nhanh", profile: "/ho-so",
 };
 
 export function pageOf(path: string): AdminPage {

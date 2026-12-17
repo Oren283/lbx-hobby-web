@@ -11,7 +11,14 @@ export const PROMO_STATUS = ["ACTIVE", "PAUSED", "EXPIRED"];
 export const STORE_STATUS = ["OPEN", "CLOSED"];
 export const SUPPLIER_STATUS = ["ACTIVE", "INACTIVE"];
 export const STOCK_DIR = ["IN", "OUT", "ADJ"];
-export const STOCK_MOVE_TYPE = ["PURCHASE", "SALE", "RETURN", "STOCKTAKE"];
+export const STOCK_MOVE_TYPE = ["PURCHASE", "SALE", "RETURN", "STOCKTAKE", "TRANSFER", "ISSUE"];
+// Giao dịch thanh toán (API.md §2.17, §8.19)
+export const PAYMENT_TX_STATUS = ["PENDING", "SUCCESS", "FAILED", "EXPIRED"];
+export const PAYMENT_TX_KIND = ["FULL", "DEPOSIT", "REMAINDER", "REFUND"];
+export const PAYMENT_TX_METHOD = ["VIETQR", "VNPAY", "COD", "CASH", "BANK"];
+export const PAYMENT_TX_SOURCE = ["CHECKOUT", "WEBHOOK", "IPN", "RETURN", "MANUAL", "MIGRATION"];
+// Đợt đặt trước (API.md §2.19, §8.20)
+export const PREORDER_STATUS = ["OPEN", "CLOSED", "RELEASED", "ARRIVED", "COMPLETED", "CANCELLED"];
 
 // Nhãn tiếng Việt (khớp admin/lib/data.ts), dùng cho CSV xuất đơn hàng.
 export const SHIP_LABEL = { PENDING: "Chờ xác nhận", PROCESSING: "Đang xử lý", SHIPPING: "Đang giao", DELIVERED: "Đã giao hàng", CANCELLED: "Đã hủy" };

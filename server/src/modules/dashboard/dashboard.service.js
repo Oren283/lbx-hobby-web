@@ -4,6 +4,7 @@ import { Product } from "../products/product.model.js";
 import { Review } from "../reviews/review.model.js";
 import { canAccess } from "../../constants/roles.js";
 import { Customer } from "../customers/customer.model.js";
+import { recentAlerts } from "../chat/security/security.service.js";
 
 const TZ = "+07:00";
 const DAY = 24 * 3600 * 1000;
@@ -69,7 +70,7 @@ const NEW_SIGNUP_DAYS = 7;
 
 /** GET /admin/notifications: chỉ những việc vai trò này xử lý được (API.md §7.3). */
 export async function notifications(role) {
-  const [orders, reviews, stock, signups] = await Promise.all([
+  const [orders, reviews, stock, signups, aiAlerts] = await Promise.all([
     canAccess(role, "orders") ? Order.find({ ship: "PENDING" }).sort({ createdAt: -1 }).limit(20).select("code customer.name").lean() : [],
     canAccess(role, "reviews") ? Review.find({ status: "APPROVED", reply: "" }).sort({ createdAt: -1 }).limit(20).select("user star").lean() : [],
     canAccess(role, "products") || canAccess(role, "inventory")
@@ -79,8 +80,12 @@ export async function notifications(role) {
     canAccess(role, "customers")
       ? Customer.find({ createdAt: { $gte: new Date(Date.now() - NEW_SIGNUP_DAYS * 86_400_000) } }).sort({ createdAt: -1 }).limit(20).select("name").lean()
       : [],
+    // Cảnh báo bảo mật AI (high / critical trong 24 giờ) cho người quản lý chatbot
+    canAccess(role, "chatbot") ? recentAlerts(10) : [],
   ]);
+  const AI_LABEL = { ANOMALY: "Hành vi bất thường", PROMPT_INJECTION: "Nghi tấn công prompt", TOOL_DENIED: "Gọi công cụ vượt quyền", AUTH_REVOKED: "Phiên bị thu hồi giữa chừng", OUTPUT_BLOCKED: "Chặn câu trả lời lộ prompt", KILL_SWITCH: "Công tắc khẩn cấp" };
   return [
+    ...aiAlerts.map((e) => ({ kind: "security", key: `ai${e._id}`, msg: `Cảnh báo AI: ${AI_LABEL[e.type] ?? e.type}${e.actorName ? ` · ${e.actorName}` : ""}`, href: "/chatbot?tab=security" })),
     ...orders.map((o) => ({ kind: "order", key: o.code, msg: `Đơn mới ${o.code} · ${o.customer.name}`, href: `/don-hang/${o.code}` })),
     ...reviews.map((r) => ({ kind: "review", key: `r${r._id}`, msg: `Đánh giá ${r.star}★ chưa phản hồi của ${r.user}`, href: "/danh-gia" })),
     ...signups.map((c) => ({ kind: "customer", key: `c${c._id}`, msg: `Khách mới đăng ký: ${c.name}`, href: "/khach-hang?tab=new" })),

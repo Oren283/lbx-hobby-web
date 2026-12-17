@@ -16,3 +16,8 @@ export async function tokensToday() {
   const d = await ChatUsage.findOne({ day: today() }).select("tokensIn tokensOut").lean();
   return (d?.tokensIn ?? 0) + (d?.tokensOut ?? 0);
 }
+
+export async function adminTokensToday() {
+  const d = await ChatUsage.findOne({ day: today() }).select("adminTokensIn adminTokensOut").lean();
+  return (d?.adminTokensIn ?? 0) + (d?.adminTokensOut ?? 0);
+}
