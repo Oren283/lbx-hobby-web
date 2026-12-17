@@ -20,6 +20,12 @@ export const PAYMENT_TX_SOURCE = ["CHECKOUT", "WEBHOOK", "IPN", "RETURN", "MANUA
 // Đợt đặt trước (API.md §2.19, §8.20)
 export const PREORDER_STATUS = ["OPEN", "CLOSED", "RELEASED", "ARRIVED", "COMPLETED", "CANCELLED"];
 
+// Đổi trả (API.md §2.26, §8.23)
+export const RETURN_STATUS = ["REQUESTED", "APPROVED", "REJECTED", "RECEIVED", "COMPLETED"];
+export const RETURN_REASON = ["DEFECT", "WRONG_ITEM", "MISSING_PARTS", "DAMAGED_SHIPPING", "CHANGED_MIND"];
+export const RETURN_RESOLUTION = ["REFUND", "EXCHANGE"];
+export const RETURN_LABEL = { REQUESTED: "Chờ duyệt", APPROVED: "Đã duyệt, chờ nhận hàng", REJECTED: "Từ chối", RECEIVED: "Đã nhận hàng trả", COMPLETED: "Hoàn tất" };
+
 // Nhãn tiếng Việt (khớp admin/lib/data.ts), dùng cho CSV xuất đơn hàng.
 export const SHIP_LABEL = { PENDING: "Chờ xác nhận", PROCESSING: "Đang xử lý", SHIPPING: "Đang giao", DELIVERED: "Đã giao hàng", CANCELLED: "Đã hủy" };
 export const PAY_LABEL = { UNPAID: "Chờ thanh toán", DEPOSITED: "Đã đặt cọc", PAID: "Đã thanh toán", REFUNDED: "Hoàn tiền" };

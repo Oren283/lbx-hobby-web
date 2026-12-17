@@ -12,7 +12,7 @@ import {
 } from "./api";
 import type {
   Branch, BranchStockRow, Category, CustomerRow, Dashboard, Notice, Order, OrderPayment, PayStatus, PayTxMethod, PaymentTx, Post, Preorder, PreorderOrder, Product, ProductStatus, Promo,
-  Reconciliation, Review, Role, ShipStatus, Staff, StockMove, StockTransfer, Store, Supplier, WebhookLog,
+  Reconciliation, ReturnRequest, Review, Role, ShipStatus, Staff, StockMove, StockTransfer, Store, Supplier, WebhookLog,
 } from "./data";
 
 /* ───────────── Kiểu dữ liệu server ───────────── */
@@ -487,4 +487,16 @@ export const branchStock = {
   export: async (body: { storeId: string; lines: Line[]; reason: string }) => (await request<{ slip: string }>("/admin/stock/exports", { method: "POST", body })).slip,
   import: async (body: { supplierId: string; storeId: string; lines: { sku: string; qty: number; unitCost: number }[]; note?: string }) => (await importStock(body)).slip,
   stocktake: async (body: { sku: string; actual: number; note?: string; storeId: string }) => (await stocktake(body)).slip,
+};
+
+/* ───────────── Đổi trả (§7.4, §8.23) ───────────── */
+
+type ApiReturn = Omit<ReturnRequest, "date" | "log"> & { createdAt: string; log: { t: string; msg: string; by: string }[] };
+const toReturn = (r: ApiReturn): ReturnRequest => ({ ...r, date: fromIso(r.createdAt), log: r.log.map((l) => ({ ...l, t: fromIso(l.t) })) });
+export type ReturnStatusInput = { status: Exclude<ReturnRequest["status"], "REQUESTED">; note?: string; restock?: boolean; refundAmount?: number };
+export const returns = {
+  forOrder: async (orderCode: string) =>
+    (await request<ApiReturn[]>("/admin/returns", { query: { orderCode, limit: 100 } })).map(toReturn),
+  setStatus: async (code: string, body: ReturnStatusInput) =>
+    toReturn(await request<ApiReturn>(`/admin/returns/${encodeURIComponent(code)}/status`, { method: "POST", body })),
 };

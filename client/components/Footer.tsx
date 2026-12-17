@@ -58,7 +58,7 @@ export function Footer({ stores }: { stores: Store[] }) {
           <h3 className={head}>Chính sách</h3>
           <ul className="flex flex-col gap-3 text-sm text-gray-700">
             {POLICY.map((l) => (
-              <li key={l}><Link href="/tin-tuc" className="hover:text-brand">{l}</Link></li>
+              <li key={l}><Link href={l === "Chính sách đổi trả" ? "/chinh-sach-doi-tra" : "/tin-tuc"} className="hover:text-brand">{l}</Link></li>
             ))}
           </ul>
         </div>

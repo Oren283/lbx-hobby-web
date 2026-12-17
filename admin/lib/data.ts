@@ -188,7 +188,24 @@ export type Dashboard = {
 };
 
 /** GET /admin/notifications (API.md §7.3). */
-export type Notice = { kind: "order" | "review" | "stock" | "customer" | "security"; key: string; msg: string; href: string };
+export type Notice = { kind: "order" | "review" | "stock" | "customer" | "security" | "return"; key: string; msg: string; href: string };
+
+/** Yêu cầu đổi trả (API.md §2.26, §8.23). Mã enum giữ nguyên như server, nhãn ở RETURN_LABEL. */
+export type ReturnStatus = "REQUESTED" | "APPROVED" | "REJECTED" | "RECEIVED" | "COMPLETED";
+export type ReturnRequest = {
+  code: string; orderCode: string; date: string;
+  items: { sku: string; name: string; price: number; qty: number }[];
+  reason: "DEFECT" | "WRONG_ITEM" | "MISSING_PARTS" | "DAMAGED_SHIPPING" | "CHANGED_MIND";
+  resolution: "REFUND" | "EXCHANGE";
+  note: string; status: ReturnStatus; restocked: boolean; refundAmount: number; staffNote: string;
+  log: { t: string; msg: string; by: string }[];
+};
+export const RETURN_LABEL: Record<ReturnStatus, string> = { REQUESTED: "Chờ duyệt", APPROVED: "Đã duyệt, chờ nhận hàng", REJECTED: "Từ chối", RECEIVED: "Đã nhận hàng trả", COMPLETED: "Hoàn tất" };
+export const RETURN_TONE: Record<ReturnStatus, "warn" | "info" | "bad" | "ok"> = { REQUESTED: "warn", APPROVED: "info", REJECTED: "bad", RECEIVED: "info", COMPLETED: "ok" };
+export const RETURN_REASON_LABEL: Record<ReturnRequest["reason"], string> = {
+  DEFECT: "Lỗi sản xuất / thiếu chi tiết khuôn", WRONG_ITEM: "Giao sai sản phẩm", MISSING_PARTS: "Thiếu phụ kiện, sách hướng dẫn",
+  DAMAGED_SHIPPING: "Hư hỏng khi vận chuyển", CHANGED_MIND: "Đổi ý (còn nguyên seal)",
+};
 /** Màu badge theo nhãn trạng thái (admin) */
 export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
   "Chờ xác nhận": "warn", "Đang xử lý": "info", "Đang giao": "info", "Đã giao hàng": "ok", "Đã hủy": "bad",

@@ -1,11 +1,12 @@
 // Công cụ mua hàng của LBX Bot (API.md §6.8 Tool registry): khuyến mãi, giỏ hàng, đơn hàng, thanh toán.
-// Đơn hàng / thanh toán: chỉ đơn của chính người đang hỏi (tài khoản đăng nhập, hoặc đơn khách vãng lai kèm đúng
-// accessKey, cùng quy tắc GET /orders/:code). Không đưa tên, SĐT, email, địa chỉ, ghi chú cho Gemini.
+// Đơn hàng / thanh toán: đơn của tài khoản đăng nhập, đơn khách vãng lai kèm đúng accessKey (cùng quy tắc GET /orders/:code),
+// hoặc đơn khớp mã đơn + SĐT / email khách gõ trong chat (server tự đọc từ tin gốc, như POST /orders/lookup).
+// Không đưa tên, SĐT, email, địa chỉ, ghi chú cho Gemini.
 import { z } from "zod";
 import { listPublic, publicBySkus } from "../../products/product.service.js";
 import { listPublic as listPromos } from "../../promos/promo.service.js";
 import { priceCart } from "../../orders/pricing.service.js";
-import { findForViewer, listMine } from "../../orders/order.service.js";
+import { findForViewer, listMine, ordersByCodeAndContact } from "../../orders/order.service.js";
 import { Order } from "../../orders/order.model.js";
 import { vnpayEnabled } from "../../orders/vnpay.js";
 import { moneyOf } from "../../payments/payment.service.js";
@@ -17,12 +18,58 @@ import { saleOf, str } from "./shared.js";
 const day = (d) => new Date(d).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
 const METHOD = { VIETQR: "Chuyển khoản VietQR", VNPAY: "VNPay", COD: "Thanh toán khi nhận hàng (COD)" };
 
-/** Tối đa 5 đơn gần nhất của chính khách (tài khoản + đơn vãng lai có accessKey đúng). */
-async function ownOrders({ customer, orderKeys = [] }) {
-  const mine = customer ? (await listMine(customer, { page: 1, limit: 5 })).items : [];
-  const guest = await Promise.all(orderKeys.map(({ code, key }) => findForViewer(code, key, customer).catch(() => null)));
-  const byCode = new Map([...mine, ...guest.filter(Boolean)].map((o) => [o.code, o]));
-  return [...byCode.values()].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 5);
+/* Khách vãng lai tra đơn trong chat bằng mã đơn + SĐT / email (§6.8 Own orders): tối đa 10 lần / 15 phút / IP, chống dò. */
+const CONTACT_WINDOW = 15 * 60_000;
+const CONTACT_MAX = 10;
+const contactHits = new Map(); // ip → [thời điểm]
+function allowContactLookup(ip = "?") {
+  const now = Date.now();
+  const recent = (contactHits.get(ip) ?? []).filter((t) => now - t < CONTACT_WINDOW);
+  if (recent.length >= CONTACT_MAX) return false;
+  recent.push(now);
+  contactHits.set(ip, recent);
+  if (contactHits.size > 5000) contactHits.delete(contactHits.keys().next().value);
+  return true;
+}
+export const _resetContactLimit = () => contactHits.clear(); // test
+
+/**
+ * Đối chiếu mã đơn + liên hệ khách gõ trong chat, chạy 1 lần mỗi lượt (2 công cụ đơn hàng dùng chung).
+ * Khớp → đơn + khóa tra cứu (trả về trình duyệt). `known`: mã đơn đã xem được (tài khoản / khóa sẵn có), không cần đối chiếu.
+ * @returns {Promise<{ list: object[], flags: object }>}
+ */
+function matchStep(ctx, known) {
+  ctx.state.lookup ??= (async () => {
+    const { contact, customer } = ctx;
+    const codes = (ctx.orderCodes ?? []).filter((c) => !known.has(c));
+    if (contact && codes.length) {
+      if (!allowContactLookup(ctx.ip)) return { list: [], flags: { traCuuQuaNhieu: true } };
+      const list = await ordersByCodeAndContact(codes, contact);
+      if (!list.length) return { list: [], flags: { khongKhopMaDon: true } };
+      ctx.state.newOrderKeys = list.slice(0, 5).map((o) => ({ code: o.code, key: o.accessKey }));
+      return { list: list.slice(0, 5), flags: { traTheoMaDon: true } };
+    }
+    if (contact && !customer && !known.size) return { list: [], flags: { canMaDon: true } };
+    if (codes.length && !contact) return { list: [], flags: { canLienHe: true } };
+    return { list: [], flags: {} };
+  })();
+  return ctx.state.lookup;
+}
+
+/**
+ * Tối đa 5 đơn gần nhất của chính khách: tài khoản + đơn vãng lai có accessKey đúng + đơn khớp mã đơn + SĐT / email khách gõ.
+ * @returns {Promise<{ orders: object[], flags: object }>}
+ */
+async function ownOrders(ctx) {
+  const { customer, orderKeys = [] } = ctx;
+  const [mine, guest] = await Promise.all([
+    customer ? listMine(customer, { page: 1, limit: 5 }).then((r) => r.items) : [],
+    Promise.all(orderKeys.map(({ code, key }) => findForViewer(code, key, customer).catch(() => null))),
+  ]);
+  const verified = await matchStep(ctx, new Set([...mine, ...guest.filter(Boolean)].map((o) => o.code)));
+  const byCode = new Map([...mine, ...guest.filter(Boolean), ...verified.list].map((o) => [o.code, o]));
+  const orders = [...byCode.values()].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 5);
+  return { orders, flags: verified.flags };
 }
 
 /** Phương thức thanh toán shop đang nhận (§6.5, §8.15, §8.17). */
@@ -95,12 +142,13 @@ export const commerceFunctions = [
     description: "Các đơn hàng gần nhất của chính khách đang chat: trạng thái, thanh toán, sản phẩm (kể cả hàng order / đặt trước), mã vận đơn.",
     run: async (_args, ctx) => {
       ctx.state.usedOrders = true; // câu trả lời về đơn hàng không lưu vào nhật ký hội thoại
-      const orders = await ownOrders(ctx);
-      if (!orders.length) return { daDangNhap: Boolean(ctx.customer), donHang: [] };
+      const { orders, flags } = await ownOrders(ctx);
+      if (!orders.length) return { daDangNhap: Boolean(ctx.customer), ...flags, donHang: [] };
       const skus = orders.flatMap((o) => o.items.map((i) => i.sku));
       const products = new Map((await Product.find({ sku: { $in: skus } }).select("sku isPreorder releaseDate").lean()).map((p) => [p.sku, p]));
       return {
         daDangNhap: Boolean(ctx.customer),
+        ...flags,
         donHang: orders.map((o) => ({
           maDon: o.code,
           ngayDat: day(o.createdAt),
@@ -127,7 +175,7 @@ export const commerceFunctions = [
     schema: z.object({ maDon: str(20).optional() }),
     run: async ({ maDon }, ctx) => {
       ctx.state.usedOrders = true;
-      const own = await ownOrders(ctx);
+      const { orders: own, flags } = await ownOrders(ctx);
       const pick = maDon ? own.filter((o) => o.code === maDon.toUpperCase()) : own;
       const docs = pick.length ? await Order.find({ code: { $in: pick.map((o) => o.code) } }) : [];
       const donHang = [];
@@ -150,6 +198,7 @@ export const commerceFunctions = [
       }
       return {
         daDangNhap: Boolean(ctx.customer),
+        ...flags,
         ...(maDon && !pick.length ? { khongThayDon: maDon } : {}),
         donHang,
         phuongThucShopNhan: paymentMethods(),

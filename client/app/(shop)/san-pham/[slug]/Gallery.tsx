@@ -1,13 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Star, ZoomIn } from "lucide-react";
+import Link from "next/link";
+import { BadgeCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Star, ZoomIn } from "lucide-react";
 import type { Product, Review } from "@/lib/data";
 import { cx } from "@/lib/format";
 import { ApiError } from "@/lib/api";
-import { addReview, productReviews } from "@/lib/remote";
+import { addReview, productReviews, reviewEligibility, type ReviewEligibility } from "@/lib/remote";
 import type { ReviewSummary } from "@/lib/mappers";
 import { useShop } from "@/lib/store";
-import { Img, Stars, inputCls, pill } from "@/components/ui";
+import { Img, Stars, pill } from "@/components/ui";
 import { Lightbox } from "@/components/Lightbox";
 import { SpecTable } from "@/components/SpecBox";
 
@@ -20,7 +21,7 @@ function Reviews({ p }: { p: Product }) {
   const [open, setOpen] = useState(false);
   const [star, setStar] = useState(0);
   const [text, setText] = useState("");
-  const [name, setName] = useState("");
+  const [can, setCan] = useState<ReviewEligibility | null>(null);
   const [err, setErr] = useState("");
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -35,6 +36,9 @@ function Reviews({ p }: { p: Product }) {
       },
       () => alive && setLoadErr("Không tải được đánh giá, vui lòng thử lại sau."),
     );
+    // Chỉ khách đã mua + nhận hàng mới được viết (API.md §8.25)
+    if (user) reviewEligibility(p.slug).then((r) => alive && setCan(r), () => alive && setCan(null));
+    else setCan({ canReview: false, reason: "LOGIN" });
     return () => {
       alive = false;
     };
@@ -44,10 +48,10 @@ function Reviews({ p }: { p: Product }) {
   const submit = async () => {
     if (!star) return setErr("Vui lòng chọn số sao.");
     if (text.trim().length < 10) return setErr("Nội dung đánh giá tối thiểu 10 kí tự.");
-    if (!user && !name.trim()) return setErr("Vui lòng nhập tên của bạn.");
     setBusy(true);
     try {
-      const r = await addReview(p.slug, { star, text: text.trim(), name: user ? undefined : name.trim() });
+      const r = await addReview(p.slug, { star, text: text.trim() });
+      setCan({ canReview: false, reason: "ALREADY_REVIEWED" });
       setShown((l) => [r, ...l]);
       setSummary((s) => {
         const count = s.count + 1;
@@ -87,8 +91,20 @@ function Reviews({ p }: { p: Product }) {
         )}
       </div>
       {loadErr && <span className="text-center text-sm text-brand">{loadErr}</span>}
-      {sent && <span className="text-center text-sm text-ok">Cảm ơn bạn! Đánh giá sẽ hiển thị sau khi được duyệt.</span>}
-      {!open ? (
+      {sent && <span className="text-center text-sm text-ok">Cảm ơn bạn đã đánh giá sản phẩm!</span>}
+      {!can?.canReview ? (
+        can && !sent && (
+          <p className="text-center text-[13px] text-gray-500">
+            {can.reason === "LOGIN" ? (
+              <><Link href="/dang-nhap" className="text-accent">Đăng nhập</Link> để đánh giá. Chỉ khách đã mua và nhận sản phẩm mới viết được đánh giá.</>
+            ) : can.reason === "ALREADY_REVIEWED" ? (
+              "Bạn đã đánh giá sản phẩm này."
+            ) : (
+              "Chỉ khách đã mua và nhận sản phẩm này mới viết được đánh giá."
+            )}
+          </p>
+        )
+      ) : !open ? (
         <button onClick={() => { setOpen(true); setSent(false); }} className={cx(pill("primary"), "self-center")}>Viết đánh giá</button>
       ) : (
         <div className="flex flex-col gap-3">
@@ -99,7 +115,6 @@ function Reviews({ p }: { p: Product }) {
               </button>
             ))}
           </div>
-          {!user && <input value={name} onChange={(e) => { setName(e.target.value); setErr(""); }} placeholder="Tên của bạn" className={inputCls} />}
           <textarea value={text} onChange={(e) => { setText(e.target.value); setErr(""); }} rows={4} placeholder="Chia sẻ cảm nhận của bạn về sản phẩm..." className="rounded-card p-3.5 text-sm leading-6 outline-none shadow-hairline" />
           {err && <span className="text-center text-[13px] text-brand">{err}</span>}
           <div className="flex justify-center gap-2.5">
@@ -114,6 +129,7 @@ function Reviews({ p }: { p: Product }) {
             <span className="flex size-8 items-center justify-center rounded-full bg-page text-[13px] font-semibold">{r.user[0].toUpperCase()}</span>
             <span className="text-sm font-semibold text-ink-900">{r.user}</span>
             <Stars n={r.star} size={13} />
+            {r.verified && <span className="inline-flex items-center gap-1 text-xs text-ok"><BadgeCheck size={14} /> Đã mua hàng</span>}
           </div>
           <span className="text-sm leading-6">{r.text}</span>
           <span className="text-xs text-gray-500">{r.t}</span>

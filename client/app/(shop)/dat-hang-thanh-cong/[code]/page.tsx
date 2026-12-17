@@ -7,6 +7,7 @@ import { METHOD_LABEL, PAYMENT_LABEL, type Order, type VietQR } from "@/lib/data
 import { vnd, cx } from "@/lib/format";
 import { useShop } from "@/lib/store";
 import { pill } from "@/components/ui";
+import { RemainderPay } from "@/components/OrderView";
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -68,7 +69,7 @@ export default function OrderSuccess({ params, searchParams }: { params: Promise
           <h1 className="text-2xl font-medium md:text-[28px]">Đặt hàng thành công!</h1>
           <p className="text-sm text-gray-500">
             Mã đơn hàng: <b className="text-ink-900">{o.code}</b>. Cảm ơn bạn đã mua sắm tại LBX HOBBY.
-            {o.payment === "COD" ? <> Bạn sẽ thanh toán <b className="text-brand">{vnd(o.total)}</b> khi nhận hàng.</> : o.paid === "Đã thanh toán" ? " Đơn hàng đã được thanh toán." : o.paid === "Đã đặt cọc" ? <> Đã nhận tiền cọc. Phần còn lại <b className="text-brand">{vnd(o.total - due)}</b> thanh toán khi nhận hàng.</> : " Đơn hàng đang chờ xác nhận thanh toán."}
+            {o.payment === "COD" ? <> Bạn sẽ thanh toán <b className="text-brand">{vnd(o.total)}</b> khi nhận hàng.</> : o.paid === "Đã thanh toán" ? " Đơn hàng đã được thanh toán." : o.paid === "Đã đặt cọc" ? <> Đã nhận tiền cọc. Phần còn lại <b className="text-brand">{vnd(o.remaining)}</b> thanh toán online hoặc khi nhận hàng.</> : " Đơn hàng đang chờ xác nhận thanh toán."}
           </p>
         </div>
         {vnp && (
@@ -83,6 +84,7 @@ export default function OrderSuccess({ params, searchParams }: { params: Promise
             {payErr && <span className="text-brand">{payErr}</span>}
           </div>
         )}
+        <RemainderPay o={o} />
         {qr && (
           <div className="flex flex-col items-center gap-2 rounded-tile p-5 text-center text-sm shadow-hairline">
             <span className="font-medium">Quét mã VietQR để thanh toán</span>
@@ -122,7 +124,7 @@ export default function OrderSuccess({ params, searchParams }: { params: Promise
         </div>
         <div className="flex flex-wrap justify-center gap-3">
           <Link href="/" className={pill("secondary")}>Tiếp tục mua sắm</Link>
-          <Link href={user ? `/tai-khoan/don-hang/${o.code}` : "/dang-nhap"} className={cx(pill("primary"))}>Theo dõi đơn hàng</Link>
+          <Link href={user ? `/tai-khoan/don-hang/${o.code}` : `/tra-cuu-don-hang?code=${o.code}`} className={cx(pill("primary"))}>Theo dõi đơn hàng</Link>
         </div>
       </div>
     </div>

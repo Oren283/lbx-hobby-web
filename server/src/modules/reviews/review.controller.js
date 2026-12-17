@@ -11,6 +11,10 @@ export async function listForProduct(req, res) {
   paged(res, items, { ...req.query, total }, { summary });
 }
 
+export async function eligibility(req, res) {
+  ok(res, await service.eligibilityFor(req.params.slug, req.customer));
+}
+
 export async function create(req, res) {
   created(res, await service.create(req.params.slug, req.body, req.customer));
 }

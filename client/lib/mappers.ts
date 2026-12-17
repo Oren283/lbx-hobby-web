@@ -3,7 +3,7 @@
  * Dùng chung cho Server Components (lib/catalog.ts) và trình duyệt (lib/remote.ts). Không có state, không gọi mạng.
  */
 import { PAY_FROM_API, PRODUCT_STATUS_FROM_API, REVIEW_FROM_API, SHIP_FROM_API, STORE_FROM_API, fromIso } from "./api";
-import type { Category, Order, Post, Product, ProductDetail, Review, Store, VietQR } from "./data";
+import type { Category, Order, Post, Product, ProductDetail, ReturnInfo, ReturnReason, ReturnRequest, ReturnResolution, Review, Store, VietQR } from "./data";
 
 export type ApiProduct = {
   sku: string; slug: string; name: string; brand: string; category: string; price: number; oldPrice?: number | null; flash?: Product["flash"];
@@ -17,7 +17,7 @@ export type ApiStore = Omit<Store, "status"> & { status: keyof typeof STORE_FROM
 export type ApiOrder = {
   code: string; createdAt: string; customer: Order["customer"]; method: Order["method"]; address: string;
   payment: Order["payment"]; paid: string; ship: string; carrier?: string; track: string; note: string; promoCode?: string;
-  items: Order["items"]; discount: number; fee: number; total: number; depositDue?: number; log: { t: string; msg: string; by: string }[];
+  items: Order["items"]; discount: number; fee: number; total: number; depositDue?: number; remaining?: number; deliveredAt?: string; log: { t: string; msg: string; by: string }[];
   cancelReason?: string; paymentInfo?: { vietqr?: VietQR; vnpay?: { payUrl: string } }; accessKey?: string;
 };
 export type ApiUser = { id: string; name: string; email: string; phone?: string };
@@ -76,6 +76,8 @@ export const toOrder = (o: ApiOrder): Order => ({
   items: o.items,
   total: o.total,
   depositDue: o.depositDue,
+  remaining: o.remaining ?? 0,
+  deliveredAt: o.deliveredAt,
   log: o.log.map((l) => ({ ...l, t: fromIso(l.t) })),
   cancelReason: o.cancelReason,
 });
@@ -88,8 +90,21 @@ export const toPost = (p: ApiPost): Post => ({
   date: fromIso(p.publishAt).slice(0, 10),
 });
 
-export type ApiReview = { id: string; sku: string; user: string; star: number; text: string; status: keyof typeof REVIEW_FROM_API; reply?: string; createdAt: string };
+export type ApiReview = { id: string; sku: string; user: string; star: number; text: string; status: keyof typeof REVIEW_FROM_API; reply?: string; createdAt: string; verified?: boolean };
 export type ReviewSummary = { avg: number; count: number; byStar: Record<string, number> };
 export const toReview = (r: ApiReview): Review => ({
-  id: r.id, sku: r.sku, user: r.user, star: r.star, text: r.text, t: fromIso(r.createdAt), status: REVIEW_FROM_API[r.status], reply: r.reply ?? "",
+  id: r.id, sku: r.sku, user: r.user, star: r.star, text: r.text, t: fromIso(r.createdAt), status: REVIEW_FROM_API[r.status], reply: r.reply ?? "", verified: !!r.verified,
 });
+
+/* ───────────── Đổi trả (API.md §2.26, §6.7b) ───────────── */
+const RETURN_FROM_API = { REQUESTED: "Chờ duyệt", APPROVED: "Đã duyệt, chờ nhận hàng", REJECTED: "Từ chối", RECEIVED: "Đã nhận hàng trả", COMPLETED: "Hoàn tất" } as const;
+export type ApiReturn = {
+  code: string; orderCode: string; createdAt: string; items: ReturnRequest["items"]; reason: ReturnReason; resolution: ReturnResolution;
+  note: string; status: keyof typeof RETURN_FROM_API; refundAmount: number; staffNote: string;
+};
+export const toReturn = (r: ApiReturn): ReturnRequest => ({
+  code: r.code, orderCode: r.orderCode, date: fromIso(r.createdAt), items: r.items, reason: r.reason, resolution: r.resolution,
+  note: r.note, status: RETURN_FROM_API[r.status], refundAmount: r.refundAmount, staffNote: r.staffNote,
+});
+export type ApiReturnInfo = Omit<ReturnInfo, "items"> & { items: ApiReturn[] };
+export const toReturnInfo = (i: ApiReturnInfo): ReturnInfo => ({ ...i, deadline: i.deadline ? fromIso(i.deadline) : null, items: i.items.map(toReturn) });

@@ -38,6 +38,7 @@ const orderSchema = new mongoose.Schema(
     stockOut: { type: Boolean, default: false }, // (admin) đã trừ kho
     log: { type: [logSchema], default: [] }, // append-only
     cancelReason: String,
+    deliveredAt: Date, // vào DELIVERED lúc nào: mốc tính hạn đổi trả (§8.23)
     accessKeyHash: { type: String, select: false }, // sha256 của accessKey cho khách vãng lai
     confirmMailAt: { type: Date, default: null, select: false }, // đã gửi email xác nhận đặt hàng (§8.22)
   },
@@ -57,6 +58,26 @@ orderSchema.plugin(toJSONPlugin);
 /** Số tiền cần thanh toán trước: tiền cọc nếu là đơn đặt trước, ngược lại là cả đơn. */
 orderSchema.methods.dueNow = function () {
   return this.depositDue ?? this.total;
+};
+
+/** Khách còn nợ bao nhiêu (§8.24): UNPAID cả đơn, DEPOSITED phần còn lại, còn lại 0. */
+orderSchema.methods.remaining = function () {
+  if (this.ship === "CANCELLED") return 0;
+  if (this.paid === "UNPAID") return this.total;
+  if (this.paid === "DEPOSITED") return Math.max(0, this.total - this.dueNow());
+  return 0;
+};
+
+/** Số tiền thanh toán online lúc này: chưa trả gì thì cọc / cả đơn, đã cọc thì phần còn lại. */
+orderSchema.methods.amountDueOnline = function () {
+  return this.paid === "DEPOSITED" ? this.remaining() : this.dueNow();
+};
+
+/** Thời điểm giao xong; đơn cũ chưa có deliveredAt thì lấy dòng nhật ký giao xong, cuối cùng là updatedAt. */
+orderSchema.methods.deliveredTime = function () {
+  if (this.deliveredAt) return this.deliveredAt;
+  const line = [...(this.log ?? [])].reverse().find((l) => l.msg === "Đánh dấu đã giao" || l.msg === "Khách đã nhận hàng");
+  return line?.t ?? this.updatedAt;
 };
 
 /** Trạng thái sau khi nhận `amount`: trả đủ cả đơn là PAID, mới đủ cọc là DEPOSITED. */
@@ -81,6 +102,7 @@ orderSchema.methods.toApi = function ({ admin = false } = {}) {
     else delete it.preorderId; // (admin) only
   }
   if (!admin) delete o.stockOut;
+  o.remaining = this.remaining();
   return o;
 };
 

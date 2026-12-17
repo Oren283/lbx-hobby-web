@@ -3,8 +3,11 @@
  * Trả về kiểu UI (lib/data.ts) nhờ lib/mappers.ts.
  */
 import { request, type Paged } from "./api";
-import type { Order, Product, Review, Store, VietQR } from "./data";
-import { toOrder, toProduct, toReview, toStore, type ApiOrder, type ApiProduct, type ApiReview, type ApiStore, type ApiUser, type ReviewSummary } from "./mappers";
+import type { Order, Product, ReturnInfo, ReturnReason, ReturnResolution, Review, Store, VietQR } from "./data";
+import {
+  toOrder, toProduct, toReturn, toReturnInfo, toReview, toStore,
+  type ApiOrder, type ApiProduct, type ApiReturn, type ApiReturnInfo, type ApiReview, type ApiStore, type ApiUser, type ReviewSummary,
+} from "./mappers";
 
 /* ───────────── Tài khoản (§6.1) ───────────── */
 
@@ -43,8 +46,9 @@ export const searchProducts = async (query: Record<string, string | number | boo
 
 /** POST /chat (§6.8): LBX Bot. */
 export async function chat(messages: { role: "user" | "assistant"; content: string; skus?: string[] }[], conversationId?: string, image?: { mimeType: string; data: string }, orderKeys?: { code: string; key: string }[]) {
-  const r = await request<{ reply: string; products: ApiProduct[]; detail?: ApiProduct; compare?: ApiProduct[]; intent?: string; suggestions?: string[]; conversationId: string }>("/chat", { method: "POST", body: { messages, conversationId, image, orderKeys } });
-  return { reply: r.reply, products: r.products.map(toProduct), detail: r.detail ? toProduct(r.detail) : undefined, compare: r.compare?.map(toProduct), suggestions: r.suggestions ?? [], conversationId: r.conversationId };
+  const r = await request<{ reply: string; products: ApiProduct[]; detail?: ApiProduct; compare?: ApiProduct[]; intent?: string; suggestions?: string[]; conversationId: string; orderKeys?: { code: string; key: string }[] }>("/chat", { method: "POST", body: { messages, conversationId, image, orderKeys } });
+  // orderKeys: khóa tra cứu sau khi khách vãng lai nhập đúng mã email trong chat (§6.8)
+  return { reply: r.reply, products: r.products.map(toProduct), detail: r.detail ? toProduct(r.detail) : undefined, compare: r.compare?.map(toProduct), suggestions: r.suggestions ?? [], conversationId: r.conversationId, orderKeys: r.orderKeys ?? [] };
 }
 
 export const loadStores = async (): Promise<Store[]> => (await request<ApiStore[]>("/stores", { auth: false })).map(toStore);
@@ -101,6 +105,20 @@ export async function viewOrder(code: string, key?: string): Promise<{ order: Or
   return { order: toOrder(o), vietqr: o.paymentInfo?.vietqr };
 }
 
+/** POST /orders/lookup: khách vãng lai tra cứu đơn bằng mã đơn + SĐT/email → đơn + khóa tra cứu 24 giờ. */
+export async function lookupOrder(code: string, contact: string): Promise<{ order: Order; key: string }> {
+  const o = await request<ApiOrder>("/orders/lookup", { method: "POST", body: { code, contact }, auth: false });
+  return { order: toOrder(o), key: o.accessKey ?? "" };
+}
+
+/* ───────────── Đổi trả (§6.7b) ───────────── */
+
+export const orderReturns = async (code: string, key?: string): Promise<ReturnInfo> =>
+  toReturnInfo(await request<ApiReturnInfo>(`/orders/${encodeURIComponent(code)}/returns`, { query: { key } }));
+export type ReturnInput = { items: { sku: string; qty: number }[]; reason: ReturnReason; resolution: ReturnResolution; note: string };
+export const requestReturn = async (code: string, body: ReturnInput, key?: string) =>
+  toReturn(await request<ApiReturn>(`/orders/${encodeURIComponent(code)}/returns`, { method: "POST", body, query: { key } }));
+
 /* ───────────── Đơn của tôi + yêu thích (§6.6) ───────────── */
 
 export async function myOrders(): Promise<Order[]> {
@@ -125,5 +143,8 @@ export async function productReviews(slug: string): Promise<{ items: Review[]; s
   const r = await request<Paged<ApiReview> & { meta: { summary: ReviewSummary } }>(`/products/${encodeURIComponent(slug)}/reviews`, { query: { limit: 100 }, raw: true });
   return { items: r.data.map(toReview), summary: r.meta.summary };
 }
-export const addReview = async (slug: string, body: { star: number; text: string; name?: string }) =>
+/** Khách hiện tại có được viết đánh giá không (§8.25). */
+export type ReviewEligibility = { canReview: boolean; reason: "LOGIN" | "NOT_PURCHASED" | "ALREADY_REVIEWED" | null };
+export const reviewEligibility = (slug: string) => request<ReviewEligibility>(`/products/${encodeURIComponent(slug)}/reviews/eligibility`);
+export const addReview = async (slug: string, body: { star: number; text: string }) =>
   toReview(await request<ApiReview>(`/products/${encodeURIComponent(slug)}/reviews`, { method: "POST", body }));

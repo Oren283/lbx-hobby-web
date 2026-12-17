@@ -166,13 +166,35 @@ describe("đánh giá / tin tức / cửa hàng / khuyến mãi / nhân viên (c
     for (const code of ["HIEN", "RIENG", "CUHET", "DUNG"]) await as("owner").del(`/admin/promos/${code}`);
   });
 
-  test("đánh giá: gửi → hiện ngay, tính điểm → phản hồi / ẩn / hiện lại; công khai không lộ email", async () => {
-    assert.equal((await as("guest").post("/products/kit-1/reviews", { star: 5, text: "Đẹp" })).body.error.details.fields.name, "Vui lòng nhập tên của bạn.");
-    const g = await as("guest").post("/products/kit-1/reviews", { star: 4, text: "Ổn", name: "Khách lẻ" });
+  test("đánh giá: chỉ khách đã mua + nhận hàng, 1 lần / sản phẩm → hiện ngay, tính điểm → phản hồi / ẩn / hiện lại; công khai không lộ email", async () => {
+    // §8.25: khách vãng lai → 401; có tài khoản nhưng chưa nhận hàng → 403
+    assert.equal((await as("guest").post("/products/kit-1/reviews", { star: 5, text: "Đẹp", name: "Lẻ" })).status, 401);
+    assert.deepEqual((await as("guest").get("/products/kit-1/reviews/eligibility")).body.data, { canReview: false, reason: "LOGIN" });
+    assert.equal((await as("cust").post("/products/kit-1/reviews", { star: 2, text: "Hộp móp" })).body.error.code, "REVIEW_NOT_ALLOWED");
+    const order = (code, customer, ship) => ({
+      code, customer, method: "SHIP", address: "x", province: "Hà Nội", payment: "COD", paid: "PAID", ship,
+      items: [{ sku: "KIT1", name: "Kit 1", price: 100000, qty: 1 }], subtotal: 100000, total: 100000,
+    });
+    const a = await Customer.findOne({ email: "a@t.vn" });
+    await Order.create(order("WEB900001", { name: "Khách A", phone: "0901111111", email: "a@t.vn", customerId: a._id }, "SHIPPING"));
+    assert.equal((await as("cust").post("/products/kit-1/reviews", { star: 2, text: "Hộp móp" })).status, 403); // chưa giao xong
+    await Order.updateOne({ code: "WEB900001" }, { ship: "DELIVERED" });
+    assert.deepEqual((await as("cust").get("/products/kit-1/reviews/eligibility")).body.data, { canReview: true, reason: null });
+
+    // Khách B đặt hàng không đăng nhập, đăng ký sau bằng cùng email: đơn vẫn tính (§6.6)
+    await Order.create(order("WEB900002", { name: "Khách lẻ", phone: "0902222222", email: "b@t.vn" }, "DELIVERED"));
+    const b = new Customer({ name: "Khách lẻ", email: "b@t.vn" });
+    await b.setPassword("12345678");
+    await b.save();
+    tok.custB = (await request(app).post(`${P}/auth/login`).send({ email: "b@t.vn", password: "12345678" })).body.data.accessToken;
+    const g = await as("custB").post("/products/kit-1/reviews", { star: 4, text: "Ổn" });
     assert.equal(g.status, 201);
+    assert.equal(g.body.data.verified, true);
     const mine = await as("cust").post("/products/kit-1/reviews", { star: 2, text: "Hộp móp" });
     assert.equal(mine.body.data.user, "Khách A");
     assert.equal(mine.body.data.status, "APPROVED");
+    assert.equal((await as("cust").post("/products/kit-1/reviews", { star: 5, text: "Lần 2" })).status, 409);
+    assert.equal((await as("cust").get("/products/kit-1/reviews/eligibility")).body.data.reason, "ALREADY_REVIEWED");
 
     assert.equal((await as("guest").get("/products/kit-1/reviews")).body.data.length, 2);
 

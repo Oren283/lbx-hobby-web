@@ -28,14 +28,19 @@ const OUT_STATES = ["SHIPPING", "DELIVERED"];
 
 function vietqrInfo(order) {
   const { VIETQR_BIN: bin, VIETQR_ACCOUNT: account, VIETQR_ACCOUNT_NAME: accountName } = env;
-  const qs = new URLSearchParams({ amount: String(order.dueNow()), addInfo: order.code, accountName });
-  return { bin, account, accountName, amount: order.dueNow(), addInfo: order.code, qrUrl: `https://img.vietqr.io/image/${bin}-${account}-compact2.png?${qs}` };
+  const amount = order.amountDueOnline(); // đơn đã cọc: QR xin phần còn lại (§8.24)
+  const qs = new URLSearchParams({ amount: String(amount), addInfo: order.code, accountName });
+  return { bin, account, accountName, amount, addInfo: order.code, qrUrl: `https://img.vietqr.io/image/${bin}-${account}-compact2.png?${qs}` };
 }
+
+/** Còn chờ khách chuyển khoản VietQR: chưa trả, hoặc đã cọc và còn nợ. */
+const awaitingVietqr = (order) =>
+  order.payment === "VIETQR" && order.ship !== "CANCELLED" && (order.paid === "UNPAID" || (order.paid === "DEPOSITED" && order.remaining() > 0));
 
 /** Order + paymentInfo (khi còn chờ chuyển khoản). */
 export function toStorefront(order) {
   const o = order.toApi();
-  if (order.payment === "VIETQR" && order.paid === "UNPAID" && order.ship !== "CANCELLED") o.paymentInfo = { vietqr: vietqrInfo(order) };
+  if (awaitingVietqr(order)) o.paymentInfo = { vietqr: vietqrInfo(order) };
   return o;
 }
 
@@ -108,11 +113,12 @@ export async function createOrder(input, customer, ip) {
   return out;
 }
 
-/** Mỗi URL VNPay là một giao dịch PENDING riêng (ref = vnp_TxnRef), hết hạn sau 15 phút như URL. */
+/** Mỗi URL VNPay là một giao dịch PENDING riêng (ref = vnp_TxnRef), hết hạn sau 15 phút như URL. Đơn đã cọc: trả phần còn lại. */
 async function vnpayAttempt(order, ip) {
   const now = new Date();
-  const payUrl = buildPayUrl({ code: order.code, amount: order.dueNow(), ip, now });
-  await openPending(order, { method: "VNPAY", ref: txnRefFor(order.code, now.getTime()), expiresAt: new Date(now.getTime() + 15 * 60_000) });
+  const amount = order.amountDueOnline();
+  const payUrl = buildPayUrl({ code: order.code, amount, ip, now });
+  await openPending(order, { method: "VNPAY", ref: txnRefFor(order.code, now.getTime()), expiresAt: new Date(now.getTime() + 15 * 60_000), amountDue: amount });
   return payUrl;
 }
 
@@ -121,11 +127,27 @@ async function vnpayAttempt(order, ip) {
 /** Đơn thuộc về khách khi trùng customerId hoặc trùng email tài khoản (§6.6). */
 const ownerFilter = (customer) => ({ $or: [{ "customer.customerId": customer._id }, { "customer.email": customer.email.toLowerCase() }] });
 
-/** Cần ?key đúng hoặc token của chủ đơn; sai thì 404 (không 403) để không dò được mã đơn. */
-async function loadForViewer(code, key, customer) {
+/* Khóa tra cứu (§6.5 POST /orders/lookup): "lk.<hết hạn base36>.<HMAC>", gắn với mã đơn, dùng được 24 giờ. */
+const LOOKUP_TTL_MS = 24 * 3600_000;
+const lookupSig = (code, exp) => crypto.createHmac("sha256", env.JWT_CUSTOMER_SECRET).update(`order-lookup:${code}:${exp}`).digest("base64url");
+export function lookupKeyFor(code, now = Date.now()) {
+  const exp = (now + LOOKUP_TTL_MS).toString(36);
+  return `lk.${exp}.${lookupSig(code, exp)}`;
+}
+function lookupKeyOk(code, key) {
+  const [prefix, exp, sig] = String(key).split(".");
+  if (prefix !== "lk" || !exp || !sig || !(parseInt(exp, 36) > Date.now())) return false;
+  const a = Buffer.from(sig);
+  const b = Buffer.from(lookupSig(code, exp));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/** Cần ?key đúng (accessKey hoặc khóa tra cứu) hoặc token của chủ đơn; sai thì 404 (không 403) để không dò được mã đơn. */
+export async function loadForViewer(code, key, customer) {
   const order = await Order.findOne({ code }).select("+accessKeyHash");
   if (!order) throw notFound();
-  const keyOk = key && order.accessKeyHash && crypto.timingSafeEqual(Buffer.from(sha256(key)), Buffer.from(order.accessKeyHash));
+  const keyOk =
+    key && (key.startsWith("lk.") ? lookupKeyOk(order.code, key) : order.accessKeyHash && crypto.timingSafeEqual(Buffer.from(sha256(key)), Buffer.from(order.accessKeyHash)));
   const ownerOk = customer && (String(order.customer.customerId) === String(customer._id) || order.customer.email === customer.email.toLowerCase());
   if (!keyOk && !ownerOk) throw notFound();
   return order;
@@ -134,10 +156,42 @@ async function loadForViewer(code, key, customer) {
 /** GET /orders/:code */
 export const findForViewer = async (code, key, customer) => toStorefront(await loadForViewer(code, key, customer));
 
-/** POST /orders/:code/vnpay: URL thanh toán mới cho đơn VNPay chưa trả (khách thanh toán lại). */
+/** Số điện thoại chỉ so chữ số; 84 / +84 đầu số đọc như 0. */
+const phoneDigits = (s) => String(s ?? "").replace(/\D/g, "").replace(/^84(?=\d{9,10}$)/, "0");
+
+/** Điều kiện tìm đơn theo SĐT / email lúc đặt; null nếu không phải SĐT / email hợp lệ. */
+export function contactFilter(contact) {
+  const c = String(contact ?? "").trim();
+  if (c.includes("@")) return { "customer.email": c.toLowerCase() };
+  const phone = phoneDigits(c);
+  return /^0\d{9,10}$/.test(phone) ? { "customer.phone": phone } : null;
+}
+
+/**
+ * Đơn có mã trong `codes` VÀ đúng SĐT / email lúc đặt (dùng chung cho trang tra cứu và LBX Bot). Liên hệ không hợp lệ → [].
+ * @returns {Promise<object[]>} Order (storefront) & { accessKey: khóa tra cứu 24 giờ }
+ */
+export async function ordersByCodeAndContact(codes, contact) {
+  const filter = contactFilter(contact);
+  if (!filter || !codes.length) return [];
+  const orders = await Order.find({ code: { $in: codes }, ...filter }).sort({ createdAt: -1 });
+  return orders.map((o) => ({ ...toStorefront(o), accessKey: lookupKeyFor(o.code) }));
+}
+
+/** POST /orders/lookup: khách vãng lai tra cứu đơn bằng mã đơn + SĐT hoặc email lúc đặt (§6.5). Không khớp → luôn cùng một lỗi 404. */
+export async function lookup(code, contact) {
+  const [order] = await ordersByCodeAndContact([code], contact);
+  if (!order) throw new ApiError("NOT_FOUND", "Không tìm thấy đơn hàng khớp với mã đơn và số điện thoại / email đã nhập.");
+  return order;
+}
+
+
+/** POST /orders/:code/vnpay: URL thanh toán mới cho đơn VNPay chưa trả, hoặc phần còn lại của đơn đã cọc (§8.24). */
 export async function vnpayPayUrl(code, key, customer, ip) {
   const order = await loadForViewer(code, key, customer);
-  if (order.payment !== "VNPAY" || order.paid !== "UNPAID" || order.ship === "CANCELLED") {
+  const firstPayment = order.payment === "VNPAY" && order.paid === "UNPAID";
+  const remainder = order.paid === "DEPOSITED" && order.remaining() > 0;
+  if (order.ship === "CANCELLED" || !(firstPayment || remainder)) {
     throw new ApiError("INVALID_TRANSITION", "Đơn hàng không cần thanh toán qua VNPay.");
   }
   if (!vnpayEnabled()) throw new ApiError("PAYMENT_UNAVAILABLE");
@@ -259,6 +313,7 @@ export async function changeStatus(code, { ship: to, carrier, track }, staff) {
       order.track = track;
     }
     order.ship = to;
+    if (to === "DELIVERED") order.deliveredAt = new Date();
     order.addLog(
       to === "PROCESSING"
         ? "Xác nhận đơn"
@@ -425,31 +480,36 @@ export async function vnpayResult({ code, ref, amount, success, transactionNo, b
     withTransaction(async (session) => {
       const order = code ? await Order.findOne({ code }, null, opts(session)) : null;
       if (!order) return { status: "NOT_FOUND" };
-      if (order.payment !== "VNPAY" || amount !== order.dueNow()) return { status: "AMOUNT_MISMATCH", order };
+      // Giao dịch đã ghi nhận (IPN + trang return về cùng giao dịch) → không xử lý lại
+      if (success && (await PaymentEvent.exists({ transactionId, orderCode: order.code }).session(session ?? null))) return { status: "ALREADY_PAID", order };
+      if (["PAID", "REFUNDED"].includes(order.paid)) return { status: "ALREADY_PAID", order };
+      // Đã cọc: chỉ nhận phần còn lại, mọi phương thức (§8.24). Chưa trả: phải là đơn VNPay, đúng cọc / cả đơn.
+      const remainder = order.paid === "DEPOSITED";
+      if ((!remainder && order.payment !== "VNPAY") || amount !== order.amountDueOnline()) return { status: "AMOUNT_MISMATCH", order };
       if (!success) {
         const message = failMessage(responseCode);
         await recordFailed(order, { method: "VNPAY", ref, bankRef: transactionNo, reason: message, source, by }, session);
         return { status: "FAILED", order, message };
       }
-      if (order.paid !== "UNPAID") return { status: "ALREADY_PAID", order };
 
       // Đơn đã hủy mà tiền vẫn về: vẫn ghi PAID để nhân viên hoàn tiền (PAID → REFUNDED chỉ cho đơn đã hủy)
       const cancelled = order.ship === "CANCELLED";
-      order.paid = order.paidStateFor(amount);
-      order.addLog(`VNPay: nhận ${vnd(amount)}₫ · GD ${transactionNo}${bankCode ? ` · ${bankCode}` : ""}${cancelled ? " (đơn đã hủy, cần hoàn tiền)" : ""}`, by);
+      const prev = order.paid;
+      order.paid = remainder ? "PAID" : order.paidStateFor(amount);
+      order.addLog(`VNPay: nhận ${vnd(amount)}₫${remainder ? " (phần còn lại)" : ""} · GD ${transactionNo}${bankCode ? ` · ${bankCode}` : ""}${cancelled ? " (đơn đã hủy, cần hoàn tiền)" : ""}`, by);
       await order.save();
       await PaymentEvent.create(
         [{ provider: "vnpay", transactionId, amount, addInfo: ref, orderCode: order.code, result: "PAID", reason: cancelled ? "Đơn đã hủy" : undefined }],
         opts(session),
       );
-      await recordReceived(order, { method: "VNPAY", kind: kindFor("UNPAID", order.paid), amount, bankRef: transactionNo, ref, source, by }, session);
-      return { status: "PAID", order, newlyPaid: true };
+      await recordReceived(order, { method: "VNPAY", kind: kindFor(prev, order.paid), amount, bankRef: transactionNo, ref, source, by }, session);
+      return { status: "PAID", order, newlyPaid: true, firstPayment: prev === "UNPAID" };
     });
 
   try {
     const result = await run();
     // Thanh toán VNPay thành công (đơn chưa hủy) → email khách + shop, gửi nền sau khi đã lưu (§8.22)
-    if (result.newlyPaid && result.order.ship !== "CANCELLED") void sendOrderConfirmation(result.order.code);
+    if (result.firstPayment && result.order.ship !== "CANCELLED") void sendOrderConfirmation(result.order.code);
     return result;
   } catch (err) {
     // Return URL và IPN về cùng lúc: bên thua đọc lại đơn (đã PAID)

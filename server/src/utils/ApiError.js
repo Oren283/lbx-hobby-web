@@ -22,6 +22,8 @@ export const ERRORS = {
   TRACKING_REQUIRED: [422, "Cần nhập mã vận đơn trước khi giao."],
   ORDER_NOT_CANCELLABLE: [422, "Đơn hàng đã được xử lý, không thể hủy."],
   INSUFFICIENT_STOCK: [422, "Chi nhánh không đủ hàng."],
+  RETURN_NOT_ALLOWED: [422, "Đơn hàng không đủ điều kiện đổi trả."],
+  REVIEW_NOT_ALLOWED: [403, "Chỉ khách đã mua và nhận sản phẩm này mới được đánh giá."],
   PAYLOAD_TOO_LARGE: [413, "Tệp quá lớn."],
   RATE_LIMITED: [429, "Bạn thao tác quá nhanh, vui lòng thử lại sau."],
   CHAT_QUOTA: [429, "LBX Bot đã hết lượt hỏi hôm nay. Bạn quay lại ngày mai, hoặc gọi hotline / nhắn Zalo 0326186094 nhé."],

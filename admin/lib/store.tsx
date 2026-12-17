@@ -69,6 +69,8 @@ type Admin = {
   paymentsCall: <T,>(fn: (api: typeof remote.payments) => Promise<T>, reload?: Remote[]) => Promise<{ error: Result; data?: T }>;
   preordersCall: <T,>(fn: (api: typeof remote.preorders) => Promise<T>, reload?: Remote[]) => Promise<{ error: Result; data?: T }>;
   branchCall: <T,>(fn: (api: typeof remote.branchStock) => Promise<T>, reload?: Remote[]) => Promise<{ error: Result; data?: T }>;
+  /** Đổi trả của đơn (§7.4, §8.23), card "Đổi trả" ở trang chi tiết đơn. */
+  returnsCall: <T,>(fn: (api: typeof remote.returns) => Promise<T>, reload?: Remote[]) => Promise<{ error: Result; data?: T }>;
   /** Chi nhánh (= cửa hàng) để chọn kho; cả vai trò không có quyền trang Cửa hàng cũng đọc được. */
   branches: Branch[];
   getCustomer: (key: string) => Promise<{ error: Result; customer?: CustomerRow & { recentOrders: Order[] } }>;
@@ -348,6 +350,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   const paymentsCall = useCallback(<T,>(fn: (api: typeof remote.payments) => Promise<T>, reload?: Remote[]) => call(remote.payments, fn, reload), [call]);
   const preordersCall = useCallback(<T,>(fn: (api: typeof remote.preorders) => Promise<T>, reload?: Remote[]) => call(remote.preorders, fn, reload), [call]);
   const branchCall = useCallback(<T,>(fn: (api: typeof remote.branchStock) => Promise<T>, reload?: Remote[]) => call(remote.branchStock, fn, reload), [call]);
+  const returnsCall = useCallback(<T,>(fn: (api: typeof remote.returns) => Promise<T>, reload?: Remote[]) => call(remote.returns, fn, reload), [call]);
 
   /* ───── Context value ───── */
 
@@ -397,6 +400,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         }
       },
       paymentsCall,
+      returnsCall,
       preordersCall,
       branchCall,
       branches,
@@ -541,7 +545,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         }, ["staff"]),
       resetStaffPassword: (id, pw) => run(() => remote.resetStaffPassword(id, pw)),
     }),
-    [ready, user, can, fail, run, mutate, paymentsCall, preordersCall, branchCall, branches, reloadSome, refreshDerived, refreshDashboard, refreshCustomers, dashboard, notifications, customers, theme, setTheme, syncing, syncError, reload, auditLog, refreshAuditLog, myActivity, refreshMyActivity,
+    [ready, user, can, fail, run, mutate, paymentsCall, returnsCall, preordersCall, branchCall, branches, reloadSome, refreshDerived, refreshDashboard, refreshCustomers, dashboard, notifications, customers, theme, setTheme, syncing, syncError, reload, auditLog, refreshAuditLog, myActivity, refreshMyActivity,
       orders, orderAction, products, categories, suppliers, moves, reviews, posts, stores, promos, staff],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

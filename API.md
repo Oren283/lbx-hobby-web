@@ -202,6 +202,8 @@ Categories form a tree of up to 5 levels (`parent` absent = root). The storefron
   fee: number;              // shipping fee
   total: number;            // max(0, subtotal − discount) + fee
   depositDue?: number;      // only for orders with pre-order lines: amount payable up front (§8.17)
+  remaining: number;        // still owed by the customer: UNPAID → total, DEPOSITED → total − depositDue, otherwise 0 (0 when CANCELLED) (§8.24)
+  deliveredAt?: string;     // set when the order enters DELIVERED; starts the return window (§8.23)
   stockOut: boolean;        // (admin) stock already deducted for this order
   log: { t: string; msg: string; by: string }[];  // timeline, append-only
   cancelReason?: string;
@@ -223,8 +225,10 @@ The storefront receives the same shape without `stockOut`. `log` entries authore
 
 ```ts
 { id: string; sku: string; productName?: string /* admin */; user: string /* display name */; email: string; customerId?: string;
-  star: 1|2|3|4|5; text: string; createdAt: string; status: ReviewStatus; reply: string }
+  star: 1|2|3|4|5; text: string; createdAt: string; status: ReviewStatus; reply: string;
+  verified: boolean /* written by a customer who bought and received the product (§8.25) */; orderCode?: string /* (admin) the delivered order that made it eligible */ }
 ```
+Reviews created before §8.25 (seed data, old guest reviews) read `verified: false`.
 
 ### 2.6 Promo: `promos`
 
@@ -377,6 +381,26 @@ One row per tool the admin assistant ran or refused: `{ id, staffId, role, name,
 
 One row per image of an `ACTIVE` product, for visual search (§6.8): `{ sku, url, idx /* position in product.images */, model, hash /* sha256(model + url) */, vector: number[] /* L2-normalised */, updatedAt }`. Unique `(sku, url)`. Rebuilt in the background when a product's images, status or existence change, and on `POST /admin/chatbot/image-sync`. Customer images and their vectors are never written here.
 
+### 2.26 Return request: `return_requests`
+
+```ts
+{ id: string;
+  code: string;               // "DT" + 6 digits from counters (_id "DT")
+  orderCode: string;
+  customer: { name: string; phone: string; email: string };   // snapshot from the order
+  items: { sku: string; name: string; price: number; qty: number }[];   // name/price copied from the order line
+  reason: "DEFECT" | "WRONG_ITEM" | "MISSING_PARTS" | "DAMAGED_SHIPPING" | "CHANGED_MIND";
+  resolution: "REFUND" | "EXCHANGE";
+  note: string;               // customer's description, ≤ 1000 chars
+  status: "REQUESTED" | "APPROVED" | "REJECTED" | "RECEIVED" | "COMPLETED";
+  restocked: boolean;         // goods put back into stock on RECEIVED
+  refundAmount: number;       // set on COMPLETED for REFUND, otherwise 0
+  staffNote: string;          // last staff reply, shown to the customer
+  log: { t: string; msg: string; by: string }[];   // append-only
+  createdAt: string; updatedAt: string }
+```
+UI labels: `REQUESTED` "Chờ duyệt", `APPROVED` "Đã duyệt, chờ nhận hàng", `REJECTED` "Từ chối", `RECEIVED` "Đã nhận hàng trả", `COMPLETED` "Hoàn tất". Reasons: "Lỗi sản xuất / thiếu chi tiết khuôn" (`DEFECT`), "Giao sai sản phẩm" (`WRONG_ITEM`), "Thiếu phụ kiện, sách hướng dẫn" (`MISSING_PARTS`), "Hộp / sản phẩm hư hỏng khi vận chuyển" (`DAMAGED_SHIPPING`), "Đổi ý, sản phẩm còn nguyên seal" (`CHANGED_MIND`).
+
 ---
 
 ## 3. Authentication
@@ -445,6 +469,8 @@ Action-level rules that go beyond page access. These are already enforced in the
 | Open, edit, close / reopen, complete or cancel a pre-order campaign | owner, manager |
 | Confirm a deposit, cancel a deposit, notify customers to pay the rest (`preorders`) | owner, manager, sales |
 | Mark a pre-order released by the supplier, receive its goods into stock | owner, manager, warehouse |
+| Approve or reject a return request, complete it (refund / send the exchange) | owner, manager, sales |
+| Mark returned goods received (`RECEIVED`) | anyone with `orders` |
 
 Backend implementation: use `requireStaff()` middleware, then `requirePage("orders")`, then optional `requireRole([...])`. A missing token gives `401 UNAUTHENTICATED`. A role without access gives `403 FORBIDDEN`. Each admin endpoint below lists its **Perm**.
 
@@ -493,6 +519,8 @@ Every non-2xx response has this shape:
 | 422 | `PROMO_MIN_ORDER` | subtotal < minOrder | Đơn hàng tối thiểu 500.000₫ để dùng mã này. |
 | 422 | `TRACKING_REQUIRED` | moving to SHIPPING without `track` | Cần nhập mã vận đơn trước khi giao. |
 | 422 | `ORDER_NOT_CANCELLABLE` | customer cancels after PENDING | Đơn hàng đã được xử lý, không thể hủy. |
+| 422 | `RETURN_NOT_ALLOWED` | return request on an order that isn't `DELIVERED`, past the return window, or for more than was bought (§8.23) | Đơn hàng đã quá hạn đổi trả. |
+| 403 | `REVIEW_NOT_ALLOWED` | review by a customer who has not received the product (§8.25) | Chỉ khách đã mua và nhận sản phẩm này mới được đánh giá. |
 | 422 | `INSUFFICIENT_STOCK` | transfer or export more than a branch holds. `details.items: [{sku, available}]` | Chi nhánh không đủ hàng. |
 | 429 | `RATE_LIMITED` | | Bạn thao tác quá nhanh, vui lòng thử lại sau. |
 | 429 | `CHAT_QUOTA` | LBX Bot daily limit reached (per IP or shop token budget) | LBX Bot đã hết lượt hỏi hôm nay. Bạn quay lại ngày mai, hoặc gọi hotline / nhắn Zalo 0326186094 nhé. |
@@ -599,11 +627,16 @@ Response: `Paged<ProductPublic>` plus filter facets for the category page sideba
 #### `GET /products/:slug/reviews`. Auth: optional
 → `Paged<ReviewPublic>` with `APPROVED` reviews, newest first. `ReviewPublic` = `{ id, sku, user, star, text, status, reply, createdAt }`: this endpoint is public, so it **never** returns the reviewer's `email` or `customerId`. Also returns `meta.summary: { avg, count, byStar: {5: n, …} }`.
 
-#### `POST /products/:slug/reviews`. Auth: optional
+`ReviewPublic` also carries `verified` (the storefront shows "Đã mua hàng").
+
+#### `GET /products/:slug/reviews/eligibility`. Auth: optional
+Tells the product page whether to show the review form. → `{ data: { canReview: boolean, reason: "LOGIN" | "NOT_PURCHASED" | "ALREADY_REVIEWED" | null } }`. Rules: §8.25.
+
+#### `POST /products/:slug/reviews`. Auth: customer
 ```json
-{ "star": 5, "text": "Khớp chắc, nhựa đẹp.", "name": "Hoàng Long" }
+{ "star": 5, "text": "Khớp chắc, nhựa đẹp." }
 ```
-`name` is required only for guests (`400 VALIDATION_ERROR` with `fields.name` otherwise). For logged-in customers the server takes the name and email from the account. → `201 { data: ReviewPublic }` with `status: "APPROVED"`: the review is public at once (no moderation step; staff can hide it) and counts towards the rating. Validation: `star` is 1–5, `text` 1–2000 chars.
+Only a logged-in customer who has received the product may review it, once per product (§8.25). The server takes the name and email from the account and records the delivered order as `orderCode`, with `verified: true`. → `201 { data: ReviewPublic }` with `status: "APPROVED"`: the review is public at once (no moderation step; staff can hide it) and counts towards the rating. Errors: `401 UNAUTHENTICATED` (guest), `403 REVIEW_NOT_ALLOWED` (no delivered order with this product), `409 CONFLICT` "Bạn đã đánh giá sản phẩm này." Validation: `star` is 1–5, `text` 1–2000 chars. A `name` field is ignored.
 
 ### 6.4 Content
 
@@ -654,7 +687,7 @@ Guest checkout is allowed. When a customer token is sent, the order is linked to
 ```
 → `201 { data: Order & { accessKey: string, paymentInfo?: { vietqr?: { bin, account, accountName, amount, addInfo, qrUrl }, vnpay?: { payUrl } } } }`
 
-`paymentInfo` is a separate field because `Order.payment` is already the method code (`"VIETQR"`/`"COD"`). It is present while the order is `VIETQR`, `UNPAID` and not `CANCELLED`, on this response and on every storefront order read (`GET /orders/:code`, `/me/orders/:code`), so the success page can redraw the QR after a reload.
+`paymentInfo` is a separate field because `Order.payment` is already the method code (`"VIETQR"`/`"COD"`). It is present while the order is `VIETQR`, `UNPAID` or `DEPOSITED`, and not `CANCELLED`, on this response and on every storefront order read (`GET /orders/:code`, `/me/orders/:code`, `POST /orders/lookup`), so the success page can redraw the QR after a reload. For a `DEPOSITED` order the QR asks for the remainder (`amount = remaining`, §8.24).
 
 - `price` is the price the customer saw. If it differs from the current price, return `422 PRICE_CHANGED` with `details.items` so the UI can refresh the quote.
 - Do everything in **one MongoDB transaction**: re-validate stock and promo, compute totals, allocate the order code, insert the order with `ship: PENDING`, `paid: UNPAID`, and log `"Đơn hàng được tạo từ website"` by `"Hệ thống"`, then increment `promo.used`. Stock is **not** deducted here. It becomes "held" (§8.3).
@@ -665,10 +698,20 @@ Guest checkout is allowed. When a customer token is sent, the order is linked to
 - A `COD` order emails the customer and the shop as soon as it is created (§8.22).
 
 #### `GET /orders/:code`. Auth: optional
-Used by `/dat-hang-thanh-cong/[code]`. Requires **either** `?key=<accessKey>` **or** a customer token that owns the order. Otherwise returns `404`, never `403`, so order codes can't be enumerated. → `{ data: Order }`.
+Used by `/dat-hang-thanh-cong/[code]`. Requires **either** `?key=<accessKey>` (the order's access key, or a lookup key from `POST /orders/lookup`) **or** a customer token that owns the order. Otherwise returns `404`, never `403`, so order codes can't be enumerated. → `{ data: Order }`.
+
+#### `POST /orders/lookup`. Auth: —
+Order tracking for guests (menu "Kiểm tra đơn hàng", page `/tra-cuu-don-hang`). The customer types the order code and the phone number **or** email used at checkout.
+```json
+{ "code": "WEB13532", "contact": "0901234567" }
+```
+- Phone numbers are compared by digits only, with a leading `84` / `+84` read as `0`; emails case-insensitively.
+- No match (unknown code or wrong contact) → `404 NOT_FOUND` "Không tìm thấy đơn hàng khớp với mã đơn và số điện thoại / email đã nhập." The same answer either way, so codes can't be enumerated.
+- Rate limit: 10 requests per 15 minutes per IP (`429 RATE_LIMITED`).
+- → `{ data: Order & { accessKey: string, paymentInfo? } }`. `accessKey` here is a **lookup key**: an HMAC-signed token (`lk.` prefix, bound to the order code, valid 24 h) that works wherever `?key=` does (`GET /orders/:code`, `POST /orders/:code/vnpay`, `/orders/:code/returns`). The browser keeps it in `lbx-order-keys`. The order's original access key is stored hashed and is never returned again.
 
 #### `POST /orders/:code/vnpay`. Auth: optional
-Same access rule as `GET /orders/:code` (`?key=` or owner token, otherwise `404`). Returns a fresh `{ data: { payUrl } }` so the customer can pay again after cancelling or timing out on VNPay. `409 INVALID_TRANSITION` unless the order is `VNPAY`, `UNPAID` and not `CANCELLED`. `503 PAYMENT_UNAVAILABLE` without VNPay config.
+Same access rule as `GET /orders/:code` (`?key=` or owner token, otherwise `404`). Returns a fresh `{ data: { payUrl } }` so the customer can pay again after cancelling or timing out on VNPay, or pay the **rest of a deposit order** (§8.24). Allowed when the order is not `CANCELLED` and either `VNPAY` + `UNPAID` (charges `depositDue ?? total`) or `DEPOSITED` with any payment method (charges `remaining`). Otherwise `409 INVALID_TRANSITION`. `503 PAYMENT_UNAVAILABLE` without VNPay config.
 
 #### `GET /orders/vnpay-return`. Auth: —
 VNPay sends the browser back to `{VNPAY_RETURN_URL}/{code}?vnp_…` (the storefront success page). That page forwards the `vnp_*` query here unchanged. The server checks `vnp_SecureHash`, then records the result exactly like the IPN (§6.7, §8.15), because the IPN can't reach a local server.
@@ -711,11 +754,24 @@ VNPay's IPN call (query `vnp_*`, signed with HMAC-SHA512 over the sorted, URL-en
 | `00` | recorded (paid, or a failed payment acknowledged) |
 | `01` | no order for `vnp_TxnRef` |
 | `02` | order already paid |
-| `04` | `vnp_Amount / 100` ≠ order total, or the order is not `VNPAY` |
+| `04` | `vnp_Amount / 100` ≠ the amount due (`depositDue ?? total` while `UNPAID`, `remaining` while `DEPOSITED`), or an `UNPAID` order is not `VNPAY` |
 | `97` | bad signature |
 | `99` | unexpected error |
 
-On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ · GD {vnp_TransactionNo} · {vnp_BankCode}"` by `"VNPay"`, and an audit entry is written by `"VNPay"`. Register `{server}/api/v1/webhooks/vnpay/ipn` as the IPN URL in the VNPay merchant portal. IPN and return calls are also written to the webhook history; a failed payment records a `FAILED` transaction (§8.19).
+On success the order becomes `PAID` (`DEPOSITED` for a deposit, §8.17), the log gets `"VNPay: nhận {amount}₫ · GD {vnp_TransactionNo} · {vnp_BankCode}"` (with ` (phần còn lại)` after the amount when it pays off a `DEPOSITED` order) by `"VNPay"`, and an audit entry is written by `"VNPay"`. Register `{server}/api/v1/webhooks/vnpay/ipn` as the IPN URL in the VNPay merchant portal. IPN and return calls are also written to the webhook history; a failed payment records a `FAILED` transaction (§8.19).
+
+### 6.7b Returns and exchanges
+
+Both endpoints use the access rule of `GET /orders/:code` (`?key=` with the access key or a lookup key, or the owner's token; otherwise `404`). Rules: §8.23.
+
+#### `GET /orders/:code/returns`. Auth: optional
+→ `{ data: { eligible: boolean, reason: string | null /* Vietnamese, why not */, deadline: string | null /* ISO, end of the return window */, returnable: { sku, name, price, qty /* still returnable */ }[], items: ReturnRequest[] /* newest first, without log */ } }`
+
+#### `POST /orders/:code/returns`. Auth: optional
+```json
+{ "items": [ { "sku": "BDI2190", "qty": 1 } ], "reason": "DEFECT", "resolution": "EXCHANGE", "note": "Gãy chân khớp gối khi lắp" }
+```
+→ `201 { data: ReturnRequest }`. The order log gets `Khách yêu cầu đổi trả {code}` by `"Khách hàng"`. Errors: `422 RETURN_NOT_ALLOWED` (not delivered, window closed, qty above what can still be returned; `details.items: [{ sku, available }]` for qty), `409 CONFLICT` "Đơn hàng đang có yêu cầu đổi trả chưa xử lý xong." Validation: `items` 1–50 lines with `qty ≥ 1`, `note` ≤ 1000 chars, `reason` / `resolution` from §2.26. Rate limited like other writes.
 
 ### 6.8 AI chat (LBX Bot)
 
@@ -779,7 +835,12 @@ The response adds `visual: { status: "match" | "similar" | "none", confidence, c
 
 **Stock answers.** Product tools return `status` (`Còn hàng`, `Hết hàng`, or a pre-order state). When `tim_san_pham` is called with `inStock: true` and the keyword only matches sold-out products, it returns those products with `dungMauNhungHetHang: true` instead of suggesting other models, so the bot says the model is sold out. "Còn hàng không?" always triggers a fresh `chi_tiet_san_pham` call. `products` holds only the products the reply names: by SKU, or by a two-word run of the name that no other candidate shares (generic words such as "mô hình", "lắp ráp", "chính hãng" are ignored, so a shortened name still counts). Candidates are the tool results, the retrieved products and, for image search, the product list. When the reply names none, the tool results are returned as before.
 
-**Own orders.** The bot can answer about the caller's own orders, including pre-order items. Send the customer access token when logged in (an expired token gives `401 TOKEN_EXPIRED` so the client can refresh). Guests may send `orderKeys: [{ code, key }]` (at most 5), the access keys kept by the browser; each is checked like `GET /orders/:code`, and wrong ones are ignored. The tool returns at most 5 orders: code, date, shipping and payment status, items (with pre-order flag and expected date), totals, deposit and tracking number. It never sends names, phones, emails, addresses or notes to Gemini. A reply about orders is **not stored** in the conversation log.
+**Own orders.** The bot can answer about the caller's own orders, including pre-order items. Send the customer access token when logged in (an expired token gives `401 TOKEN_EXPIRED` so the client can refresh). Guests may send `orderKeys: [{ code, key }]` (at most 5), the access keys kept by the browser; each is checked like `GET /orders/:code`, and wrong ones are ignored.
+Guests without an access key can type the **order code together with** the phone number or email used at checkout ("đơn WEB13532, sđt 0901234567"; the two may come in different messages of the conversation). Customer messages are masked before Gemini (§8.14), so the **server** reads the raw messages: the order codes (`WEB\d+`, at most 5) and the newest email or Vietnamese phone number, matched like `POST /orders/lookup`.
+- `don_hang_cua_toi` / `thanh_toan_don_hang` add the orders whose code was typed **and** whose contact matches (`traTheoMaDon: true`), and the `/chat` response carries `orderKeys: [{ code, key }]` (lookup keys) that the storefront merges into `lbx-order-keys`, so later turns send them as usual.
+- A contact without a code → `canMaDon: true`; a code without a contact (not logged in, not already readable) → `canLienHe: true`; code and contact don't match → `khongKhopMaDon: true` (the same answer whether the code exists or not). The bot asks for the missing piece.
+- Checks are capped at 10 per IP per 15 minutes (`traCuuQuaNhieu: true` past that). A message holding a code or a contact right after a bot reply about orders counts as intent `don_hang`. The bot never repeats the full phone or email.
+The tool returns at most 5 orders: code, date, shipping and payment status, items (with pre-order flag and expected date), totals, deposit and tracking number. It never sends names, phones, emails, addresses or notes to Gemini. A reply about orders is **not stored** in the conversation log.
 
 `conversationId` is optional (uuid). Omit it to start a conversation; send back the one the server returned to continue it.
 ```json
@@ -840,7 +901,7 @@ Revenue counts orders with `ship ≠ CANCELLED`, grouped by the VN calendar day 
 ### 7.3 Notifications
 
 #### `GET /admin/notifications`. Perm: profile
-This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), shown reviews with no reply yet (`reviews`), `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`), customer accounts created in the last 7 days (`customers`, kind `customer`, href `/khach-hang?tab=new`), and AI security alerts of severity high / critical from the last 24 h (`chatbot`, kind `security`, href `/chatbot?tab=security`, up to 10, listed first, §8.14). Up to 20 of each:
+This is the bell in the top bar. It returns only the items the caller's role can act on: new orders (`orders`), shown reviews with no reply yet (`reviews`), `ACTIVE` products with `stock ≤ minStock` (`products` or `inventory`), customer accounts created in the last 7 days (`customers`, kind `customer`, href `/khach-hang?tab=new`), return requests waiting for approval (`orders`, kind `return`, key `rt{code}`, msg `Yêu cầu đổi trả {code} · đơn {orderCode}`, href `/don-hang/{orderCode}`), and AI security alerts of severity high / critical from the last 24 h (`chatbot`, kind `security`, href `/chatbot?tab=security`, up to 10, listed first, §8.14). Up to 20 of each:
 ```json
 { "data": [ { "kind": "order", "key": "WEB13531", "msg": "Đơn mới WEB13531 · Hoàng Long", "href": "/don-hang/WEB13531" },
             { "kind": "review", "key": "r3", "msg": "Đánh giá 5★ chưa phản hồi của Đỗ Nam", "href": "/danh-gia" },
@@ -876,6 +937,15 @@ Every one of these returns the updated `{ data: Order }`. Log messages, with the
 | note | `Ghi chú: {note}` | Ghi chú đơn |
 
 Payment rules: `UNPAID → PAID` and `DEPOSITED → PAID` (collects the remainder) only while `ship ≠ CANCELLED`; `UNPAID → DEPOSITED` additionally needs `depositDue < total`. `PAID|DEPOSITED → REFUNDED` only when `ship === CANCELLED`. Anything else returns `409 INVALID_TRANSITION`.
+
+#### Returns (§8.23)
+
+| Method | Path | Perm | Notes |
+|---|---|---|---|
+| `GET` | `/admin/returns` | orders | `?status=REQUESTED,…&orderCode=&q=` (code, order code, customer name, phone) `&page&limit`, sorted `-createdAt`. Full `ReturnRequest` with `log`. `meta.counts` per status |
+| `POST` | `/admin/returns/:code/status` | orders (+ role, see §4) | `{ "status": "APPROVED" \| "REJECTED" \| "RECEIVED" \| "COMPLETED", "note"?: string (≤ 500, required for REJECTED), "restock"?: boolean (RECEIVED, default true), "refundAmount"?: number (COMPLETED + REFUND, 1 … Σ price × qty, default the full amount) }` → `{ data: ReturnRequest }` |
+
+Audit action `Cập nhật đổi trả`, target `Đơn hàng`, detail `{code} ({orderCode}): {label}`.
 
 ### 7.5 Products
 
@@ -1165,7 +1235,7 @@ any state except DELIVERED/CANCELLED → CANCELLED
 - Only one step forward at a time, following the transitions above. Anything else returns `409 INVALID_TRANSITION`.
 - `→ SHIPPING` requires a non-empty `track`, otherwise `422 TRACKING_REQUIRED`. `carrier` defaults to `GHN`.
 - `warehouse` can't do `PENDING → PROCESSING` (`403 FORBIDDEN`).
-- `DELIVERED` and `CANCELLED` are final.
+- `DELIVERED` and `CANCELLED` are final for shipping. Entering `DELIVERED` stores `deliveredAt`; after that the customer may ask for a return (§8.23), which never changes `ship`.
 - COD orders: when the order reaches `DELIVERED`, the server may set `paid = PAID` automatically (configurable with `COD_AUTO_PAID=true`). The current UI does this manually through the payment button.
 
 ### 8.2 Stock deduction
@@ -1277,7 +1347,7 @@ A product with `flashSale: true`, `flashPrice < price` and `flashEndsAt` in the 
 A product with `isPreorder: true` and `0 < deposit < current price` is a deposit pre-order. Pre-orders without a deposit keep the normal stock rules.
 - It is sellable without stock: public `available` is a fixed per-order cap of 10, and quote / order skip the stock check. Its quantities still count as held (§8.3), and shipping still deducts stock (§8.2), so staff import the goods first.
 - `depositDue = max(total − Σ(price − deposit) × qty over pre-order lines, min(total, Σ deposit × qty))`: in-stock lines and the shipping fee are paid up front with the deposit.
-- `COD` is rejected (`400 VALIDATION_ERROR`, field `payment`). VNPay and VietQR charge `depositDue`, and the order becomes `DEPOSITED`. The remainder is collected on delivery: `DEPOSITED → PAID`, automatic on `DELIVERED` when `COD_AUTO_PAID=true`.
+- `COD` is rejected (`400 VALIDATION_ERROR`, field `payment`). VNPay and VietQR charge `depositDue`, and the order becomes `DEPOSITED`. The remainder is paid online (§8.24) or collected on delivery: `DEPOSITED → PAID`, automatic on `DELIVERED` when `COD_AUTO_PAID=true`.
 
 ### 8.18 Home page category blocks
 The storefront home page shows one product block per category with `showOnHome: true`, in tree order (`sortOrder`, parents before their children). A block lists the newest products of the category and all its sub-categories and links to `/danh-muc/<slug>`. `showOnHome` is independent of `showInMenu`: a category hidden from the menu can still have a block, and a menu category can have none. A hidden category (`visible: false`, or under a hidden ancestor) never appears, because `GET /categories` does not return it. Categories stored before this flag existed read as `showOnHome = !parent && showInMenu`.
@@ -1290,7 +1360,7 @@ The storefront home page shows one product block per category with `showOnHome: 
 - Money in from VietQR / VNPay (§6.7, §8.15): the matching `PENDING` transaction (same `ref` for VNPay, latest pending of the method for VietQR) becomes `SUCCESS` with `amountReceived`, `bankRef` (VietQR `transactionId`, VNPay `vnp_TransactionNo`) and `paidAt`, even if it had expired; with no match a new `SUCCESS` one is written. VietQR money that the order can't take (short amount, already paid, cancelled) is written as a `FAILED` transaction with `amountReceived` and `reason`, so it shows in reconciliation. A VNPay failure marks its transaction `FAILED` with the VNPay message.
 - Recorded by staff (`collect`, and the order page's payment button): `source MANUAL`. From `UNPAID` the amount must be ≥ `dueNow` (→ `DEPOSITED`, kind `DEPOSIT`, when it is less than `total` and the order has a deposit; otherwise `PAID`, kind `FULL`); from `DEPOSITED` it must be ≥ `total − received` (→ `PAID`, kind `REMAINDER`). The order log gets the same lines as §7.4. A cancelled, `PAID` or `REFUNDED` order returns `409 INVALID_TRANSITION`; a short amount `400 VALIDATION_ERROR` on `fields.amount`.
 - When an order becomes `DEPOSITED` / `PAID`, its other `PENDING` transactions are closed as `EXPIRED` ("Đã thanh toán bằng giao dịch khác"); when it is cancelled, as `FAILED` ("Đơn đã hủy").
-- Refunds: only for a cancelled order that is `PAID` or `DEPOSITED`; `1 ≤ amount ≤ received − refunded`. Writes a `REFUND` `SUCCESS` transaction and sets the order `REFUNDED` with the log `Hoàn tiền {amount}₫`. A refund below the amount received closes the payment too: the rest is kept under the cancellation policy (§8.20). `POST /admin/orders/:code/payment { paid: "REFUNDED" }` refunds everything received.
+- Refunds: only for a cancelled order that is `PAID` or `DEPOSITED` (the one exception is a completed return, §8.23, which writes its own `REFUND` transaction); `1 ≤ amount ≤ received − refunded`. Writes a `REFUND` `SUCCESS` transaction and sets the order `REFUNDED` with the log `Hoàn tiền {amount}₫`. A refund below the amount received closes the payment too: the rest is kept under the cancellation policy (§8.20). `POST /admin/orders/:code/payment { paid: "REFUNDED" }` refunds everything received.
 - Stock is never touched by payments.
 
 ### 8.20 Pre-order campaigns
@@ -1320,6 +1390,35 @@ Flow: open (`OPEN`) → customers order and pay the deposit → staff confirm de
   - to the shop: subject `[LBX HOBBY] Đơn hàng mới #{code} · {total}₫`, with the same summary plus the customer's name, phone and email and the note. The address is env `SHOP_EMAIL`, falling back to `SMTP_USER`; with neither set this email is skipped.
 - Sent after the order is saved, in the background: a failed send is logged on the server and never fails or delays the order, the IPN or the return URL. Without SMTP (`SMTP_HOST` empty) the email is only logged to the console (dev).
 
+### 8.23 Returns and exchanges
+Policy shown in the footer ("Chính sách đổi trả") and on the product page ("Đổi trả miễn phí trong 30 ngày").
+- Who: whoever can read the order (§6.5 access rule): the owner, or a guest with the access key / a lookup key.
+- When: the order is `DELIVERED` and `now ≤ deliveredAt + RETURN_WINDOW_DAYS` (env, default 30). Orders delivered before `deliveredAt` existed use the time of their `DELIVERED` log line, else `updatedAt`. Otherwise `422 RETURN_NOT_ALLOWED` ("Đơn hàng chưa giao xong, chưa thể đổi trả." / "Đơn hàng đã quá hạn đổi trả {n} ngày.").
+- What: per sku, `qty ≤ bought − Σ qty in the order's requests that are not REJECTED`. One open request (`REQUESTED`, `APPROVED`, `RECEIVED`) per order at a time (`409 CONFLICT`).
+- Status machine (staff, §7.4):
+  ```
+  REQUESTED → APPROVED → RECEIVED → COMPLETED
+  REQUESTED → REJECTED   (note required; the qty becomes returnable again)
+  ```
+  Anything else is `409 INVALID_TRANSITION`. Each step appends to the request log and to the order log (`Đổi trả {code}: {label}` + ` · {note}`) by the staff member.
+- `RECEIVED` with `restock` (default `true`): in one transaction, `stock += qty`, `sold −= qty` (≥ 0) at the default branch, with `IN / RETURN` moves (slip `TH{seq}`, note `Đổi trả {code} · đơn {orderCode}`, `orderCode`). `restock: false` (goods damaged) changes no stock.
+- `COMPLETED`:
+  - `REFUND`: writes a `REFUND` `SUCCESS` payment transaction (`source MANUAL`, method `BANK`, note `Đổi trả {code}`) for `refundAmount` (§8.19). `order.paid` does not change: the order stays delivered and paid; refunds show in the order's transactions.
+  - `EXCHANGE`: the replacement units leave stock like a sale (`OUT / SALE` moves, slip `XK{seq}`, note `Đổi hàng {code} · đơn {orderCode}`).
+- Returns never change `order.ship`.
+
+### 8.24 Paying the rest of a deposit order
+- `remaining` (§2.3) is what the customer still owes: `total − depositDue` while `DEPOSITED`, `total` while `UNPAID`, `0` once `PAID`, `REFUNDED` or `CANCELLED`.
+- While an order is `DEPOSITED` and not cancelled, the customer can pay `remaining` online at any time (usually after the "Hàng đặt trước đã về" notice, §8.20): by VNPay through `POST /orders/:code/vnpay` (whatever the original method), or by VietQR when the order is a `VIETQR` order (`paymentInfo.vietqr.amount = remaining`, the webhook already accepts it, §6.7). Each VNPay URL opens a `PENDING` `REMAINDER` transaction (§8.19).
+- A successful payment of `remaining` makes the order `PAID` and writes a `REMAINDER` transaction. Staff can still collect it in person (`DEPOSITED → PAID`, §7.4), and `COD_AUTO_PAID` still applies on delivery.
+- The storefront shows the button "Thanh toán phần còn lại {remaining}₫" on the success page, the account order page and the guest lookup page whenever `paid = DEPOSITED`, `remaining > 0` and the order is not cancelled.
+
+### 8.25 Who can review
+- Reviewing needs a customer account (`401 UNAUTHENTICATED` otherwise).
+- The customer must have an order they own (§6.6 ownership: `customerId` or the account email) that is `DELIVERED` and contains the product's sku; otherwise `403 REVIEW_NOT_ALLOWED`. Guests who checked out without an account register with the same email, and their orders count.
+- One review per customer per product (`409 CONFLICT`). Staff can hide or delete it as before (§7.10); a deleted review can be written again.
+- New reviews are `verified: true` with the qualifying `orderCode`. The storefront shows "Đã mua hàng" next to verified reviews.
+
 ---
 
 ## 9. Frontend integration map
@@ -1346,6 +1445,11 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | `payVnpay(code)` | `POST /orders/:code/vnpay` (with the stored `accessKey`) |
 | `confirmVnpay(query)` (success page, when VNPay sends the customer back with `?vnp_…`) | `GET /orders/vnpay-return` |
 | `cancelOrder(code, reason)` | `POST /me/orders/:code/cancel` |
+| `lookupOrder(code, contact)` (page `/tra-cuu-don-hang`, menu "Kiểm tra đơn hàng") | `POST /orders/lookup`; the returned lookup key is saved in `lbx-order-keys` like an access key |
+| `rememberOrderKeys(keys)` (`ChatBot`, when `/chat` returns `orderKeys` after a code + contact match) | none, merges into `lbx-order-keys` |
+| `payVnpay(code)` for the rest of a deposit order | `POST /orders/:code/vnpay` (§8.24) |
+| `orderReturns(code)`, `requestReturn(code, input)` (account order page and lookup page) | `GET` / `POST /orders/:code/returns` (with the stored key when there is one) |
+| `reviewEligibility(slug)` (product page review form) | `GET /products/:slug/reviews/eligibility` |
 | `wishlist`, `toggleWish` | `GET /me/wishlist`, `PUT` / `DELETE /me/wishlist/:sku` (localStorage when logged out) |
 | `reviews`, `addReview` | `GET` / `POST /products/:slug/reviews` |
 | `lib/catalog.ts` (`productsIn`, `getProduct`, `related`, `samePriceRange`, `publishedPosts`) | `GET /products`, `/products/:slug`, `/related`, `/similar-price`, `/posts`. These can move into Server Components with `fetch(..., { next: { revalidate: 60 } })` |
@@ -1382,6 +1486,7 @@ Use this to replace the mock store actions one by one. The context interfaces st
 | page `/thanh-toan`: `listPayments`, `getOrderPayments`, `collectPayment`, `refundPayment`, `reconcilePayment`, `loadReconciliation`, `listWebhookLogs` | §7.18 |
 | page `/dat-truoc`: `listPreorders`, `getPreorder`, `savePreorder`, `setPreorderStatus`, `receivePreorder`, `notifyPreorder`, `confirmPreorderDeposit`, `cancelPreorderOrder`, `completePreorder`, `cancelPreorder` | §7.19 |
 | page `/ton-chi-nhanh`: `loadBranchStock`, `transferStock`, `listTransfers`, `exportStock` | §7.20 |
+| order page `/don-hang/[code]` card "Đổi trả": `loadReturns(orderCode)`, `setReturnStatus(code, input)` | `GET /admin/returns?orderCode=`, `POST /admin/returns/:code/status` (§7.4) |
 
 Recommended approach: keep the `Setter<T>` style for local optimistic updates, but have each page call a named async action (e.g. `saveProduct(input)`) that calls the API and then refetches or patches local state. Add these actions to the `Admin` interface. Don't send whole collections back to the server.
 

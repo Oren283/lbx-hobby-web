@@ -101,6 +101,51 @@ export async function restockForOrder(order, session) {
 /* ───────────── Admin: tồn kho & thẻ kho ───────────── */
 
 /** GET /admin/inventory: { sku, name, stock, held, available, cost, value, minStock, status } + tổng giá trị tồn. */
+/**
+ * Đổi trả (§8.23) nhận hàng khách trả: stock += qty, sold −= qty ở chi nhánh mặc định, phiếu TH (IN / RETURN).
+ * @param {{ code: string, orderCode: string, items: { sku: string, qty: number }[] }} ret
+ */
+export async function restockForReturn(ret, by, session) {
+  const slip = await slipCode("TH", session);
+  const def = await defaultBranch(session);
+  for (const [sku, qty] of qtyBySku(ret.items)) {
+    const p = await Product.findOne({ sku }, null, opts(session));
+    if (!p) continue;
+    if (def) {
+      await ensureBranchRows(sku, session); // trước khi đổi tổng
+      await addToBranch(sku, def._id, qty, session);
+    }
+    await Product.updateOne(
+      { _id: p._id },
+      [{ $set: { stock: { $add: ["$stock", qty] }, sold: { $max: [0, { $subtract: ["$sold", qty] }] } } }],
+      opts(session, { updatePipeline: true }),
+    );
+    await StockMove.create(
+      [{ slip, dir: "IN", type: "RETURN", sku, qty, unitCost: p.cost, note: `Đổi trả ${ret.code} · đơn ${ret.orderCode}`, by, orderCode: ret.orderCode, ...(def ? { storeId: def._id } : {}) }],
+      opts(session),
+    );
+  }
+}
+
+/** Đổi trả hoàn tất dạng đổi hàng (§8.23): hàng thay thế xuất kho như bán (phiếu XK, OUT / SALE). */
+export async function deductForExchange(ret, by, session) {
+  const slip = await slipCode("XK", session);
+  for (const [sku, qty] of qtyBySku(ret.items)) {
+    const p = await Product.findOne({ sku }, null, opts(session));
+    if (!p) continue;
+    if (p.stock < qty) console.warn(`⚠️  ${ret.code}: tồn ${sku} (${p.stock}) < ${qty}, kẹp về 0.`);
+    const parts = await takeForSale(sku, qty, null, session);
+    await Product.updateOne(
+      { _id: p._id },
+      [{ $set: { stock: { $max: [0, { $subtract: ["$stock", qty] }] }, sold: { $add: ["$sold", qty] } } }],
+      opts(session, { updatePipeline: true }),
+    );
+    const base = { slip, dir: "OUT", type: "SALE", sku, unitCost: p.cost, note: `Đổi hàng ${ret.code} · đơn ${ret.orderCode}`, by, orderCode: ret.orderCode };
+    const docs = parts.length ? parts.map((x) => ({ ...base, qty: -(x.take + x.shortfall), storeId: x.storeId })) : [{ ...base, qty: -qty }];
+    await StockMove.create(docs, opts(session, { ordered: true }));
+  }
+}
+
 export async function listInventory(query) {
   const filter = {};
   if (query.q) Object.assign(filter, { $and: [textFilter(query.q)] });

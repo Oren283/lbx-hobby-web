@@ -13,7 +13,7 @@ const LINKS: [string, string][] = [
   ["Hàng Order", "/danh-muc/hang-order"],
   ["Tin tức", "/tin-tuc"],
   ["Hệ Thống Cửa Hàng", "/cua-hang"],
-  ["Kiểm tra đơn hàng", "/tai-khoan/don-hang"],
+  ["Kiểm tra đơn hàng", "/tra-cuu-don-hang"],
 ];
 
 /** Thanh menu đỏ 60px dưới header (Shared.jsx → NavBar). */

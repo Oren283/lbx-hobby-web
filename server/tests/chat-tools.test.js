@@ -177,6 +177,50 @@ describe("AI tools end-to-end (cần MongoDB)", { skip: !dbOk && "không kết n
     assert.doesNotMatch(prompt, /Khách Riêng|0901234567|rieng@test\.vn/);
   });
 
+  test("OrderTool: khách vãng lai gõ mã đơn + SĐT / email (có thể ở 2 tin) → đơn + orderKeys; thiếu / không khớp → cờ, không lộ gì; Gemini không thấy liên hệ", async () => {
+    const { _resetContactLimit } = await import("../src/modules/chat/tools/commerce.tools.js");
+    _resetContactLimit();
+    const body = { items: [{ sku: "PLAST1", qty: 1, price: 400_000 }], customer: { name: "Khách Vãng Lai", phone: "0977000111", email: "vanglai@test.vn" }, method: "PICKUP", storeId: String(storeA), payment: "VIETQR" };
+    const order = (await request(app).post(`${P}/orders`).send(body)).body.data;
+
+    // Chỉ có liên hệ → xin mã đơn, không lộ đơn
+    let sent = gemini([{ text: "Bạn cho mình xin mã đơn nhé." }]);
+    let res = await ask({ messages: [{ role: "user", content: "tra cứu đơn hàng vanglai@test.vn" }] });
+    assert.match(sys(sent), /"canMaDon":true/);
+    assert.doesNotMatch(sys(sent), new RegExp(order.code));
+    assert.equal(res.body.data.orderKeys, undefined);
+
+    // Chỉ có mã đơn → xin SĐT / email
+    sent = gemini([{ text: "Bạn cho mình xin số điện thoại đặt hàng." }]);
+    await ask({ messages: [{ role: "user", content: `đơn ${order.code} giao chưa` }] });
+    assert.match(sys(sent), /"canLienHe":true/);
+    assert.doesNotMatch(sys(sent), /"maDon"/);
+
+    // Mã đơn ở tin trước, SĐT ở tin sau → khớp → đơn + orderKeys
+    sent = gemini([{ text: "Đơn của bạn đang chờ xác nhận." }]);
+    res = await ask({ messages: [{ role: "user", content: `đơn ${order.code} giao chưa` }, { role: "assistant", content: "Bạn cho mình xin số điện thoại đặt hàng." }, { role: "user", content: "+84 977 000 111" }] });
+    let prompt = sys(sent);
+    assert.match(prompt, /"traTheoMaDon":true/);
+    assert.match(prompt, new RegExp(`"maDon":"${order.code}"`));
+    assert.doesNotMatch(JSON.stringify(sent), /vanglai@test\.vn|0977000111|977 000 111|Khách Vãng Lai/);
+    const keys = res.body.data.orderKeys;
+    assert.deepEqual(keys.map((k) => k.code), [order.code]);
+    assert.equal((await request(app).get(`${P}/orders/${order.code}`).query({ key: keys[0].key })).status, 200);
+
+    // Lượt sau: trình duyệt gửi orderKeys như thường
+    sent = gemini([{ text: "Đơn đang chờ xác nhận." }]);
+    await ask({ messages: [{ role: "user", content: "đơn hàng của mình giao chưa" }], orderKeys: keys });
+    assert.match(sys(sent), new RegExp(`"maDon":"${order.code}"`));
+
+    // Mã đơn đúng nhưng liên hệ sai → không khớp, không lộ
+    sent = gemini([{ text: "Không khớp." }]);
+    res = await ask({ messages: [{ role: "user", content: `tra cứu đơn ${order.code} sđt 0911222333` }] });
+    assert.match(sys(sent), /"khongKhopMaDon":true/);
+    assert.doesNotMatch(sys(sent), /"maDon"/);
+    assert.equal(res.body.data.orderKeys, undefined);
+    _resetContactLimit();
+  });
+
   test("admin: danh mục 15 công cụ kèm thống kê, nhật ký lọc theo nguồn / lỗi; cần quyền chatbot", async () => {
     assert.equal((await request(app).get(`${P}/admin/chatbot/tools`)).status, 401);
     const auth = { Authorization: `Bearer ${ownerToken}` };

@@ -44,6 +44,11 @@ export const createBody = z
 
 export const viewQuery = z.object({ key: z.string().max(100).optional() });
 
+export const lookupBody = z.object({
+  code: z.string().trim().toUpperCase().regex(/^WEB\d+$/, { error: "Mã đơn không hợp lệ (vd. WEB13532)." }),
+  contact: z.string().trim().min(5, { error: "Vui lòng nhập số điện thoại hoặc email đặt hàng." }).max(120),
+});
+
 /* ───── Khách hàng, API.md §6.6 ───── */
 
 export const myListQuery = z.object({ ...paginationSchema, status: z.string().optional() });

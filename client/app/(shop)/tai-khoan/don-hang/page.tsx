@@ -4,7 +4,7 @@ import { useState } from "react";
 import { SHIP_FLOW } from "@/lib/data";
 import { vnd, cx } from "@/lib/format";
 import { useShop } from "@/lib/store";
-import { StatusPill } from "./StatusPill";
+import { StatusPill } from "@/components/StatusPill";
 
 export default function MyOrders() {
   const { orders } = useShop();

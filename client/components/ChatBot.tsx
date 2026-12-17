@@ -50,10 +50,11 @@ const STARTERS: { icon: LucideIcon; label: string; ask?: string; fill?: string }
 ];
 
 /** Hỏi LBX Bot qua POST /chat; gửi kèm tối đa 12 tin gần nhất (bỏ lời chào). */
-async function ask(history: Msg[], conversationId?: string, orderKeys?: { code: string; key: string }[]): Promise<Msg & { conversationId?: string }> {
+type OrderKey = { code: string; key: string };
+async function ask(history: Msg[], conversationId?: string, orderKeys?: OrderKey[]): Promise<Msg & { conversationId?: string; orderKeys?: OrderKey[] }> {
   try {
     const image = history.at(-1)?.image; // chỉ gửi ảnh của tin mới nhất
-    const { reply, products, detail, compare, suggestions, conversationId: id } = await chat(
+    const { reply, products, detail, compare, suggestions, conversationId: id, orderKeys: keys } = await chat(
       // skus: thẻ sản phẩm đã hiện dưới câu trả lời, để bot hiểu "sản phẩm này" ở câu hỏi tiếp theo
       history.slice(1).slice(-12).map(({ role, content, cards, detail, compare }) => {
         const skus = [...(compare ?? []).map((p) => p.sku), detail?.sku, ...(cards ?? []).map((p) => p.sku)].filter((s): s is string => Boolean(s)).slice(0, 6);
@@ -63,7 +64,7 @@ async function ask(history: Msg[], conversationId?: string, orderKeys?: { code: 
       image ? { mimeType: "image/jpeg", data: image.slice(image.indexOf(",") + 1) } : undefined,
       orderKeys,
     );
-    return { role: "assistant", content: reply, cards: products, detail, compare, suggestions, conversationId: id };
+    return { role: "assistant", content: reply, cards: products, detail, compare, suggestions, conversationId: id, orderKeys: keys };
   } catch (e) {
     const reason = e instanceof ApiError ? e.message : "Không kết nối được máy chủ.";
     return { role: "assistant", content: `${reason} Bạn có thể gọi hotline hoặc nhắn Zalo 0326186094 nhé.` };
@@ -147,7 +148,7 @@ function CompareCard({ items, onOpen }: { items: Product[]; onOpen: () => void }
 }
 
 export function ChatBot() {
-  const { user, guestOrderKeys, syncSession } = useShop();
+  const { user, guestOrderKeys, syncSession, rememberOrderKeys } = useShop();
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([GREETING]);
   const [input, setInput] = useState("");
@@ -218,7 +219,8 @@ export function ChatBot() {
     setBusy(true);
     if (!user) await syncSession(); // nếu không, bot coi là khách vãng lai dù đã đăng nhập ở tab khác
     const conv = convId.current;
-    const { conversationId: id, ...reply } = await ask(history, conv, guestOrderKeys());
+    const { conversationId: id, orderKeys: keys, ...reply } = await ask(history, conv, guestOrderKeys());
+    if (keys?.length) rememberOrderKeys(keys); // khách vừa nhập đúng mã email: lượt sau gửi kèm như đơn đặt trên máy này
     setBusy(false);
     if (convId.current !== conv) return; // khách đã bấm "Cuộc trò chuyện mới" trong lúc chờ
     if (id) convId.current = id;

@@ -5,6 +5,7 @@ import { METHOD_LABEL, PAYMENT_LABEL, SHIP_FLOW, type ShipStatus } from "@/lib/d
 import { vnd, cx } from "@/lib/format";
 import { useAdmin } from "@/lib/store";
 import { Badge, Btn, Card, Field, Modal, PageHead, Table, Thumb, inputCls } from "@/components/ui";
+import { ReturnsCard } from "./ReturnsCard";
 
 const CARRIERS = ["GHN", "GHTK", "Viettel Post", "J&T"];
 
@@ -121,6 +122,7 @@ export default function OrderDetail({ params }: { params: Promise<{ code: string
               {preorder && row("Còn lại khi nhận hàng", vnd(rest))}
             </div>
           </Card>
+          {o.ship === "Đã giao hàng" && <ReturnsCard orderCode={o.code} />}
           <Card title="Lịch sử đơn hàng">
             <form className="flex gap-2" onSubmit={async (e) => { e.preventDefault(); if (note.trim() && (await act(() => addOrderNote(o.code, note.trim())))) setNote(""); }}>
               <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Thêm ghi chú nội bộ…" className={inputCls} />

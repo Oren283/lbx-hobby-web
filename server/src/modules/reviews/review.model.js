@@ -13,17 +13,20 @@ const reviewSchema = new mongoose.Schema(
     text: { type: String, required: true, maxlength: 2000 },
     status: { type: String, enum: REVIEW_STATUS, default: "APPROVED" },
     reply: { type: String, default: "" },
+    verified: { type: Boolean, default: false }, // khách đã mua và nhận hàng (§8.25)
+    orderCode: String, // đơn đã giao làm căn cứ
   },
   { timestamps: true, collection: "reviews" },
 );
 
 reviewSchema.index({ sku: 1, status: 1, createdAt: -1 });
+reviewSchema.index({ customerId: 1, sku: 1 });
 reviewSchema.plugin(toJSONPlugin);
 
 /** Storefront: KHÔNG trả email / customerId của người viết (endpoint công khai). */
 reviewSchema.methods.toPublic = function () {
-  const { id, sku, user, star, text, status, reply, createdAt } = this.toJSON();
-  return { id, sku, user, star, text, status, reply, createdAt };
+  const { id, sku, user, star, text, status, reply, createdAt, verified } = this.toJSON();
+  return { id, sku, user, star, text, status, reply, createdAt, verified: !!verified };
 };
 
 reviewSchema.methods.toAdmin = function (productName) {

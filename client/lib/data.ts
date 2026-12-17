@@ -68,9 +68,49 @@ export type Order = {
   total: number;
   /** Đơn có hàng đặt trước: số tiền trả trước (cọc), phần còn lại trả khi nhận */
   depositDue?: number;
+  /** Khách còn phải trả: chưa trả → cả đơn, đã cọc → phần còn lại, còn lại 0 (API.md §8.24) */
+  remaining: number;
+  /** Giao xong lúc (ISO), mốc tính hạn đổi trả (API.md §8.23) */
+  deliveredAt?: string;
   log: OrderLog[];
   cancelReason?: string;
 };
+
+/** Yêu cầu đổi trả (API.md §2.26). */
+export type ReturnStatus = "Chờ duyệt" | "Đã duyệt, chờ nhận hàng" | "Từ chối" | "Đã nhận hàng trả" | "Hoàn tất";
+export type ReturnReason = "DEFECT" | "WRONG_ITEM" | "MISSING_PARTS" | "DAMAGED_SHIPPING" | "CHANGED_MIND";
+export type ReturnResolution = "REFUND" | "EXCHANGE";
+export type ReturnRequest = {
+  code: string;
+  orderCode: string;
+  date: string;
+  items: { sku: string; name: string; price: number; qty: number }[];
+  reason: ReturnReason;
+  resolution: ReturnResolution;
+  note: string;
+  status: ReturnStatus;
+  refundAmount: number;
+  staffNote: string;
+};
+/** GET /orders/:code/returns */
+export type ReturnInfo = {
+  eligible: boolean;
+  reason: string | null;
+  /** Hạn cuối "dd/mm/yyyy hh:mm" */
+  deadline: string | null;
+  returnable: { sku: string; name: string; price: number; qty: number }[];
+  items: ReturnRequest[];
+};
+export const RETURN_REASON_LABEL: Record<ReturnReason, string> = {
+  DEFECT: "Lỗi sản xuất / thiếu chi tiết khuôn",
+  WRONG_ITEM: "Giao sai sản phẩm",
+  MISSING_PARTS: "Thiếu phụ kiện, sách hướng dẫn",
+  DAMAGED_SHIPPING: "Hộp / sản phẩm hư hỏng khi vận chuyển",
+  CHANGED_MIND: "Đổi ý, sản phẩm còn nguyên seal",
+};
+export const RETURN_RESOLUTION_LABEL: Record<ReturnResolution, string> = { REFUND: "Hoàn tiền", EXCHANGE: "Đổi sản phẩm mới" };
+/** Số ngày được đổi trả sau khi nhận hàng (khớp RETURN_WINDOW_DAYS mặc định của server). */
+export const RETURN_DAYS = 30;
 
 /** Thông tin chuyển khoản VietQR server trả kèm đơn chưa thanh toán (API.md §6.5). */
 export type VietQR = { bin: string; account: string; accountName: string; amount: number; addInfo: string; qrUrl: string };
@@ -97,6 +137,8 @@ export type Review = {
   t: string;
   status: "Đang hiện" | "Ẩn";
   reply: string;
+  /** Người viết đã mua và nhận sản phẩm (API.md §8.25) */
+  verified: boolean;
 };
 
 export type Store = { id: string; name: string; province: string; address: string; phone: string; mapQuery: string; status: "Mở cửa" | "Đóng cửa" };
@@ -164,6 +206,7 @@ export const TONE: Record<string, "ok" | "warn" | "bad" | "info" | "muted"> = {
   "Đã đăng": "ok", "Nháp": "muted", "Lên lịch": "info",
   "Hoạt động": "ok", "Hết hạn": "muted", "Tạm dừng": "warn", "Tạm khóa": "bad",
   "Mở cửa": "ok", "Đóng cửa": "muted", "Đang hiện": "ok",
+  "Chờ duyệt": "warn", "Đã duyệt, chờ nhận hàng": "info", "Từ chối": "bad", "Đã nhận hàng trả": "info", "Hoàn tất": "ok",
   "Đang hợp tác": "ok", "Ngừng hợp tác": "muted",
 };
 

@@ -20,8 +20,8 @@ export const publicRouter = Router({ mergeParams: true });
  *       200: { description: "Paged<Review> + meta.summary { avg, count, byStar }" }
  *   post:
  *     tags: [Đánh giá]
- *     summary: Gửi đánh giá (hiện ngay). Khách vãng lai cần name
- *     security: [{}, { bearerAuth: [] }]
+ *     summary: Gửi đánh giá (hiện ngay). Chỉ khách đã đăng nhập, đã mua và nhận sản phẩm, mỗi sản phẩm 1 lần
+ *     security: [{ bearerAuth: [] }]
  *     parameters: [{ in: path, name: slug, required: true, schema: { type: string } }]
  *     requestBody:
  *       content:
@@ -33,9 +33,24 @@ export const publicRouter = Router({ mergeParams: true });
  *               text: { type: string, example: Khớp chắc, nhựa đẹp. }
  *               name: { type: string, example: Hoàng Long }
  *     responses:
- *       201: { description: "{ data: Review } (status APPROVED)" }
+ *       201: { description: "{ data: Review } (status APPROVED, verified true)" }
+ *       401: { description: UNAUTHENTICATED }
+ *       403: { description: REVIEW_NOT_ALLOWED }
+ *       409: { description: CONFLICT (đã đánh giá) }
+ */
+/**
+ * @openapi
+ * /products/{slug}/reviews/eligibility:
+ *   get:
+ *     tags: [Đánh giá]
+ *     summary: Khách hiện tại có được đánh giá không (đã mua + nhận hàng, chưa đánh giá)
+ *     security: [{}, { bearerAuth: [] }]
+ *     parameters: [{ in: path, name: slug, required: true, schema: { type: string } }]
+ *     responses:
+ *       200: { description: "{ data: { canReview, reason: LOGIN | NOT_PURCHASED | ALREADY_REVIEWED | null } }" }
  */
 publicRouter.get("/", optionalCustomer, validate({ params: v.slugParams, query: v.publicListQuery }), ctrl.listForProduct);
+publicRouter.get("/eligibility", optionalCustomer, validate({ params: v.slugParams }), ctrl.eligibility);
 publicRouter.post("/", writeLimiter, optionalCustomer, validate({ params: v.slugParams, body: v.createBody }), ctrl.create);
 
 /* ───── Admin: mount tại /admin/reviews (API.md §7.10) ───── */

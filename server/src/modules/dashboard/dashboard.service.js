@@ -1,4 +1,5 @@
 // Tổng quan + chuông thông báo cho admin (API.md §7.2, §7.3). Ngày tính theo giờ Việt Nam.
+import { ReturnRequest } from "../returns/return.model.js";
 import { Order } from "../orders/order.model.js";
 import { Product } from "../products/product.model.js";
 import { Review } from "../reviews/review.model.js";
@@ -70,7 +71,7 @@ const NEW_SIGNUP_DAYS = 7;
 
 /** GET /admin/notifications: chỉ những việc vai trò này xử lý được (API.md §7.3). */
 export async function notifications(role) {
-  const [orders, reviews, stock, signups, aiAlerts] = await Promise.all([
+  const [orders, reviews, stock, signups, aiAlerts, returns] = await Promise.all([
     canAccess(role, "orders") ? Order.find({ ship: "PENDING" }).sort({ createdAt: -1 }).limit(20).select("code customer.name").lean() : [],
     canAccess(role, "reviews") ? Review.find({ status: "APPROVED", reply: "" }).sort({ createdAt: -1 }).limit(20).select("user star").lean() : [],
     canAccess(role, "products") || canAccess(role, "inventory")
@@ -82,11 +83,14 @@ export async function notifications(role) {
       : [],
     // Cảnh báo bảo mật AI (high / critical trong 24 giờ) cho người quản lý chatbot
     canAccess(role, "chatbot") ? recentAlerts(10) : [],
+    // Yêu cầu đổi trả chờ duyệt (§8.23)
+    canAccess(role, "orders") ? ReturnRequest.find({ status: "REQUESTED" }).sort({ createdAt: -1 }).limit(20).select("code orderCode").lean() : [],
   ]);
   const AI_LABEL = { ANOMALY: "Hành vi bất thường", PROMPT_INJECTION: "Nghi tấn công prompt", TOOL_DENIED: "Gọi công cụ vượt quyền", AUTH_REVOKED: "Phiên bị thu hồi giữa chừng", OUTPUT_BLOCKED: "Chặn câu trả lời lộ prompt", KILL_SWITCH: "Công tắc khẩn cấp" };
   return [
     ...aiAlerts.map((e) => ({ kind: "security", key: `ai${e._id}`, msg: `Cảnh báo AI: ${AI_LABEL[e.type] ?? e.type}${e.actorName ? ` · ${e.actorName}` : ""}`, href: "/chatbot?tab=security" })),
     ...orders.map((o) => ({ kind: "order", key: o.code, msg: `Đơn mới ${o.code} · ${o.customer.name}`, href: `/don-hang/${o.code}` })),
+    ...returns.map((r) => ({ kind: "return", key: `rt${r.code}`, msg: `Yêu cầu đổi trả ${r.code} · đơn ${r.orderCode}`, href: `/don-hang/${r.orderCode}` })),
     ...reviews.map((r) => ({ kind: "review", key: `r${r._id}`, msg: `Đánh giá ${r.star}★ chưa phản hồi của ${r.user}`, href: "/danh-gia" })),
     ...signups.map((c) => ({ kind: "customer", key: `c${c._id}`, msg: `Khách mới đăng ký: ${c.name}`, href: "/khach-hang?tab=new" })),
     ...stock.map((p) => ({ kind: "stock", key: p.sku, msg: `${p.stock > 0 ? `Sắp hết (${p.stock})` : "Hết hàng"}: ${p.name}`, href: "/kho-hang" })),

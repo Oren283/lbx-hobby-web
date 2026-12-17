@@ -3,11 +3,11 @@
  * State phía khách.
  * - NỐI BACKEND (lib/remote.ts): đăng nhập/đăng ký/phiên (cookie lbx_rt), đơn của tôi, đặt hàng, hủy đơn, yêu thích, giá + tồn của giỏ.
  * - Ở TRÌNH DUYỆT: giỏ hàng (`lbx-cart`, server chỉ kiểm tra lúc báo giá/đặt hàng), yêu thích khi chưa đăng nhập (`lbx-wish`),
- *   accessKey của đơn khách vãng lai (`lbx-order-keys`).
+ *   accessKey của đơn khách vãng lai (`lbx-order-keys`) và khóa tra cứu (POST /orders/lookup).
  * - Đánh giá: Gallery gọi thẳng lib/remote.ts (không giữ trong store).
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { Order, Product, VietQR } from "@/lib/data";
+import type { Order, Product, ReturnInfo, VietQR } from "@/lib/data";
 import { ApiError, refreshSession, setAccessToken } from "@/lib/api";
 import * as remote from "@/lib/remote";
 import type { ApiUser } from "@/lib/mappers";
@@ -86,6 +86,14 @@ type Shop = {
   /** Gửi query VNPay trả về cho server xác minh → kết quả thanh toán. */
   confirmVnpay: (query: Record<string, string>) => Promise<{ error: Result; paid?: boolean; message?: string }>;
   cancelOrder: (code: string, reason: string) => Promise<Result>;
+  /** Khách vãng lai tra cứu đơn bằng mã đơn + SĐT/email (POST /orders/lookup). Khóa tra cứu lưu như accessKey. */
+  lookupOrder: (code: string, contact: string) => Promise<{ error: Result; order?: Order }>;
+  /** Lưu khóa tra cứu LBX Bot trả về sau khi mã đơn + SĐT / email khớp trong chat. */
+  rememberOrderKeys: (keys: { code: string; key: string }[]) => void;
+  /** Điều kiện + các yêu cầu đổi trả của đơn (GET /orders/:code/returns). null = không tải được. */
+  orderReturns: (code: string) => Promise<ReturnInfo | null>;
+  /** Gửi yêu cầu đổi trả (POST /orders/:code/returns). */
+  requestReturn: (code: string, input: remote.ReturnInput) => Promise<Result>;
   wishlist: string[];
   wishProducts: Product[];
   toggleWish: (sku: string) => void;
@@ -369,6 +377,39 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           return { error: null, paid: r.paid, message: r.message };
         } catch (e) {
           return { error: fail(e) };
+        }
+      },
+      rememberOrderKeys: (list) => {
+        if (!list.length) return;
+        const keys = { ...orderKeysRef.current, ...Object.fromEntries(list.map((x) => [x.code, x.key])) };
+        orderKeysRef.current = keys;
+        setOrderKeys(keys);
+      },
+      lookupOrder: async (code, contact) => {
+        try {
+          const r = await remote.lookupOrder(code, contact);
+          const keys = { ...orderKeysRef.current, [r.order.code]: r.key };
+          orderKeysRef.current = keys;
+          setOrderKeys(keys);
+          return { error: null, order: r.order };
+        } catch (e) {
+          return { error: fieldOrFail(e) };
+        }
+      },
+      orderReturns: async (code) => {
+        try {
+          return await remote.orderReturns(code, orderKeysRef.current[code]);
+        } catch {
+          return null;
+        }
+      },
+      requestReturn: async (code, input) => {
+        try {
+          await remote.requestReturn(code, input, orderKeysRef.current[code]);
+          if (user) loadOrders();
+          return null;
+        } catch (e) {
+          return fieldOrFail(e);
         }
       },
       cancelOrder: async (code, reason) => {

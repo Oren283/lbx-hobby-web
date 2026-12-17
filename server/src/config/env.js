@@ -70,6 +70,8 @@ const schema = z.object({
   // Giao dịch thanh toán (API.md §8.19): VietQR chờ chuyển khoản bao lâu thì hết hạn
   PAYMENT_EXPIRE_HOURS: z.coerce.number().positive().default(24),
   COD_AUTO_PAID: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+  // Đổi trả (API.md §8.23): số ngày kể từ khi giao xong khách còn được yêu cầu đổi trả
+  RETURN_WINDOW_DAYS: z.coerce.number().int().positive().default(30),
 
   // VietQR (API.md §6.5, §6.7)
   VIETQR_BIN: z.string().default("970407"),

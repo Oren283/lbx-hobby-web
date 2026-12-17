@@ -1,5 +1,6 @@
 import { Review } from "./review.model.js";
 import { Product } from "../products/product.model.js";
+import { Order } from "../orders/order.model.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { csv, skipOf, escapeRegex } from "../../utils/query.js";
 
@@ -35,17 +36,46 @@ export async function listForProduct(slug, query) {
   return { items: items.map((r) => r.toPublic()), total, summary: { avg, count, byStar } };
 }
 
-/** Khách đăng nhập: tên + email lấy từ tài khoản. Khách vãng lai: bắt buộc `name`. Hiện ngay (APPROVED), nhân viên ẩn sau nếu cần. */
+/**
+ * Ai được đánh giá (§8.25): khách có tài khoản, có đơn của mình (customerId hoặc email tài khoản) đã giao chứa sku,
+ * mỗi sản phẩm một lần. Trả về đơn làm căn cứ khi được phép.
+ * @returns {Promise<{ canReview: boolean, reason: "LOGIN"|"NOT_PURCHASED"|"ALREADY_REVIEWED"|null, orderCode?: string }>}
+ */
+async function eligibility(sku, customer) {
+  if (!customer) return { canReview: false, reason: "LOGIN" };
+  const owner = { $or: [{ "customer.customerId": customer._id }, { "customer.email": customer.email.toLowerCase() }] };
+  const [order, mine] = await Promise.all([
+    Order.findOne({ ...owner, ship: "DELIVERED", "items.sku": sku }).sort({ createdAt: -1 }).select("code").lean(),
+    Review.exists({ sku, customerId: customer._id }),
+  ]);
+  if (mine) return { canReview: false, reason: "ALREADY_REVIEWED" };
+  if (!order) return { canReview: false, reason: "NOT_PURCHASED" };
+  return { canReview: true, reason: null, orderCode: order.code };
+}
+
+/** GET /products/:slug/reviews/eligibility */
+export async function eligibilityFor(slug, customer) {
+  const p = await activeProduct(slug);
+  const { canReview, reason } = await eligibility(p.sku, customer);
+  return { canReview, reason };
+}
+
+/** Chỉ khách đã mua + nhận hàng (§8.25). Tên + email lấy từ tài khoản. Hiện ngay (APPROVED), nhân viên ẩn sau nếu cần. */
 export async function create(slug, body, customer) {
   const p = await activeProduct(slug);
-  if (!customer && !body.name) throw new ApiError("VALIDATION_ERROR", undefined, { fields: { name: "Vui lòng nhập tên của bạn." } });
+  const e = await eligibility(p.sku, customer);
+  if (e.reason === "LOGIN") throw new ApiError("UNAUTHENTICATED", "Vui lòng đăng nhập để đánh giá sản phẩm.");
+  if (e.reason === "ALREADY_REVIEWED") throw new ApiError("CONFLICT", "Bạn đã đánh giá sản phẩm này.");
+  if (e.reason === "NOT_PURCHASED") throw new ApiError("REVIEW_NOT_ALLOWED");
   const r = await Review.create({
     sku: p.sku,
-    user: customer ? customer.name : body.name,
-    email: customer?.email ?? "",
-    customerId: customer?._id,
+    user: customer.name,
+    email: customer.email,
+    customerId: customer._id,
     star: body.star,
     text: body.text,
+    verified: true,
+    orderCode: e.orderCode,
   });
   await recomputeRating(r.sku);
   return r.toPublic();

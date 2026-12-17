@@ -40,6 +40,11 @@ export async function view(req, res) {
   ok(res, await service.findForViewer(req.params.code, req.query.key, req.customer));
 }
 
+/** POST /orders/lookup: khách vãng lai tra cứu đơn bằng mã đơn + SĐT / email */
+export async function lookup(req, res) {
+  ok(res, await service.lookup(req.body.code, req.body.contact));
+}
+
 /** POST /orders/:code/vnpay */
 export async function vnpayPayUrl(req, res) {
   ok(res, await service.vnpayPayUrl(req.params.code, req.query.key, req.customer, req.ip));

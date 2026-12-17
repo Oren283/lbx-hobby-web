@@ -11,7 +11,7 @@ export const publicListQuery = z.object({ ...paginationSchema });
 export const createBody = z.object({
   star: z.number().int().min(1, { error: "Vui lòng chọn số sao." }).max(5),
   text: z.string().trim().min(1, { error: "Vui lòng nhập nội dung đánh giá." }).max(2000),
-  name: z.string().trim().max(100).optional(), // bắt buộc với khách vãng lai, kiểm tra ở service
+  name: z.string().trim().max(100).optional(), // bỏ qua: tên lấy từ tài khoản (§8.25)
 });
 
 export const adminListQuery = z.object({

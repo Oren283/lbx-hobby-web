@@ -16,6 +16,7 @@ import { AuditLog } from "../src/modules/audit/auditLog.model.js";
 import { Supplier } from "../src/modules/suppliers/supplier.model.js";
 import { Post } from "../src/modules/posts/post.model.js";
 import { Review } from "../src/modules/reviews/review.model.js";
+import { ReturnRequest } from "../src/modules/returns/return.model.js";
 import { recomputeRating } from "../src/modules/reviews/review.service.js";
 import { BranchStock } from "../src/modules/branches/branchStock.model.js";
 import { StockTransfer } from "../src/modules/branches/stockTransfer.model.js";
@@ -166,7 +167,7 @@ async function main() {
   await connectDB();
   await Promise.all(
     [Category, Product, Staff, Customer, RefreshToken, Store, Promo, Order, PaymentEvent, StockMove, Counter, AuditLog, Supplier, Post, Review,
-      BranchStock, StockTransfer, PaymentTransaction, WebhookLog, Preorder].map((M) => M.deleteMany({})),
+      BranchStock, StockTransfer, PaymentTransaction, WebhookLog, Preorder, ReturnRequest].map((M) => M.deleteMany({})),
   );
 
   // Danh mục: tạo gốc trước, con sau để có _id của cha

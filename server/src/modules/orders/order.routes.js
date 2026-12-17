@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { optionalCustomer, requireCustomer, requireStaff, requirePage, requireRole } from "../../middlewares/auth.js";
 import { validate } from "../../middlewares/validate.js";
-import { writeLimiter } from "../../middlewares/rateLimit.js";
+import { writeLimiter, lookupLimiter } from "../../middlewares/rateLimit.js";
 import * as v from "./order.validation.js";
 import * as ctrl from "./order.controller.js";
 import { invoiceHtml } from "./invoice.js";
@@ -80,10 +80,26 @@ export const publicRouter = Router();
  *     responses:
  *       200: { description: "{ data: { code, paid, message } }" }
  *       400: { description: "BAD_REQUEST (sai chữ ký)" }
+ * /orders/lookup:
+ *   post:
+ *     tags: [Checkout]
+ *     summary: Khách vãng lai tra cứu đơn bằng mã đơn + SĐT hoặc email đặt hàng (10 lần / 15 phút / IP)
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               code: { type: string, example: WEB13532 }
+ *               contact: { type: string, example: "0901234567" }
+ *     responses:
+ *       200: { description: "{ data: Order & { accessKey (khóa tra cứu 24h), paymentInfo? } }" }
+ *       404: { description: NOT_FOUND }
+ *       429: { description: RATE_LIMITED }
  * /orders/{code}/vnpay:
  *   post:
  *     tags: [Checkout]
- *     summary: Tạo URL thanh toán VNPay mới cho đơn VNPay chưa thanh toán (cần ?key hoặc token chủ đơn)
+ *     summary: URL VNPay mới cho đơn VNPay chưa thanh toán, hoặc phần còn lại của đơn đã cọc (cần ?key hoặc token chủ đơn)
  *     security: [{}, { bearerAuth: [] }]
  *     parameters:
  *       - { in: path, name: code, required: true, schema: { type: string } }
@@ -95,6 +111,7 @@ export const publicRouter = Router();
  *       503: { description: PAYMENT_UNAVAILABLE }
  */
 publicRouter.get("/vnpay-return", ctrl.vnpayReturn); // trước /:code
+publicRouter.post("/lookup", lookupLimiter, validate({ body: v.lookupBody }), ctrl.lookup);
 publicRouter.post("/", writeLimiter, optionalCustomer, validate({ body: v.createBody }), ctrl.create);
 publicRouter.post("/:code/vnpay", writeLimiter, optionalCustomer, validate({ params: v.codeParams, query: v.viewQuery }), ctrl.vnpayPayUrl);
 publicRouter.get("/:code", optionalCustomer, validate({ params: v.codeParams, query: v.viewQuery }), ctrl.view);
