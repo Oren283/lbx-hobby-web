@@ -27,7 +27,7 @@ export const toProduct = (p: ApiProduct): Product => ({
   slug: p.slug,
   name: p.name,
   brand: p.brand,
-  category: p.category,
+  category: p.category ?? "",
   // Trang được cache: đợt sale đã hết giờ thì hiện lại giá thường
   ...(p.flash && new Date(p.flash.endsAt) > new Date()
     ? { price: p.price, oldPrice: p.oldPrice ?? undefined, flash: p.flash }

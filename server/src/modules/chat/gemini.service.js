@@ -44,6 +44,31 @@ export async function embed(texts, taskType) {
 }
 
 /**
+ * Một lần gọi Gemini trả JSON theo `schema` (responseSchema), không có công cụ. Dùng cho bước xác minh ảnh (§6.8).
+ * @param {{ system: string, parts: object[], schema: object, usage?: {in: number, out: number}, maxOutputTokens?: number, mediaResolution?: string }} input
+ * @returns {Promise<object>} JSON đã parse; lỗi / JSON hỏng → ApiError AI_UNAVAILABLE
+ */
+export async function generateJson({ system, parts, schema, usage, maxOutputTokens = 1024, mediaResolution }) {
+  if (!env.GEMINI_API_KEY) throw new ApiError("AI_UNAVAILABLE");
+  const data = await call(env.GEMINI_MODEL, "generateContent", {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: "user", parts }],
+    generationConfig: { responseMimeType: "application/json", responseSchema: schema, maxOutputTokens, ...(mediaResolution ? { mediaResolution } : {}) },
+  });
+  if (usage) {
+    usage.in += data.usageMetadata?.promptTokenCount ?? 0;
+    usage.out += data.usageMetadata?.candidatesTokenCount ?? 0;
+  }
+  const text = (data.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join("");
+  try {
+    return JSON.parse(text);
+  } catch {
+    console.error("Gemini: JSON hỏng:", text.slice(0, 200));
+    throw new ApiError("AI_UNAVAILABLE");
+  }
+}
+
+/**
  * `usage` (tùy chọn, { in, out }) được cộng dồn số token Gemini đã dùng.
  * @param {{ system: string, messages: {role: "user"|"assistant", content: string, image?: {mimeType: string, data: string}}[], tools: {name, description, parameters?, run}[], usage?: {in: number, out: number}, maxOutputTokens?: number, dispatch?: (name: string, args: object) => Promise<object> }} input
  * @returns {Promise<string>} câu trả lời cuối cùng

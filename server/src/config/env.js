@@ -52,6 +52,17 @@ const schema = z.object({
   RAG_SEARCH: z.enum(["auto", "atlas", "memory"]).default("auto"),
   RAG_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.65), // cosine tối thiểu để đoạn được đưa vào prompt
   RAG_TOP_K: z.coerce.number().int().min(1).max(10).default(5),
+  // Tìm sản phẩm bằng ảnh (API.md §6.8): model ảnh mã nguồn mở chạy local (Transformers.js/ONNX), lưu ở VISUAL_MODEL_DIR.
+  // VISUAL_ENABLED=false = bỏ embedding local, dùng đường dự phòng (Gemini so ≤ 10 ứng viên theo tên / OCR).
+  VISUAL_ENABLED: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+  VISUAL_MODEL: z.string().default("Xenova/siglip-base-patch16-224"),
+  VISUAL_MODEL_DIR: z.string().default("models"),
+  VISUAL_DAILY_PER_IP: z.coerce.number().int().min(0).default(30), // 0 = không giới hạn
+  // Ngưỡng độ tin cậy (0–1), hiệu chỉnh bằng npm run eval:visual
+  VISUAL_MATCH: z.coerce.number().min(0).max(1).default(0.7), // eval 12/2026: ≥ 0,65 không nhận sai, chừa biên
+  VISUAL_SIMILAR: z.coerce.number().min(0).max(1).default(0.45),
+  // Độ phân giải Gemini đọc ảnh khi xác minh: LOW / MEDIUM / HIGH (cao hơn = nhiều token hơn)
+  VISUAL_MEDIA_RESOLUTION: z.enum(["LOW", "MEDIUM", "HIGH"]).default("LOW"), // eval: LOW ~3.100 token, độ chính xác như HIGH (~10.000)
 
   // Đơn hàng (API.md §8.1, §8.4)
   SHIPPING_FEE_INNER: z.coerce.number().int().min(0).default(29000),

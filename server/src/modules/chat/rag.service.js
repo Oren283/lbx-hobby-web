@@ -43,7 +43,7 @@ async function documents() {
     });
   }
   for (const p of await Product.find({ status: "ACTIVE" }).select("sku name brand category description features specs isPreorder").lean()) {
-    add(`product:${p.sku}`, `Sản phẩm: ${p.name}`, [`Hãng: ${p.brand}. Danh mục: ${p.category}.${p.isPreorder ? " Hàng đặt trước." : ""}`, p.description, ...(p.features ?? []), ...(p.specs ?? []).map((s) => `${s.label}: ${s.value}`)], p.sku);
+    add(`product:${p.sku}`, `Sản phẩm: ${p.name}`, [`Hãng: ${p.brand}. Danh mục: ${p.category || "chưa xác định"}.${p.isPreorder ? " Hàng đặt trước." : ""}`, p.description, ...(p.features ?? []), ...(p.specs ?? []).map((s) => `${s.label}: ${s.value}`)], p.sku);
   }
   for (const d of await KnowledgeDoc.find({ enabled: true }).lean()) add(`custom:${d._id}`, d.title, d.body.split(/\r?\n+/));
   for (const p of await Post.find(visibleFilter()).lean()) add(`post:${p.slug}`, `Tin tức: ${p.title}`, [p.excerpt, ...p.body.map((t) => t.replace(/!\[[^\]]*\]\([^)]*\)/g, ""))]);

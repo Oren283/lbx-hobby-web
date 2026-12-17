@@ -10,6 +10,7 @@ import { SHIP_STATUS, PAY_STATUS } from "../../../constants/enums.js";
 import { Product } from "../../products/product.model.js";
 import { textFilter } from "../../../utils/search.js";
 import { dashboard } from "../../dashboard/dashboard.service.js";
+import { CATALOG_TOOLS } from "./catalog.tools.js";
 
 const int = (min, max) => z.coerce.number().int().min(min).max(max);
 const str = (max) => z.string().trim().max(max);
@@ -201,6 +202,27 @@ export const ADMIN_TOOLS = [
       d.length
         ? [{ type: "table", columns: [{ label: "SKU" }, { label: "Sản phẩm" }, { label: "Giá", align: "right" }, { label: "Tồn", align: "right" }], rows: d.map((p) => [{ v: p.sku }, { v: p.name }, { v: money(p.price) }, { v: n(p.stock), tone: p.stock <= p.minStock ? "warn" : undefined }]) }]
         : [],
+  },
+  {
+    name: "san_pham_trung",
+    description:
+      "Kiểm tra sản phẩm có thể bị tạo TRÙNG: trùng tên (bỏ từ chung chung như 'mô hình lắp ráp', 'tặng base'), tên gần giống (cùng số / grade / tỉ lệ), dùng chung ảnh, ảnh gần như giống hệt. Trả các nhóm nghi trùng kèm lý do. Khác số hiệu hay grade (EMP-01 / EMP-02, HG / MG) là hai mẫu khác nhau, không tính trùng.",
+    pages: ["products", "inventory"],
+    parameters: P({ limit: { type: "INTEGER", description: "Số nhóm tối đa, 1–20, mặc định 10" }, includeDiscontinued: { type: "BOOLEAN", description: "Tính cả sản phẩm Ngừng bán" } }),
+    schema: z.object({ limit: int(1, 20).default(10), includeDiscontinued: z.boolean().default(false) }).strict(),
+    run: async (args) => ({ data: await svc.duplicateProducts(args) }),
+    blocks: (d) =>
+      d.groups.length
+        ? [
+            {
+              type: "table",
+              title: `${n(d.total)} nhóm nghi trùng trong ${n(d.checked)} sản phẩm`,
+              columns: [{ label: "Nhóm", align: "right" }, { label: "SKU" }, { label: "Sản phẩm" }, { label: "Giá", align: "right" }, { label: "Lý do" }],
+              rows: d.groups.flatMap((g, i) => g.items.map((p, k) => [{ v: k ? "" : String(i + 1) }, { v: p.sku }, { v: p.name }, { v: money(p.price) }, { v: k ? "" : g.reasons.join(", "), tone: k ? undefined : "warn" }])).slice(0, 30),
+              note: "Chỉ là gợi ý: kiểm tra lại rồi gộp hoặc chuyển sản phẩm thừa sang Ngừng bán ở trang Sản phẩm.",
+            },
+          ]
+        : [{ type: "note", label: "Kết quả", text: `Không thấy sản phẩm nào nghi trùng trong ${n(d.checked)} sản phẩm.` }],
   },
   {
     name: "flash_sale",
@@ -449,6 +471,9 @@ export const ADMIN_TOOLS = [
     run: async ({ topic }, { role }) => ({ data: guideFor(topic, role, canAccess) }),
     blocks: (d) => (d.error ? [] : [{ type: "steps", title: d.title, items: d.allowed ? d.steps : [d.note] }]),
   },
+
+  /* ───── Sản phẩm, tồn chi nhánh, kiến thức, chính sách (như LBX Bot, trừ dữ liệu khách) ───── */
+  ...CATALOG_TOOLS,
 ];
 
 const BY_NAME = new Map(ADMIN_TOOLS.map((t) => [t.name, t]));

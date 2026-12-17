@@ -13,7 +13,7 @@ export type Product = {
   slug: string;
   name: string;
   brand: string;
-  category: string; // slug của danh mục lá
+  category: string; // slug của danh mục lá; "" = chưa có danh mục (hiện NO_CATEGORY_LABEL)
   price: number;
   oldPrice?: number;
   /** Flash sale đang chạy: price là giá sale; flash.price / flash.oldPrice là giá thường khi hết giờ. */
@@ -37,6 +37,9 @@ export type Product = {
 };
 
 /** GET /products/:slug trả thêm mô tả và đường dẫn danh mục. */
+/** Nhãn khi sản phẩm chưa được gán danh mục (API.md §2.1 category = ""). */
+export const NO_CATEGORY_LABEL = "Danh mục chưa xác định";
+
 export type ProductDetail = Product & { description: string; categoryPath: { slug: string; name: string }[] };
 
 export type Category = { id: string; slug: string; name: string; parent?: string; image?: string; description?: string; visible: boolean; showInMenu: boolean; showOnHome: boolean };

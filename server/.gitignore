@@ -3,3 +3,5 @@ node_modules
 # Ảnh tải lên khi dev (UPLOAD_DIR). Có "/" ở đầu để chỉ khớp server/uploads, KHÔNG khớp src/modules/uploads
 /uploads/
 coverage/
+models/
+eval/visual/reports/

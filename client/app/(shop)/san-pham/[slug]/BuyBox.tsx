@@ -42,7 +42,7 @@ export function BuyBox({ p, stores }: { p: Product; stores: Store[] }) {
         </button>
       </div>
       <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-gray-700">
-        <span>Thương hiệu: <Link href={`/danh-muc/${p.category}`} className="text-ink-900 underline">{p.brand}</Link></span>
+        <span>Thương hiệu: {p.category ? <Link href={`/danh-muc/${p.category}`} className="text-ink-900 underline">{p.brand}</Link> : <span className="text-ink-900">{p.brand}</span>}</span>
         <span>Mã sản phẩm: {p.sku}</span>
       </div>
       <hr className="border-line" />

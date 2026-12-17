@@ -82,12 +82,17 @@ test("admin cần đăng nhập", async () => {
 
 test("công cụ admin lọc theo vai trò", () => {
   const names = (role) => toolsFor(role).map((t) => t.name);
-  assert.deepEqual(names("editor"), ["quyen_vai_tro", "huong_dan"]); // chỉ công cụ trang Hồ sơ
+  assert.deepEqual(names("editor"), ["quyen_vai_tro", "huong_dan", "tra_cuu_kien_thuc", "tin_tuc", "chinh_sach", "danh_sach_cua_hang"]); // chỉ công cụ trang Hồ sơ
   assert.ok(!names("warehouse").includes("tong_quan"));
   assert.ok(!names("sales").includes("tim_san_pham"));
   assert.ok(!names("sales").includes("hang_sap_het")); // không xem được tồn / giá vốn
   assert.ok(!names("warehouse").includes("thanh_toan_hom_nay"));
-  assert.equal(names("owner").length, 23);
+  assert.equal(names("owner").length, 40);
+  // Như LBX Bot nhưng KHÔNG có công cụ dữ liệu riêng của khách
+  for (const n of ["san_pham_yeu_thich", "don_hang_cua_toi", "thanh_toan_don_hang"]) assert.ok(!names("owner").includes(n), n);
+  assert.ok(names("warehouse").includes("ton_kho_chi_nhanh"));
+  assert.ok(!names("sales").includes("ton_kho_chi_nhanh"));
+  assert.ok(names("sales").includes("chi_tiet_san_pham") && names("sales").includes("tinh_tien"));
   assert.ok(names("owner").includes("nhat_ky"));
   assert.ok(names("manager").includes("nhat_ky"));
   for (const role of ["sales", "warehouse", "editor"]) assert.ok(!names(role).includes("nhat_ky"), role); // nhật ký chỉ chủ shop và quản lý
@@ -310,6 +315,62 @@ test("trợ lý admin: công cụ nhat_ky lọc, đếm, che sđt / email, giớ
   assert.equal((await run({ q: ".*" })).total, 0); // ký tự regex được escape
 });
 
+test("trợ lý admin: ton_kho_chi_nhanh tổng theo chi nhánh, theo tên gõ tự do, theo sản phẩm", async () => {
+  const { Store } = await import("../src/modules/stores/store.model.js");
+  const { BranchStock } = await import("../src/modules/branches/branchStock.model.js");
+  const { Product } = await import("../src/modules/products/product.model.js");
+  await Promise.all([Store.deleteMany({}), BranchStock.deleteMany({}), Product.deleteMany({ sku: { $in: ["CNA1", "CNA2"] } })]);
+  const a = await Store.create({ name: "LBX Hobby 1", province: "Hà Nội", address: "a" });
+  await new Promise((r) => setTimeout(r, 5));
+  const b = await Store.create({ name: "LBX Hobby (2)", province: "Hồ Chí Minh", address: "b" });
+  await Product.create([
+    { sku: "CNA1", slug: "cna-1", name: "Kho Alpha", brand: "Bandai", category: "x", price: 100000, cost: 1, stock: 7 },
+    { sku: "CNA2", slug: "cna-2", name: "Kho Beta", brand: "Bandai", category: "x", price: 100000, cost: 1, stock: 2 },
+  ]);
+  await BranchStock.create([{ sku: "CNA1", storeId: b._id, qty: 4 }, { sku: "CNA1", storeId: a._id, qty: 1 }]); // CNA1 thiếu 2 → chi nhánh mặc định
+  const run = toolsFor("warehouse").find((t) => t.name === "ton_kho_chi_nhanh").run;
+  const others = (await Product.countDocuments({ sku: { $nin: ["CNA1", "CNA2"] }, stock: { $gt: 0 } })) > 0;
+
+  const two = await run({ branch: "chi nhánh lbx hobby 2" });
+  assert.equal(two.branches.length, 1);
+  assert.equal(two.branches[0].name, "LBX Hobby (2)");
+  assert.deepEqual([two.branches[0].models, two.branches[0].units], [1, 4]);
+  assert.deepEqual(two.items.map((x) => [x.sku, x.qty]), [["CNA1", 4]]);
+  const all = await run({});
+  assert.equal(all.branches.length, 2);
+  if (!others) assert.deepEqual(all.branches.map((x) => [x.models, x.units]), [[2, 5], [1, 4]]); // mặc định: 1 + 2 tồn cũ + 2 của CNA2
+  assert.ok((await run({ branch: "Quận 9" })).error);
+  assert.ok((await run({ branch: "LBX Hobby 3" })).error); // không nhận nhầm sang chi nhánh có tên ngắn hơn
+  const one = await run({ q: "CNA1" });
+  assert.deepEqual(one.items[0].byBranch, { "LBX Hobby 1": 3, "LBX Hobby (2)": 4 });
+  await Promise.all([Store.deleteMany({}), BranchStock.deleteMany({}), Product.deleteMany({ sku: { $in: ["CNA1", "CNA2"] } })]);
+});
+
+test("trợ lý admin: san_pham_trung gom sản phẩm trùng tên / gần giống / chung ảnh, không gộp khác phiên bản", async () => {
+  const { Product } = await import("../src/modules/products/product.model.js");
+  const skus = ["DUP1", "DUP2", "DUP3", "DUP4", "DUP5", "DUP6", "DUP7"];
+  await Product.deleteMany({ sku: { $in: skus } });
+  const base = { brand: "GS", category: "x", price: 1000, cost: 1, stock: 1 };
+  await Product.create([
+    { ...base, sku: "DUP1", slug: "dup-1", name: "Mô hình lắp ráp EMP-01 Nguyên Linh Hoàng Đế (tặng base, decal nước)" },
+    { ...base, sku: "DUP2", slug: "dup-2", name: "EMP-01 Nguyên Linh Hoàng Đế" }, // trùng tên sau khi bỏ từ chung
+    { ...base, sku: "DUP3", slug: "dup-3", name: "EMP-02 Hạo Linh Bạch Đế" }, // khác số hiệu: không trùng
+    { ...base, sku: "DUP4", slug: "dup-4", name: "HG Strike Freedom Gundam" },
+    { ...base, sku: "DUP5", slug: "dup-5", name: "MG Strike Freedom Gundam" }, // khác grade: không trùng
+    { ...base, sku: "DUP6", slug: "dup-6", name: "Zaku Đỏ", images: ["https://x.test/z.jpg"] },
+    { ...base, sku: "DUP7", slug: "dup-7", name: "Char Zaku custom", images: ["https://x.test/z.jpg"], status: "DISCONTINUED" },
+  ]);
+  const run = toolsFor("manager").find((t) => t.name === "san_pham_trung").run;
+  const mine = (d) => d.groups.map((g) => g.items.map((p) => p.sku).filter((s) => skus.includes(s)).sort()).filter((g) => g.length);
+  const d = await run({});
+  assert.deepEqual(mine(d), [["DUP1", "DUP2"]]);
+  assert.ok(d.groups.find((g) => g.items.some((p) => p.sku === "DUP1")).reasons.includes("Trùng tên"));
+  const all = await run({ includeDiscontinued: true });
+  assert.ok(mine(all).some((g) => g.join() === "DUP6,DUP7"));
+  assert.equal(toolsFor("sales").find((t) => t.name === "san_pham_trung"), undefined);
+  await Product.deleteMany({ sku: { $in: skus } });
+});
+
 test("trợ lý admin: sales gọi nhat_ky bị từ chối vì không có công cụ", async () => {
   assert.equal(toolsFor("sales").find((t) => t.name === "nhat_ky"), undefined);
 });
@@ -369,22 +430,16 @@ test("hỏi chi tiết: công cụ trả đặc điểm, response kèm detail (k
   assert.equal(detail.sku, "BOTDT1");
   assert.deepEqual([detail.images, detail.specs], [["https://x.test/a.jpg"], specs]);
   assert.ok(!products.some((p) => p.sku === "BOTDT1"));
+
+  // Hỏi chi tiết mà model không gọi chi_tiet_san_pham (dùng tim_san_pham / tài liệu): vẫn có khung chi tiết kèm ảnh
+  gemini([{ functionCall: { id: "1", name: "tim_san_pham", args: { q: "zaku" } } }], [{ text: "Zaku Chi Tiet giá 500.000₫, mời bạn xem khung bên dưới." }]);
+  const again = (await ask([{ role: "user", content: "mk muốn xem chi tiết zaku" }])).body.data;
+  assert.equal(again.intent, "chi_tiet");
+  assert.equal(again.detail?.sku, "BOTDT1");
+  assert.deepEqual(again.detail.images, ["https://x.test/a.jpg"]);
+  assert.ok(!again.products.some((p) => p.sku === "BOTDT1"));
   await Product.deleteMany({ sku: "BOTDT1" });
   await Category.deleteMany({ slug: "bot-dt" });
-});
-
-test("gửi ảnh: chuyển cho Gemini kèm danh sách hàng, không lưu ảnh", async () => {
-  const sent = gemini([{ text: "Trong ảnh là Odin" }]);
-  const data = Buffer.from("anh-gia").toString("base64");
-  const res = await request(app).post("/api/v1/chat").send({ messages: [{ role: "user", content: "mẫu này có không" }], image: { mimeType: "image/jpeg", data } });
-  assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.deepEqual(sent[0].contents[0].parts[0], { inlineData: { mimeType: "image/jpeg", data } });
-  assert.match(sent[0].systemInstruction.parts[0].text, /HÀNG ĐANG BÁN/);
-  const saved = await Conversation.findOne({ id: res.body.data.conversationId }).lean();
-  assert.ok(JSON.stringify(saved).includes("[Ảnh] mẫu này có không"));
-  assert.ok(!JSON.stringify(saved).includes(data));
-  const bad = await request(app).post("/api/v1/chat").send({ messages: hello, image: { mimeType: "image/svg+xml", data } });
-  assert.equal(bad.status, 400);
 });
 
 test("tra đơn: chỉ đơn của mình (đúng accessKey), không gửi dữ liệu cá nhân, không lưu câu trả lời", async () => {
@@ -647,3 +702,4 @@ test("JSON có cấu trúc (intent, suggestions), zod chặn tham số công c�
   assert.equal(sent[0].contents[0].parts[0].text.length, 600);
   assert.match(sent[1].contents.at(-1).parts[0].functionResponse.response.result.error, /Tham số không hợp lệ: danhSach/);
 });
+

@@ -68,6 +68,24 @@ describe("đánh giá / tin tức / cửa hàng / khuyến mãi / nhân viên (c
     await Product.deleteMany({ sku: { $in: ["SP0001", "SP0002"] } });
   });
 
+  test("sản phẩm không có danh mục: tạo được, vẫn bán trên storefront (tất cả / tìm kiếm), không nằm trong danh mục nào", async () => {
+    const body = { sku: "NOCAT1", name: "Chưa phân loại", brand: "B", price: 1000, cost: 1, status: "ACTIVE" };
+    const r = await as("owner").post("/admin/products", body);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.data.category, "");
+    assert.equal((await as("owner").post("/admin/products", { ...body, sku: "NOCAT2", category: "khong-co" })).status, 400); // danh mục lạ vẫn bị chặn
+    assert.ok((await as("guest").get("/products?category=tat-ca&limit=50")).body.data.some((p) => p.sku === "NOCAT1"));
+    assert.ok((await as("guest").get("/products?q=phân loại")).body.data.some((p) => p.sku === "NOCAT1"));
+    assert.ok(!(await as("guest").get("/products?category=hg")).body.data.some((p) => p.sku === "NOCAT1"));
+    const d = (await as("guest").get(`/products/${r.body.data.slug}`)).body.data;
+    assert.deepEqual(d.categoryPath, []);
+    assert.deepEqual((await as("guest").get(`/products/${r.body.data.slug}/related`)).body.data, []);
+    // Bỏ danh mục của sản phẩm đang có danh mục
+    assert.equal((await as("owner").patch("/admin/products/KIT1", { category: "" })).body.data.category, "");
+    await as("owner").patch("/admin/products/KIT1", { category: "hg" });
+    await Product.deleteMany({ sku: "NOCAT1" });
+  });
+
   test("danh mục con của danh mục bị ẩn không trả về cho storefront", async () => {
     const parent = await Category.create({ slug: "an", name: "Ẩn", visible: false });
     await Category.create({ slug: "con", name: "Con", parent: parent._id });

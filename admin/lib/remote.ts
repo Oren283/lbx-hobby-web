@@ -64,7 +64,7 @@ const toOrder = (o: ApiOrder): Order => ({
 });
 
 const toProduct = (p: ApiProduct): Product => ({
-  sku: p.sku, slug: p.slug, name: p.name, brand: p.brand, category: p.category,
+  sku: p.sku, slug: p.slug, name: p.name, brand: p.brand, category: p.category ?? "",
   price: p.price, oldPrice: p.oldPrice ?? undefined, flashSale: p.flashSale, flashPrice: p.flashPrice ?? undefined, flashEndsAt: p.flashEndsAt ?? undefined, cost: p.cost, stock: p.stock, minStock: p.minStock,
   status: PRODUCT_STATUS_FROM_API[p.status], sold: p.sold, isNew: p.isNew, featured: p.featured, images: p.images ?? [],
   isPreorder: p.isPreorder, deposit: p.deposit ?? undefined, releaseDate: p.releaseDate ?? undefined,
@@ -366,6 +366,8 @@ export const chatbot = {
   updateDocument: (id: string, d: Partial<{ title: string; body: string; enabled: boolean }>) => request<KnowledgeDoc>(`${CB}/documents/${id}`, { method: "PUT", body: d }),
   deleteDocument: (id: string) => request<void>(`${CB}/documents/${id}`, { method: "DELETE" }),
   sync: () => request<{ total: number; embedded: number; removed: number }>(`${CB}/sync`, { method: "POST" }),
+  /** Index lại ảnh sản phẩm cho tìm bằng ảnh (API.md §7.17, §2.25). */
+  imageSync: () => request<{ products: number; images: number; embedded: number; removed: number; failed: number }>(`${CB}/image-sync`, { method: "POST" }),
   tools: (days: number) => request<ChatTool[]>(`${CB}/tools`, { query: { days } }),
   toolLogs: async (query: { tool?: string; source?: string; ok?: boolean; page: number }) => {
     const r = await request<Paged<ChatToolLog>>(`${CB}/tool-logs`, { query: { ...query, limit: 20 }, raw: true });

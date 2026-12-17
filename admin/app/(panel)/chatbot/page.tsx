@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ImageIcon, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useAdmin } from "@/lib/store";
 import type { ChatConversation, ChatMessage, ChatSettings, ChatStats, ChatTool, ChatToolLog, KnowledgeChunk, KnowledgeDoc, SecurityEvent } from "@/lib/remote";
 import { Badge, Btn, Card, Field, Modal, PageHead, Search, Stat, Table, Tabs, inputCls } from "@/components/ui";
@@ -352,6 +352,16 @@ function Knowledge() {
     setInfo(`Đã đồng bộ: ${r.data?.embedded} đoạn mới, ${r.data?.removed} đoạn bị xóa, tổng ${r.data?.total} đoạn.`);
     loadChunks();
   };
+  const syncImages = async () => {
+    setBusy(true);
+    setInfo("");
+    const r = await chatbotCall((c) => c.imageSync());
+    setBusy(false);
+    if (r.error) return setErr(r.error);
+    setErr("");
+    const d = r.data;
+    setInfo(`Đã đồng bộ ảnh: ${d?.images} ảnh của ${d?.products} sản phẩm, ${d?.embedded} ảnh mới, ${d?.removed} ảnh bị xóa${d?.failed ? `, ${d.failed} ảnh không tải được` : ""}.`);
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -362,11 +372,12 @@ function Knowledge() {
         right={
           <div className="flex gap-2">
             <Btn icon={RefreshCw} disabled={busy} onClick={sync}>Đồng bộ dữ liệu</Btn>
+            <Btn icon={ImageIcon} disabled={busy} onClick={syncImages}>Đồng bộ ảnh</Btn>
             <Btn kind="primary" icon={Plus} onClick={() => setEdit({ title: "", body: "", enabled: true })}>Thêm tài liệu</Btn>
           </div>
         }
       >
-        <p className="text-[13px] text-a-muted">Sản phẩm, tin tức, cửa hàng và tệp chính sách tự đồng bộ (mỗi phút khi có người chat). Giá và tồn kho không nằm trong kho này: bot luôn lấy trực tiếp từ database.</p>
+        <p className="text-[13px] text-a-muted">Sản phẩm, tin tức, cửa hàng và tệp chính sách tự đồng bộ (mỗi phút khi có người chat). Giá và tồn kho không nằm trong kho này: bot luôn lấy trực tiếp từ database. Ảnh sản phẩm cho tìm bằng ảnh tự index lại khi sửa sản phẩm; “Đồng bộ ảnh” index lại toàn bộ.</p>
         <Table
           minWidth={640}
           rows={docs}

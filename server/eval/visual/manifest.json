@@ -1,0 +1,27 @@
+{
+  "note": "Bộ đánh giá tìm bằng ảnh (npm run eval:visual). Mỗi nhóm: thư mục (tính từ gốc repo), regex tên file, SKU đúng (null = không có trong shop / không phải sản phẩm), nhãn. Thêm ảnh khách chụp thật vào eval/visual/real/ với nhóm riêng.",
+  "groups": [
+    { "dir": "image/gstoy", "match": "^nguyenlinh", "sku": "SP0016", "tags": ["gstoy"] },
+    { "dir": "image/gstoy", "match": "^haolinh", "sku": "SP0018", "tags": ["gstoy", "giong-nhau"] },
+    { "dir": "image/gstoy", "match": "^chanquan", "sku": "SP0017", "tags": ["gstoy"] },
+    { "dir": "image/gstoy", "match": "^thuyhoang", "sku": "SP0019", "tags": ["gstoy"] },
+    { "dir": "image/bandai", "match": "^Xenon", "sku": "SP0001", "tags": ["lbx"] },
+    { "dir": "image/bandai", "match": "^odin", "sku": "SP0002", "tags": ["lbx"] },
+    { "dir": "image/in era", "match": "^azue", "sku": "SP0003", "tags": ["inera"] },
+    { "dir": "image/New folder", "match": "^DRAGON SCALE", "sku": "SP0010", "tags": ["metal-build"] },
+    { "dir": "image/New folder", "match": "^GP01FB", "sku": "SP0015", "tags": ["gundam", "giong-nhau"] },
+    { "dir": "image/New folder", "match": "^RX-0 Unicorn", "sku": "SP0014", "tags": ["gundam", "giong-nhau"] },
+    { "dir": "image/New folder", "match": "^Revealed Chronicle", "sku": "SP0011", "tags": ["gundam"] },
+    { "dir": "image/motonuclear", "match": "^AoBing", "sku": "MNP-XH03", "tags": ["motonuclear"] },
+    { "dir": "image/motonuclear", "match": "^GT01 White Tiger", "sku": "SP0012", "tags": ["motonuclear"] },
+    { "dir": "image/motonuclear", "match": "^NIU MO WANG", "sku": "SP0013", "tags": ["motonuclear"] },
+    { "dir": "image/motonuclear", "match": "^cangtuong", "sku": "MNP-XH12", "tags": ["motonuclear"] },
+    { "dir": "image/motonuclear", "match": "^quanvu", "sku": "SP0009", "tags": ["motonuclear"] },
+    { "dir": "image/robottraicay", "match": "^dau", "sku": "SP0007", "tags": ["robot-trai-cay", "giong-nhau"] },
+    { "dir": "image/robottraicay", "match": "^quyt", "sku": "SP0005", "tags": ["robot-trai-cay", "giong-nhau"] },
+    { "dir": "image/robottraicay", "match": "^thom", "sku": "SP0006", "tags": ["robot-trai-cay", "giong-nhau"] },
+    { "dir": "image/snaa", "match": "^RAMPAGE LION", "sku": "PVN1986", "tags": ["snaa"] },
+    { "dir": "image/snaa", "match": "^galahad", "sku": "PVN1968", "tags": ["snaa"] },
+    { "dir": "image/categories", "match": "\\.(webp|jpg)$", "sku": null, "tags": ["khong-phai-san-pham"] }
+  ]
+}

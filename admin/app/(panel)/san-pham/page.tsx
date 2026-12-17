@@ -82,6 +82,9 @@ function ImageEditor({ images, update }: { images: string[]; update: (fn: (prev:
   );
 }
 
+/** Giá trị bộ lọc "sản phẩm chưa có danh mục" (không trùng slug nào: slug không có dấu gạch dưới). */
+const NO_CATEGORY = "__none";
+
 export default function ProductsPage() {
   const { products, categories, saveProduct, setProductStatus, deleteProducts, can } = useAdmin();
   const [q, setQ] = useState("");
@@ -95,10 +98,10 @@ export default function ProductsPage() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const writable = can("products");
-  const catName = (slug: string) => categories.find((c) => c.slug === slug)?.name ?? slug;
+  const catName = (slug: string) => (slug ? categories.find((c) => c.slug === slug)?.name ?? slug : "Chưa xác định");
 
   const rows = products.filter(
-    (p) => (!st || stockLabel(p) === st) && (!cat || categoryTree(cat, categories).includes(p.category)) && (!q || (p.name + p.sku).toLowerCase().includes(q.toLowerCase())),
+    (p) => (!st || stockLabel(p) === st) && (!cat || (cat === NO_CATEGORY ? !p.category : categoryTree(cat, categories).includes(p.category))) && (!q || (p.name + p.sku).toLowerCase().includes(q.toLowerCase())),
   );
   const setStatus = async (skus: string[], status: ProductStatus) => {
     setBusy(true);
@@ -197,6 +200,7 @@ export default function ProductsPage() {
           <Search value={q} onChange={setQ} placeholder="Tên hoặc mã sản phẩm" />
           <select value={cat} onChange={(e) => setCat(e.target.value)} className={`${inputCls} w-auto`}>
             <option value="">Tất cả danh mục</option>
+            <option value={NO_CATEGORY}>Chưa xác định</option>
             {flattenCategories(categories).map(({ c, depth }) => <option key={c.id} value={c.slug}>{"  ".repeat(depth) + (depth ? "└ " : "")}{c.name}</option>)}
           </select>
           <select value={st} onChange={(e) => setSt(e.target.value)} className={`${inputCls} w-auto`}>
@@ -265,6 +269,7 @@ export default function ProductsPage() {
               {f("brand", "Thương hiệu")}
               <Field label="Danh mục">
                 <select value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })} className={inputCls}>
+                  <option value="">Chưa xác định (để trống)</option>
                   {flattenCategories(categories).map(({ c, depth }) => <option key={c.id} value={c.slug}>{"  ".repeat(depth) + (depth ? "└ " : "")}{c.name}</option>)}
                 </select>
               </Field>

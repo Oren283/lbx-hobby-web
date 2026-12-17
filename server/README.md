@@ -86,6 +86,18 @@ Mỗi lần `audit()` ghi nhật ký cho một thao tác admin, `utils/storefron
 - Có `CLOUDINARY_*` trong `.env`: ảnh lên Cloudinary (bắt buộc ở production).
 - Chưa có (dev): ảnh lưu vào `UPLOAD_DIR` (mặc định `server/uploads/`, đã gitignore) và phục vụ tại `{PUBLIC_URL}/uploads/…` (mặc định `http://localhost:4000`). Xóa ảnh khỏi sản phẩm **không** xóa file trên đĩa hay trên Cloudinary.
 
+## Tìm sản phẩm bằng ảnh (LBX Bot)
+
+Model ảnh mã nguồn mở chạy local (`VISUAL_MODEL`, mặc định SigLIP base 224 qua Transformers.js/ONNX, ~95 MB, tự tải lần đầu vào `models/`, đã gitignore). Khởi động server sẽ tải model và index ảnh sản phẩm trong nền; sửa sản phẩm / ảnh thì tự index lại SKU đó. Luồng chi tiết ở API.md §6.8, collection ở §2.25.
+
+```bash
+npm run sync:images                       # index lại toàn bộ ảnh sản phẩm (cũng có nút "Đồng bộ ảnh" ở admin Chatbot)
+npm run eval:visual                       # đánh giá phần vector: Top-1, Top-5, độ trễ (không tốn token)
+npm run eval:visual -- --verify --every 2 # có Gemini xác minh: độ chính xác, tỷ lệ nhận sai, token, bảng ngưỡng
+```
+
+Bộ ảnh đánh giá khai báo ở `eval/visual/manifest.json`; báo cáo ghi vào `eval/visual/reports/` (gitignore). Ngưỡng `VISUAL_MATCH` / `VISUAL_SIMILAR` chỉnh theo bảng ngưỡng của lần chạy `--verify`. `VISUAL_ENABLED=false` tắt model local (bot chuyển sang so tối đa 10 ứng viên và chỉ được nói "tương tự").
+
 ## Thử webhook VietQR
 
 Đặt `VIETQR_WEBHOOK_SECRET` trong `.env`, rồi ký raw body bằng HMAC-SHA256 (hex) ở header `X-Signature`:

@@ -42,7 +42,7 @@ const productInput = z.object({
   name: z.string().trim().min(1, { error: "Vui lòng nhập tên sản phẩm." }).max(300),
   slug: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
   brand: z.string().trim().min(1, { error: "Vui lòng nhập thương hiệu." }).max(100),
-  category: z.string().trim().toLowerCase().min(1, { error: "Vui lòng chọn danh mục." }),
+  category: z.string().trim().toLowerCase().max(80).optional(), // "" / bỏ trống = chưa có danh mục
   price: z.number().int().positive({ error: "Giá phải lớn hơn 0." }),
   oldPrice: z.number().int().positive().nullable().optional(),
   flashSale: z.boolean().optional(),

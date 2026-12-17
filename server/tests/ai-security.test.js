@@ -134,14 +134,14 @@ describe("Bảo mật AI (cần MongoDB)", { skip: !dbOk && "không kết nối 
   });
 
   /* ───── Least privilege / vượt quyền ───── */
-  test("Gemini chỉ thấy công cụ của vai trò: editor 2 công cụ, sales không có nhật ký / kho / giá vốn", async () => {
+  test("Gemini chỉ thấy công cụ của vai trò: editor chỉ công cụ trang Hồ sơ, sales không có nhật ký / kho / giá vốn", async () => {
     const sentEditor = gemini(say("ok"));
     await ask("editor", "chào");
-    assert.deepEqual(sentEditor[0].tools[0].functionDeclarations.map((f) => f.name), ["quyen_vai_tro", "huong_dan"]);
+    assert.deepEqual(sentEditor[0].tools[0].functionDeclarations.map((f) => f.name), ["quyen_vai_tro", "huong_dan", "tra_cuu_kien_thuc", "tin_tuc", "chinh_sach", "danh_sach_cua_hang"]);
     const sentSales = gemini(say("ok"));
     await ask("sales", "chào");
     const names = sentSales[0].tools[0].functionDeclarations.map((f) => f.name);
-    for (const n of ["nhat_ky", "hang_sap_het", "tim_san_pham", "tai_khoan_bi_khoa", "chatbot_thong_ke"]) assert.ok(!names.includes(n), n);
+    for (const n of ["nhat_ky", "hang_sap_het", "tim_san_pham", "tai_khoan_bi_khoa", "chatbot_thong_ke", "ton_kho_chi_nhanh", "don_hang_cua_toi"]) assert.ok(!names.includes(n), n);
   });
 
   test("model cố gọi công cụ ngoài quyền / ngoài allowlist → bị từ chối, ghi TOOL_DENIED", async () => {

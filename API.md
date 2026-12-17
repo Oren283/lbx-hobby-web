@@ -141,7 +141,7 @@ Each model shows its MongoDB collection and the JSON shape the API returns. Fiel
   slug: string;             // unique, slugify(name).slice(0,80) + "-" + sku.toLowerCase()
   name: string;
   brand: string;
-  category: string;         // slug of a category (usually a leaf)
+  category: string;         // slug of a category (usually a leaf), or "" = no category (the storefront shows "Danh mục chưa xác định")
   price: number;            // VND
   oldPrice?: number;        // strike-through price, > price
   flash?: { startsAt: string; endsAt: string; price: number; oldPrice?: number }; // public, only while a flash sale runs (§8.16)
@@ -373,6 +373,10 @@ Deleted 180 days after `t` (TTL index).
 
 One row per tool the admin assistant ran or refused: `{ id, staffId, role, name, args /* DLP-masked, strings ≤ 100 chars */, ok, denied: null | "not_allowed" | "invalid_args" | "limit" | "revoked", error?, ms, count?, createdAt }`. Results and questions are never stored. TTL 90 days. The admin assistant keeps no conversation on the server: history lives only in the staff member's browser tab.
 
+### 2.25 Product image vector: `product_image_vectors` *(written by the server)*
+
+One row per image of an `ACTIVE` product, for visual search (§6.8): `{ sku, url, idx /* position in product.images */, model, hash /* sha256(model + url) */, vector: number[] /* L2-normalised */, updatedAt }`. Unique `(sku, url)`. Rebuilt in the background when a product's images, status or existence change, and on `POST /admin/chatbot/image-sync`. Customer images and their vectors are never written here.
+
 ---
 
 ## 3. Authentication
@@ -552,7 +556,7 @@ Returns all `visible` categories whose ancestors are all `visible`, sorted by `s
 ```
 
 #### `GET /products`. Auth: —
-Lists only products with `status: ACTIVE` whose category is visible.
+Lists only products with `status: ACTIVE` whose category is visible, or that have no category (`""`; they appear in `tat-ca`, `hang-moi-ve`, `hang-order` and search, never under a category slug).
 
 | Query | Meaning |
 |---|---|
@@ -579,10 +583,10 @@ Response: `Paged<ProductPublic>` plus filter facets for the category page sideba
 ```
 
 #### `GET /products/:slug`. Auth: —
-→ `{ data: ProductPublic & { description, categoryPath: [{slug,name}] } }`. Returns `404` if the product isn't ACTIVE.
+→ `{ data: ProductPublic & { description, categoryPath: [{slug,name}] } }`. Returns `404` if the product isn't ACTIVE. `categoryPath` is `[]` for a product without a category.
 
 #### `GET /products/:slug/related`. Auth: —
-`?limit=4` → `{ data: ProductPublic[] }` with products from the same parent category, excluding this one.
+`?limit=4` → `{ data: ProductPublic[] }` with products from the same parent category, excluding this one (`[]` for a product without a category).
 
 #### `GET /products/:slug/similar-price`. Auth: —
 `?limit=4` → products priced within ±60% of this one.
@@ -720,7 +724,16 @@ On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ ·
 { "messages": [ { "role": "user", "content": "Gợi ý Gundam dưới 1 triệu" } ], "conversationId": "3f1c…(optional uuid)" }
 ```
 `role` is `user` or `assistant`. An `assistant` message may carry `skus` (up to 6): the product cards shown under it (`detail` first, then `products`). The server looks them up (active products only, names from the database, never from the client) and appends `[Thẻ sản phẩm đã hiện cho khách: <name> (SKU <sku>, <price>₫); …]` to that message, and adds the names of the latest ones to the retrieval query, so a follow-up such as "tư vấn sản phẩm này" resolves to that product and calls `chi_tiet_san_pham`. The model is told never to repeat that line, and the server strips it from the reply. 1–12 messages, each up to 8000 characters, and the last one from `user`. The client still sends the context it wants the model to see; the server never reads stored history back into the prompt.
-**Image search.** The body may carry `image: { mimeType: "image/jpeg" | "image/png" | "image/webp", data: base64 }` (at most 900,000 base64 characters; the storefront resizes to 768 px first). It belongs to the last user message, which still needs `content`. The model identifies the kit in the picture and searches the catalog with its tools; it also receives the names of up to 100 products on sale to match against. Matching is by name, not by visual similarity to product photos. That list marks sold-out products, and the model is told to search without `inStock`; stock status always comes from a tool result of the same turn. The image is sent to Gemini and **not stored**: the conversation log only prefixes the question with `[Ảnh]`.
+**Image search (visual product search).** The body may carry `image: { mimeType: "image/jpeg" | "image/png" | "image/webp", data: base64 }` (at most 900,000 base64 characters; the storefront resizes to 768 px first). It belongs to the last user message, which still needs `content`. The image is **never stored** (neither the file nor its vector): the conversation log only prefixes the question with `[Ảnh]`. Image questions also count against `VISUAL_DAILY_PER_IP` (30/day, `429 CHAT_QUOTA`). The backend runs the pipeline itself, before the model answers:
+1. **Preprocessing** (sharp): decode with a pixel limit (≤ 40 MP, else `400`), EXIF rotation, flatten on white, trim plain borders, resize; two views (whole image, centre crop 80 %).
+2. **Embedding**: a local open-source image model (`VISUAL_MODEL`, default SigLIP base 224 via Transformers.js/ONNX, in a worker thread; files cached in `server/models/`), no API cost.
+3. **Vector search** over `product_image_vectors` (§2.25): every image of every `ACTIVE` product, Atlas `$vectorSearch` (index `product_image_vector`) with an in-Node cosine fallback; top 40 images grouped per SKU (best image, mean of the best two) → top 5 candidates.
+4. **Gemini visual verification** (one call, JSON with `responseSchema`, `mediaResolution` = `VISUAL_MEDIA_RESOLUTION`, default LOW ≈ 3,100 tokens): the customer image plus up to 5 candidates × 2 images with their brand / scale / grade specs → `{ match: sku|null, confidence 0–1, ocrText, brand, character, grade, scale, isBox, needMoreImages, reason }`. The model may only answer a candidate SKU and must not infer a version the photo does not show.
+5. **Hybrid**: text read on the photo (OCR) and box labels are matched against SKUs and names (exact SKU, keyword, loose match); a product found that way that is not a candidate is added and verified once more (at most 2 Gemini calls).
+6. **SKU validation + live stock**: the chosen SKU must be a candidate and an `ACTIVE` product in MongoDB; `available` is read at answer time.
+7. **Confidence**: visual score (or the OCR match score when higher), margin over the runner-up, Gemini's verdict and an OCR bonus give `confidence`; thresholds (`VISUAL_MATCH` 0.70, `VISUAL_SIMILAR` 0.45) are calibrated with `npm run eval:visual -- --verify`. `match` → one product card; `similar` → 2–3 cards presented as similar, ask for another angle / the box; `none` → no card, ask for a clearer photo.
+The model then writes the reply from the verified facts only (the image is not sent again); it cannot add a product name, SKU, price or stock. Fallbacks: no local model or index → Gemini compares with at most 10 candidates found by name/OCR and may only say "similar"; Gemini verification fails → vector result alone with a stricter threshold. Every step has a timeout.
+The response adds `visual: { status: "match" | "similar" | "none", confidence, candidates: [{ sku, score }], askMorePhotos }` (only for image questions); `products` holds only verified SKUs.
 
 **Spec questions.** `tim_san_pham` takes `dacDiem` (e.g. "xuất xứ Nhật Bản") and keeps only products with one `specs` row ("label value") or `features` line containing every word of it, accent- and case-insensitive; every result row carries its `specs` as "label: value" strings. Filler words ("đã", "loại", "mẫu", "có"…) are ignored. When no line holds every word, it returns up to 12 products whose best line holds at least half of them, with `chiKhopGanDung: true` and, per product, `dongKhop` (its 3 best-matching lines), so the model judges by meaning (e.g. "lắp ráp sẵn" ↔ "Tình trạng: Mô hình hoàn thiện sẵn"). Only when nothing comes close does it return `khongMauNaoCoDacDiem: true`; it never suggests unrelated models. The product's category name counts as one more line (`Danh mục: Mô hình hoàn thiện`). Questions about pre-assembled models ("lắp sẵn", "lắp ráp sẵn", "ráp sẵn", "không cần lắp", "thành phẩm", "hoàn thiện"…) are matched by meaning, not word by word: only lines or a category saying "hoàn thiện sẵn", "mô hình hoàn thiện", "không cần lắp ráp", "lắp sẵn", "thành phẩm" or "action figure" count (so a kit's "Mô hình lắp ráp" never matches), and such questions are routed to `tim_san_pham` without RAG. All `specs` rows are sent (up to 30). The bot is told to answer origin, material, height, scale, category… questions this way, never from the brand name.
 
@@ -772,7 +785,7 @@ On success the order becomes `PAID`, the log gets `"VNPay: nhận {amount}₫ ·
 ```json
 { "data": { "reply": "…", "products": [ /* up to 5 ProductPublic */ ], "detail": { /* ProductPublic, optional */ }, "compare": [ /* 2–4 ProductPublic, optional */ ], "intent": "so_sanh", "suggestions": [ "Còn hàng cả hai không?" ], "conversationId": "3f1c…" } }
 ```
-**Product detail.** When the customer asks for the details of one product, the model calls `chi_tiet_san_pham` (which returns `features` and `specs`) and the response carries that product as `detail`. The storefront shows it as the same "Đặc điểm" box as the product page (images, Thương hiệu / Mã sản phẩm / Tình trạng, then `specs`, then `features`), so `reply` stays a short sentence (price, stock) and never invents specs. `detail` is not repeated in `products`.
+**Product detail.** When the customer asks for the details of one product, the model calls `chi_tiet_san_pham` (which returns `features` and `specs`) and the response carries that product as `detail`. The storefront shows it as the same "Đặc điểm" box as the product page (images, Thương hiệu / Mã sản phẩm / Tình trạng, then `specs`, then `features`), so `reply` stays a short sentence (price, stock) and never invents specs. `detail` is not repeated in `products`. If the intent is `chi_tiet` but the model answered without calling `chi_tiet_san_pham` (from retrieved documents or a search), the first product the reply mentions becomes `detail`, so the box with images still shows.
 **Conversation log (§2.13):** each answered turn appends the last user message and the reply to `chat_conversations` (upsert by `conversationId`, at most 100 messages kept, deleted 90 days after the last turn), with Gemini token counts and latency. A failure to save is logged and never fails the request. No IP, account or contact data is stored; the id is the only handle.
 **Retrieval (RAG):** public content is split into chunks and embedded (`GEMINI_EMBED_MODEL`) into the `knowledge_chunks` collection: `server/knowledge/*.md` (one section per `## `), `ACTIVE` products (name, brand, category, description, features, specs), visible posts and open stores. Only changed chunks are re-embedded, checked at most once a minute when someone chats (or `npm run rag:index`). The `RAG_TOP_K` (5) chunks closest to the last two user messages go into the prompt, **only those with cosine similarity ≥ `RAG_MIN_SCORE`** (0.65, measured: relevant questions score 0.71–0.79, off-topic ones 0.57–0.60); weak matches are dropped to save tokens and avoid unrelated context. Price and availability are never in the vectors: they are read from the database at answer time. If retrieval fails, the bot still answers with its tools.
 
@@ -885,7 +898,7 @@ Payment rules: `UNPAID → PAID` and `DEPOSITED → PAID` (collects the remainde
   features?: string[]; specs?: { label: string; value: string }[] /* replace the whole list; [] clears it */;
   stock?: number /* only on create, as opening stock; it records an ADJ move "Tồn đầu kỳ" */ }
 ```
-Validation: `price > 0`, `oldPrice` null or greater than `price`, `deposit` null or less than `price`, `cost ≥ 0`, `category` must exist. After creation, `stock` can only change through inventory endpoints (§7.7).
+Validation: `price > 0`, `oldPrice` null or greater than `price`, `deposit` null or less than `price`, `cost ≥ 0`, `category` must exist when not empty (`""` or omitted = no category). After creation, `stock` can only change through inventory endpoints (§7.7).
 
 ### 7.6 Categories
 
@@ -1031,6 +1044,7 @@ Tools (shown to Gemini only when the role can open one of the pages; checked aga
 | `don_can_uu_tien` | orders | `hours` 1–168 (24), `limit` 1–10 | paid but unconfirmed, pending / processing too long, scored |
 | `hang_sap_het` | products, inventory | `limit` 1–30 | available ≤ minStock + suggested import (30-day velocity, advisory) |
 | `tim_san_pham` | products, inventory | `q` 1–100 | product details, no cost |
+| `san_pham_trung` | products, inventory | `limit` 1–20 (10), `includeDiscontinued` (false) | groups of possibly duplicated products with reasons: same name once generic words ("mô hình lắp ráp", "tặng base"…) are removed, near-identical name (≥ 80 % shared words and the same version words: numbers, HG/RG/MG/PG…, scale), a shared image URL, or near-identical images (image vectors §2.25, cosine ≥ 0.97). Different numbers or grades are never duplicates |
 | `flash_sale` | products, inventory, promos | — | running sales + quantity / revenue sold today at the flash price |
 | `ton_lau_de_xuat_giam_gia` | products, inventory | `days` 30–365, `limit` 1–20 | unsold stock + margin + max discount keeping ≥ 10 % margin |
 | `tinh_loi_nhuan` | products, inventory, promos | `sku` or `price` + `cost`, `discountPct` 0–90 | profit before / after discount; looking up cost by SKU needs a cost role |
@@ -1046,6 +1060,14 @@ Tools (shown to Gemini only when the role can open one of the pages; checked aga
 | `chatbot_thong_ke` | chatbot | `days` 1–30 | conversations, questions, tokens, blocked, cost estimate when `GEMINI_PRICE_IN_USD` / `GEMINI_PRICE_OUT_USD` are set |
 | `chatbot_nhu_cau` | chatbot | `days` 1–30, `limit` | top intents, most shown products, unanswered questions (masked), budget buckets |
 | `huong_dan` | profile | `topic` | how-to steps, filtered by role |
+| `ton_kho_chi_nhanh` | inventory, branchStock | `branch` (name as typed, matched without accents), `q`, `limit` 1–30 (15) | no `q`: per branch models in stock + units (+ top items and out-of-stock count for `branch`); with `q`: qty per branch of matching products (same split as `GET /admin/stock/branches`, §8.21). Unknown branch → `error` + branch names |
+| `danh_muc` | products, inventory, categories | — | LBX Bot function (§6.8), public data |
+| `tim_theo_dac_diem`, `tim_theo_nghia`, `chi_tiet_san_pham`, `so_sanh_san_pham`, `goi_y_san_pham`, `san_pham_tuong_tu`, `kiem_tra_ton_kho`, `gia_ban` | products, inventory, orders, promos (`danh_gia_san_pham` also reviews) | as the LBX Bot function, strict | public product data, as the storefront sees it |
+| `tinh_tien` | orders, promos, payments | as LBX Bot | cart quote, creates nothing |
+| `tra_cuu_kien_thuc`, `tin_tuc`, `chinh_sach` | profile | as LBX Bot | RAG documents, published news, policy |
+| `danh_sach_cua_hang` | profile | — | stores with province, address, open / closed |
+
+The LBX Bot functions that read one customer's data (`san_pham_yeu_thich`, `don_hang_cua_toi`, `thanh_toan_don_hang`) are never in the admin registry.
 
 Before **every** tool execution the server: rejects names outside the registry; re-verifies the bearer JWT; reloads the staff member (still active, same role) — otherwise the whole answer stops with `401` / `403 ACCOUNT_DISABLED`; checks the role against the tool's pages; validates the arguments with zod `.strict()`; and allows at most 6 tool calls per question. Every refusal is written to §2.23. Results go through DLP and indirect-injection neutralisation (§8.14), are cut to 12,000 JSON characters, and carry no customer name, phone, email or address (customer names appear only in `blocks`, which never go to Gemini).
 
@@ -1070,6 +1092,7 @@ Perm: `chatbot` (owner, manager). Every mutation is audited with target "Chatbot
 | POST | `/admin/chatbot/documents` | `{ title (1–200), body (1–20000), enabled? = true }` → `201` the document + `indexed` (false if embedding failed; the next sync retries it). Audit "Thêm tài liệu chatbot" |
 | PUT | `/admin/chatbot/documents/:id` | partial update, same fields. Audit "Cập nhật tài liệu chatbot" |
 | DELETE | `/admin/chatbot/documents/:id` | removes the document and its chunks. Audit "Xóa tài liệu chatbot" |
+| POST | `/admin/chatbot/image-sync` | re-index product images for visual search now → `{ products, images, embedded, removed, failed }`. `503 AI_UNAVAILABLE` when the local model cannot load. Audit "Đồng bộ ảnh sản phẩm". Product create / update / delete / status changes re-index that SKU automatically in the background |
 | POST | `/admin/chatbot/sync` | run the sync now (products, posts, stores, files, documents) → `{ total, embedded, removed }`. `503 AI_UNAVAILABLE` when Gemini fails. Audit "Đồng bộ kho kiến thức" |
 | GET | `/admin/chatbot/tools?days=7` | the registry: `[{ tool, description, functions: [{ name, description, routed: boolean }], calls, errors, avgMs, router, model }]` (15 tools; counts over the last `days`, 1–90) |
 | GET | `/admin/chatbot/tool-logs?tool&name&source&ok&conversationId&page&limit=20` | tool executions (§2.22), newest first; `ok=false` only failures |

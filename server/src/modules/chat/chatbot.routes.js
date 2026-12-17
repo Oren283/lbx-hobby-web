@@ -8,6 +8,8 @@ import { paginationSchema } from "../../utils/query.js";
 import { audit } from "../audit/audit.service.js";
 import { getSettings, updateSettings } from "./settings.service.js";
 import * as svc from "./chatbot.service.js";
+import { syncAll as syncImages } from "./visual/imageIndex.service.js";
+import { available as visualAvailable, resetBroken } from "./visual/embedder.js";
 import { listEvents, securityEvent } from "./security/security.service.js";
 import { SECURITY_EVENT_TYPES } from "./security/securityEvent.model.js";
 
@@ -175,6 +177,25 @@ adminRouter.get("/tools", validate({ query: toolsQuery }), async (req, res) => o
 adminRouter.get("/tool-logs", validate({ query: toolLogsQuery }), async (req, res) => {
   const { items, total } = await svc.listToolLogs(req.query);
   paged(res, items, { ...req.query, total });
+});
+
+/**
+ * @openapi
+ * /admin/chatbot/image-sync:
+ *   post: { tags: [Admin · Chatbot], security: [{ bearerAuth: [] }], summary: Index lại ảnh sản phẩm cho tìm bằng ảnh, responses: { 200: { description: "{ products, images, embedded, removed, failed }" }, 503: { description: AI_UNAVAILABLE } } }
+ */
+adminRouter.post("/image-sync", async (req, res) => {
+  resetBroken(); // cho phép thử tải model lại sau lần lỗi
+  if (!visualAvailable()) throw new ApiError("AI_UNAVAILABLE", "Tìm bằng ảnh đang tắt (VISUAL_ENABLED=false).");
+  let result;
+  try {
+    result = await syncImages();
+  } catch (err) {
+    console.error("Chatbot: đồng bộ ảnh lỗi:", err.message);
+    throw err.status ? err : new ApiError("AI_UNAVAILABLE");
+  }
+  await audit(req, "Đồng bộ ảnh sản phẩm", T, `${result.embedded} ảnh mới, ${result.removed} ảnh bị xóa, ${result.failed} ảnh lỗi`);
+  ok(res, result);
 });
 
 /**

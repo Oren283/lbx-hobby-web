@@ -180,11 +180,10 @@ export default function PaymentsPage() {
       />
       {loadErr && <span role="alert" className="text-sm text-t-bad">{loadErr}</span>}
       {meta && (tab === "tx" || tab === "refunds") && (
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
           <Stat label="Đã nhận (theo bộ lọc)" value={vnd(meta.sums.received)} sub={`${meta.counts.SUCCESS} giao dịch thành công`} />
           <Stat label="Đã hoàn" value={vnd(meta.sums.refunded)} sub="Giao dịch hoàn tiền" />
           <Stat label="Đang chờ" value={meta.counts.PENDING} sub="Chờ khách thanh toán" />
-          <Stat label="Thất bại / hết hạn" value={meta.counts.FAILED + meta.counts.EXPIRED} sub={`${meta.counts.FAILED} thất bại · ${meta.counts.EXPIRED} hết hạn`} />
         </div>
       )}
       <Card>

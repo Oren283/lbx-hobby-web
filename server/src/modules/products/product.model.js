@@ -10,7 +10,7 @@ const productSchema = new mongoose.Schema(
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
     name: { type: String, required: true, trim: true },
     brand: { type: String, required: true, trim: true },
-    category: { type: String, required: true, lowercase: true }, // slug danh mục
+    category: { type: String, default: "", lowercase: true }, // slug danh mục; "" = chưa có danh mục (storefront: "Danh mục chưa xác định")
     price: { type: Number, required: true, min: 1 },
     oldPrice: { type: Number, default: null },
     // Flash sale (API.md §8.16): khi bật và chưa hết giờ thì flashPrice là giá bán

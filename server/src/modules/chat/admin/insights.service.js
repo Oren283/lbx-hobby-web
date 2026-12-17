@@ -11,6 +11,9 @@ import { list as listPreorders } from "../../preorders/preorder.service.js";
 import { AuditLog } from "../../audit/auditLog.model.js";
 import { Staff } from "../../staff/staff.model.js";
 import { heldBySku } from "../../inventory/inventory.service.js";
+import { listBranches, branchMatrix } from "../../branches/branch.service.js";
+import { BranchStock } from "../../branches/branchStock.model.js";
+import { ImageVector } from "../visual/imageVector.model.js";
 import { todayVN } from "../../dashboard/dashboard.service.js";
 import { Conversation } from "../conversation.model.js";
 import { ChatUsage } from "../usage.model.js";
@@ -209,6 +212,157 @@ export async function restock(limit) {
     })
     .sort((a, b) => a.available - b.available || b.sold30d - a.sold30d);
   return { total: low.length, outOfStock: low.filter((p) => p.available === 0).length, items: low.slice(0, limit) };
+}
+
+/** Chuỗi so khớp tên chi nhánh: bỏ dấu, chữ thường, dấu câu thành khoảng trắng ("LBX HOBBY (2)" = "lbx hobby 2"). */
+const foldName = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Chi nhánh khớp tên nhân viên gõ: trùng hẳn, rồi chứa nhau (chỉ nhận khi đúng một chi nhánh). */
+const PREFIX = /^(chi nhanh|cua hang|cn|kho)\s+/;
+function pickBranch(branches, wanted) {
+  const w = foldName(wanted).replace(PREFIX, "");
+  if (!w) return null;
+  const core = (b) => foldName(b.name).replace(PREFIX, "");
+  const exact = branches.filter((b) => core(b) === w || foldName(b.name) === foldName(wanted));
+  if (exact.length === 1) return exact[0];
+  const near = branches.filter((b) => core(b).includes(w) || foldName(b.province) === w);
+  return near.length === 1 ? near[0] : null;
+}
+
+/**
+ * Tồn kho theo chi nhánh (§7.20, §8.21). Không `q`: tổng từng chi nhánh (số mẫu còn hàng, tổng số lượng);
+ * có `branch`: thêm các mẫu tồn nhiều nhất ở chi nhánh đó. Có `q`: số lượng từng chi nhánh của các sản phẩm khớp.
+ * Tồn cũ chưa chia chi nhánh tính vào chi nhánh mặc định, cùng cách với GET /admin/stock/branches.
+ */
+export async function branchStock({ branch, q, limit }) {
+  const branches = await listBranches();
+  if (!branches.length) return { error: "Shop chưa có chi nhánh / cửa hàng nào." };
+  const names = branches.map((b) => b.name);
+  const one = branch ? pickBranch(branches, branch) : null;
+  if (branch && !one) return { error: `Không xác định được chi nhánh "${branch}".`, chiNhanh: names };
+
+  if (q) {
+    const m = await branchMatrix({ q, page: 1, limit });
+    const label = new Map(branches.map((b) => [b.id, b.name]));
+    return {
+      branches: one ? [one.name] : names,
+      total: m.total,
+      items: m.items.map((p) => ({
+        sku: p.sku, name: p.name, stock: p.stock, held: p.held, available: p.available, minStock: p.minStock,
+        byBranch: Object.fromEntries(Object.entries(p.byBranch).filter(([id]) => !one || id === one.id).map(([id, qty]) => [label.get(id), qty])),
+      })),
+    };
+  }
+
+  const [products, rows] = await Promise.all([Product.find({}).select("sku name stock minStock status").lean(), BranchStock.find({}).select("sku storeId qty").lean()]);
+  const ids = new Set(branches.map((b) => b.id));
+  const def = branches.find((b) => b.isDefault)?.id;
+  const cell = new Map(); // `${sku}|${storeId}` → qty
+  const split = new Map(); // sku → Σ qty các chi nhánh
+  for (const r of rows) {
+    const id = String(r.storeId);
+    if (!ids.has(id)) continue;
+    cell.set(`${r.sku}|${id}`, r.qty);
+    split.set(r.sku, (split.get(r.sku) ?? 0) + r.qty);
+  }
+  const qtyAt = (p, id) => (cell.get(`${p.sku}|${id}`) ?? 0) + (id === def ? Math.max(0, p.stock - (split.get(p.sku) ?? 0)) : 0);
+  const summary = branches.map((b) => {
+    const have = products.map((p) => ({ p, qty: qtyAt(p, b.id) })).filter((x) => x.qty > 0);
+    return { name: b.name, province: b.province, status: b.status === "OPEN" ? "Đang mở" : "Đã đóng", isDefault: b.isDefault, models: have.length, units: have.reduce((s, x) => s + x.qty, 0) };
+  });
+  const out = { productsInSystem: products.length, totalUnits: products.reduce((s, p) => s + p.stock, 0), branches: one ? summary.filter((s) => s.name === one.name) : summary };
+  if (one) {
+    const have = products.map((p) => ({ sku: p.sku, name: p.name, qty: qtyAt(p, one.id) }));
+    out.outOfStockModels = have.filter((x) => x.qty === 0).length;
+    out.items = have.filter((x) => x.qty > 0).sort((a, b) => b.qty - a.qty).slice(0, limit);
+  }
+  return out;
+}
+
+/* ───────────── Sản phẩm trùng ───────────── */
+
+// Từ chung chung trong tên (không giúp phân biệt mẫu)
+const DUP_GENERIC = new Set("mo hinh lap rap model kit tang kem base decal nuoc chinh hang plastic gunpla do choi hang dat truoc order co va the".split(" "));
+// Từ phân biệt phiên bản: khác nhau ở các từ này thì là hai mẫu khác nhau, không phải trùng
+const DUP_VERSION = /^(\d+|hg|hguc|rg|mg|mgex|mgsd|pg|sd|sdcs|eg|bb|ver|ka|fb|ex|metal|build|die|cast|v\d+)$/;
+const dupTokens = (name) => [...new Set(foldName(name).split(" ").filter((w) => w && !DUP_GENERIC.has(w)))];
+
+/**
+ * Nhóm sản phẩm có thể bị tạo trùng: trùng tên (sau khi bỏ từ chung chung), tên gần giống (≥ 80 % từ chung, cùng mọi từ
+ * phân biệt phiên bản như số, HG/RG/MG/PG, 1/100), dùng chung URL ảnh, hoặc ảnh gần như giống hệt (vector ảnh, cosine ≥ 0,97).
+ * Không tính sản phẩm Ngừng bán (trừ khi includeDiscontinued).
+ */
+export async function duplicateProducts({ limit, includeDiscontinued }) {
+  const products = await Product.find(includeDiscontinued ? {} : { status: { $ne: "DISCONTINUED" } }).select("sku name brand price status images").lean();
+  const idx = new Map(products.map((p, i) => [p.sku, i]));
+  const tokens = products.map((p) => dupTokens(p.name));
+  const reasons = new Map(); // "i|j" → Set lý do
+  const add = (i, j, r) => {
+    if (i === j) return;
+    const k = i < j ? `${i}|${j}` : `${j}|${i}`;
+    if (!reasons.has(k)) reasons.set(k, new Set());
+    reasons.get(k).add(r);
+  };
+
+  // 1–2. Tên
+  for (let i = 0; i < products.length; i++) {
+    for (let j = i + 1; j < products.length; j++) {
+      const a = tokens[i];
+      const b = tokens[j];
+      if (!a.length || !b.length) continue;
+      const key = (t) => [...t].sort().join(" ");
+      if (key(a) === key(b)) {
+        add(i, j, "Trùng tên");
+        continue;
+      }
+      const sa = new Set(a);
+      const common = b.filter((w) => sa.has(w)).length;
+      const jaccard = common / (a.length + b.length - common);
+      const versionA = a.filter((w) => DUP_VERSION.test(w)).sort().join(" ");
+      const versionB = b.filter((w) => DUP_VERSION.test(w)).sort().join(" ");
+      if (jaccard >= 0.8 && versionA === versionB) add(i, j, `Tên gần giống (${Math.round(jaccard * 100)}% từ chung)`);
+    }
+  }
+  // 3. Dùng chung URL ảnh
+  const byUrl = new Map();
+  products.forEach((p, i) => (p.images ?? []).forEach((u) => byUrl.set(u, [...(byUrl.get(u) ?? []), i])));
+  for (const list of byUrl.values()) for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) add(list[x], list[y], "Dùng chung ảnh");
+  // 4. Ảnh gần như giống hệt (vector ảnh của tìm bằng ảnh, nếu đã index)
+  const vecs = (await ImageVector.find({ sku: { $in: products.map((p) => p.sku) } }).select("sku vector").limit(3000).lean()).filter((v) => idx.has(v.sku));
+  for (let x = 0; x < vecs.length; x++) {
+    for (let y = x + 1; y < vecs.length; y++) {
+      if (vecs[x].sku === vecs[y].sku) continue;
+      let dot = 0;
+      const a = vecs[x].vector;
+      const b = vecs[y].vector;
+      for (let k = 0; k < a.length; k++) dot += a[k] * b[k];
+      if (dot >= 0.97) add(idx.get(vecs[x].sku), idx.get(vecs[y].sku), "Ảnh gần như giống hệt");
+    }
+  }
+
+  // Gom cặp thành nhóm (union-find)
+  const parent = products.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (const k of reasons.keys()) {
+    const [i, j] = k.split("|").map(Number);
+    parent[find(i)] = find(j);
+  }
+  const groups = new Map();
+  for (const [k, r] of reasons) {
+    const [i, j] = k.split("|").map(Number);
+    const g = groups.get(find(i)) ?? { members: new Set(), reasons: new Set() };
+    g.members.add(i).add(j);
+    r.forEach((x) => g.reasons.add(x));
+    groups.set(find(i), g);
+  }
+  const strong = (g) => (g.reasons.has("Trùng tên") ? 2 : 0) + (g.reasons.has("Dùng chung ảnh") || g.reasons.has("Ảnh gần như giống hệt") ? 1 : 0);
+  const list = [...groups.values()]
+    .sort((a, b) => strong(b) - strong(a) || b.members.size - a.members.size)
+    .map((g) => ({
+      reasons: [...g.reasons],
+      items: [...g.members].map((i) => products[i]).map((p) => ({ sku: p.sku, name: p.name, brand: p.brand, price: p.price, status: p.status, images: p.images?.length ?? 0 })),
+    }));
+  return { checked: products.length, total: list.length, groups: list.slice(0, limit) };
 }
 
 /** Hàng tồn lâu: còn hàng mà không bán được trong `days` ngày, kèm mức giảm tối đa giữ biên lợi nhuận ≥ 10%. */

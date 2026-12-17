@@ -10,6 +10,7 @@ import { ApiError } from "../../utils/ApiError.js";
 import { slugify } from "../../utils/slugify.js";
 import { csv, skipOf, parseSort } from "../../utils/query.js";
 import { nextSeq } from "../counters/counter.service.js";
+import { reindexLater } from "../chat/visual/imageIndex.service.js";
 
 const SORTS = {
   newest: { createdAt: -1 },
@@ -50,7 +51,8 @@ async function fullyHeldSkus() {
 
 /** GET /products (API.md §6.2) */
 export async function listPublic(query) {
-  const base = { status: "ACTIVE", category: { $in: await visibleCategorySlugs() } };
+  // Sản phẩm chưa có danh mục ("" / không có trường) vẫn bán: hiện ở "tất cả", hàng mới, hàng order và tìm kiếm
+  const base = { status: "ACTIVE", category: { $in: [...(await visibleCategorySlugs()), "", null] } };
 
   // category: slug (gồm danh mục con) hoặc giá trị đặc biệt
   const c = query.category;
@@ -116,6 +118,7 @@ export async function getPublic(slug) {
 /** GET /products/:slug/related: cùng danh mục gốc (cấp 1). */
 export async function related(slug, limit) {
   const p = await findActiveBySlug(slug);
+  if (!p.category) return []; // chưa có danh mục: không có "cùng danh mục"
   const rootSlug = (await pathOf(p.category))[0]?.slug;
   const slugs = (rootSlug && (await slugWithChildren(rootSlug, { visibleOnly: true }))) || [p.category];
   const items = await Product.find({ status: "ACTIVE", category: { $in: slugs }, _id: { $ne: p._id } }).sort({ sold: -1 }).limit(limit);
@@ -192,8 +195,9 @@ export async function getAdmin(sku) {
   return { ...p.toAdmin(), held, available: Math.max(0, p.stock - held), recentOrders };
 }
 
+/** Danh mục phải tồn tại; "" = không có danh mục (được phép). */
 async function assertCategory(slug) {
-  if (!(await Category.exists({ slug }))) {
+  if (slug && !(await Category.exists({ slug }))) {
     throw new ApiError("VALIDATION_ERROR", undefined, { fields: { category: "Danh mục không tồn tại." } });
   }
 }
@@ -230,6 +234,7 @@ export async function create(input, by) {
   if (input.sku && (await Product.exists({ sku: input.sku }))) throw new ApiError("CONFLICT", "Mã SKU đã tồn tại.", { fields: { sku: "Đã tồn tại." } });
 
   if (!input.sku) input = { ...input, sku: await autoSku() };
+  input = { ...input, category: input.category ?? "" };
 
   // API.md §2.1: slug = slugify(name).slice(0,80) + "-" + sku
   const slug = input.slug || slugify(`${slugify(input.name).slice(0, 80)}-${input.sku}`);
@@ -241,13 +246,16 @@ export async function create(input, by) {
     const [p] = await Product.create([{ ...toDbInput(input), ...flash, slug, stock: input.stock ?? 0 }], opts(session));
     await recordOpeningStock(p, by, session);
     return p;
+  }).then((p) => {
+    reindexLater([p.sku]); // tìm bằng ảnh: index ảnh sản phẩm mới trong nền (API.md §2.25)
+    return p;
   });
 }
 
 export async function update(sku, patch) {
   const p = await Product.findOne({ sku });
   if (!p) throw new ApiError("NOT_FOUND", "Không tìm thấy sản phẩm.");
-  if (patch.category) await assertCategory(patch.category);
+  if (patch.category !== undefined) await assertCategory(patch.category);
   if (patch.slug && patch.slug !== p.slug && (await Product.exists({ slug: patch.slug }))) {
     throw new ApiError("CONFLICT", "Slug đã tồn tại.", { fields: { slug: "Đã tồn tại." } });
   }
@@ -263,11 +271,13 @@ export async function update(sku, patch) {
   }
   p.set({ ...toDbInput(patch), ...flashStart(patch, p.toObject()) });
   await p.save();
+  if (patch.images !== undefined || patch.status !== undefined) reindexLater([p.sku]); // ảnh / trạng thái đổi → index lại
   return p;
 }
 
 export async function bulkStatus(skus, status) {
   const r = await Product.updateMany({ sku: { $in: skus } }, { $set: { status } });
+  reindexLater(skus);
   return { updated: r.modifiedCount };
 }
 
@@ -286,5 +296,6 @@ export async function removeMany(skus) {
     deleted.length && mongoose.connection.collection("branch_stocks").deleteMany({ sku: { $in: deleted } }),
     discontinued.length && Product.updateMany({ sku: { $in: discontinued } }, { $set: { status: "DISCONTINUED" } }),
   ]);
+  reindexLater(skus); // xóa vector ảnh của sản phẩm không còn bán
   return { deleted, discontinued };
 }

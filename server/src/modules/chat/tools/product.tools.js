@@ -279,7 +279,7 @@ export const productFunctions = [
         .filter((p) => p.sku !== base.sku)
         .map((p) => {
           let s = 0;
-          if (p.category === base.category) s += 3;
+          if (base.category && p.category === base.category) s += 3;
           if (p.brand && p.brand === base.brand) s += 2;
           if (base.price > 0 && p.price >= base.price * 0.5 && p.price <= base.price * 1.5) s += 2;
           for (const l of LABELS) if (key(base, l) && key(p, l) === key(base, l)) s += 1;
