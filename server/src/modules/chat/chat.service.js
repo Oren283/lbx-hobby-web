@@ -10,7 +10,7 @@ import { securityEvent, actorOf } from "./security/security.service.js";
 import { bump } from "./usage.service.js";
 import { looseScore, mentionedSkus } from "./mentions.js";
 import { classifyIntent, suggestionsFor } from "./intent.js";
-import { FUNCTIONS, createRuntime, planTools } from "./tools/index.js";
+import { FUNCTIONS, createRuntime, planTools, parseFilters, refinesSearch } from "./tools/index.js";
 import { listPublic, publicBySkus } from "../products/product.service.js";
 import { listPublic as listCategories } from "../categories/category.service.js";
 import { env } from "../../config/env.js";
@@ -189,7 +189,11 @@ export async function reply(rawMessages, conversationId = randomUUID(), { ip = "
   }
   // Ý định của câu mới nhất (luật, không gọi Gemini); câu nối tiếp ("con này rẻ hơn không") mượn ý định câu trước
   const users = rawMessages.filter((m) => m.role === "user");
-  let intent = classifyIntent(users.at(-1).content, users.length > 1 ? classifyIntent(users.at(-2).content).id : undefined);
+  const prevIntent = users.length > 1 ? classifyIntent(users.at(-2).content) : null;
+  let intent = classifyIntent(users.at(-1).content, prevIntent?.id);
+  // Câu chỉ thu hẹp giá ("tài chính cỡ dưới 2tr") sau câu tìm mẫu: giữ chủ đề câu trước (ý định, RAG), chỉ đổi giá
+  const refine = Boolean(prevIntent && !image && refinesSearch(users.at(-1).content, prevIntent.id));
+  if (refine) intent = { ...prevIntent, followUp: true };
   // Chỉ gõ SĐT / email / mã đơn ngay sau khi bot nói về đơn hàng → vẫn là tra đơn
   if (intent.id !== "don_hang" && lastHasLookup && /đơn hàng|đơn của|đặt hàng|mã đơn/i.test(prevBot)) intent = classifyIntent("đơn hàng");
   // Ghép câu hỏi trước đó để câu nối tiếp ("còn mẫu đó giá bao nhiêu?") vẫn tìm đúng
@@ -233,7 +237,7 @@ export async function reply(rawMessages, conversationId = randomUUID(), { ip = "
 
   // TOOL ROUTER: chạy trước các công cụ ý định này bắt buộc cần, đưa kết quả sẵn cho model (API.md §6.8)
   let routed = "";
-  const plan = planTools(intent, users.at(-1).content, { lastShown, image: Boolean(image) });
+  const plan = planTools(intent, users.at(-1).content, { lastShown, image: Boolean(image), ...(prevIntent ? { previous: { text: users.at(-2).content, intent: prevIntent } } : {}) });
   // Router tìm theo thuộc tính (vd. "khung hợp kim, 1/100, dưới 3 triệu" mà luật bắt "ngân sách") → ý định là đặc điểm
   if (plan[0]?.name === "tim_theo_dac_diem" && intent.id !== "dac_diem") intent = { ...intent, id: "dac_diem", tools: ["tim_theo_dac_diem"] };
   for (const step of plan) {
@@ -260,7 +264,12 @@ export async function reply(rawMessages, conversationId = randomUUID(), { ip = "
   }
   body ||= "(không có)";
   const hint = intent.id === "khac" ? "" : `\n\nÝ ĐỊNH NHẬN DIỆN TỰ ĐỘNG (có thể sai, tự xét lại theo câu của khách): ${intent.id}${intent.tools.length ? `; công cụ nên dùng: ${intent.tools.join(", ")}` : ""}${intent.followUp ? "; đây là câu nối tiếp, dựa vào dòng thẻ sản phẩm đã hiện" : ""}.`;
-  const extra = visual ? `\n\n${visualRules(visual)}` : "";
+  let extra = visual ? `\n\n${visualRules(visual)}` : "";
+  if (refine) {
+    const f = parseFilters(users.at(-1).content);
+    const fits = lastShown.filter((p) => (f.maxPrice === undefined || p.price <= f.maxPrice) && (f.minPrice === undefined || p.price >= f.minPrice));
+    extra += `\n\nCÂU NÀY THU HẸP CÂU TRƯỚC của khách ("${users.at(-2).content.slice(0, 200).replace(/"/g, "'")}"): giữ ĐÚNG chủ đề đó, chỉ thêm điều kiện giá mới. Chỉ giới thiệu mẫu vừa đúng chủ đề vừa trong tầm giá; không gợi ý mẫu khác chủ đề chỉ vì hợp giá.${fits.length ? ` Trong các mẫu đã hiện, mẫu hợp giá: ${fits.map((p) => `${p.name} (SKU ${p.sku}, ${vnd(p.price)}₫)`).join("; ")}.` : " Không mẫu nào đã hiện hợp giá."} Cần thêm mẫu thì gọi tim_san_pham theo chủ đề đó kèm giá; không có mẫu nào thì nói rõ shop chưa có mẫu đúng chủ đề trong tầm giá.`;
+  }
   let text;
   try {
     text = await converse({ system: `${system()}${hint}${extra}${routedBlock}\n\n<tai_lieu>\n${body}\n</tai_lieu>`, messages, tools: visual ? [] : runtime.functions, usage, maxOutputTokens: settings.maxOutputTokens });
@@ -280,7 +289,8 @@ export async function reply(rawMessages, conversationId = randomUUID(), { ip = "
   // Sản phẩm lấy từ tài liệu mà câu trả lời có nhắc tên → cũng hiện thẻ
   // Sản phẩm lấy từ tài liệu (RAG) hay danh sách hàng khi tìm theo ảnh mà câu trả lời có nhắc → cũng là ứng viên thẻ
   const pool = new Map(found);
-  if (!flagged) for (const p of products) if (!pool.has(p.sku)) pool.set(p.sku, p);
+  // Mẫu đã hiện ở lượt trước (câu nối tiếp nhắc lại, vd. lọc theo giá) cũng là ứng viên thẻ
+  if (!flagged) for (const p of [...products, ...lastShown]) if (!pool.has(p.sku)) pool.set(p.sku, p);
   if (flagged) detail = null;
   // Câu trả lời nhắc tới mẫu nào (SKU hoặc cụm từ đặc trưng của tên) thì CHỈ hiện thẻ các mẫu đó, theo thứ tự công cụ
   // trả về; không nhắc mẫu nào (vd. "đây là vài gợi ý") thì hiện kết quả công cụ như cũ.

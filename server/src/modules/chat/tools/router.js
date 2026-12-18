@@ -85,8 +85,33 @@ export function extractAttributes(text) {
   return out.slice(0, 5);
 }
 
+/** Từ đệm của câu chỉ thu hẹp điều kiện ("tài chính cỡ dưới 2tr thôi", "còn hàng thì sao"). */
+const REFINE_FILLER = / (tai chinh|ngan sach|tam gia|tam|co|khoang|gia|tien|thi|sao|the nao|vay|con|mau|nao|loai|minh|em|toi|chi|shop|ban|oi|co khong|khong|ko|k|nhe|nha|a|thoi|duoc|chu|nhi|nua|trong|tren|duoi|tam do|muc|it|re|hon|cho|xem|di|ne|z|ha|hong|do|nhung|cac) /g;
+
+/**
+ * Câu chỉ đổi giá (kèm "còn hàng" nếu có), không nêu chủ đề mới ("tài chính cỡ dưới 2tr", "dưới 1 triệu còn hàng thôi"): khách đang THU HẸP câu trước,
+ * nên phải giữ chủ đề cũ (vd. "mô hình biến hình") chứ không gợi ý chung theo giá.
+ */
+export function refinesPrevious(text) {
+  const f = parseFilters(text);
+  // Phải có giá: "còn hàng không?" là hỏi tồn kho mẫu đang hiện, không phải thu hẹp
+  if (f.minPrice === undefined && f.maxPrice === undefined) return false;
+  let t = fold(text);
+  for (const p of f.priceText) t = t.replace(` ${p} `, " ");
+  t = t.replace(STOCK_RE, " ").replace(/[.,;]/g, " ").replace(/\s+/g, " ");
+  for (let prev = ""; prev !== t; ) {
+    prev = t;
+    t = t.replace(REFINE_FILLER, " ").replace(/\s+/g, " ");
+  }
+  return !t.trim();
+}
+
 /** Ý định có thể là tìm theo thuộc tính khi câu nêu thuộc tính. */
 const ATTRIBUTE_INTENTS = new Set(["dac_diem", "ngan_sach", "nguoi_moi", "tim_kiem", "moi", "ban_chay", "khac"]);
+/** Ý định tìm mẫu mà câu sau có thể thu hẹp bằng giá. */
+const REFINABLE = new Set([...ATTRIBUTE_INTENTS, "dat_truoc"].filter((id) => id !== "khac"));
+/** Câu `text` chỉ thu hẹp giá của câu tìm mẫu trước (ý định `previousIntent`). */
+export const refinesSearch = (text, previousIntent) => REFINABLE.has(previousIntent) && refinesPrevious(text);
 
 /** Các hàm router có thể chạy (admin hiển thị). */
 export const ROUTED = new Set(["tim_theo_dac_diem", "goi_y_san_pham", "chi_tiet_san_pham", "san_pham_flash_sale", "ma_giam_gia", "don_hang_cua_toi", "thanh_toan_don_hang", "chinh_sach", "danh_sach_cua_hang", "tim_san_pham", "kiem_tra_ton_kho", "san_pham_tuong_tu", "so_sanh_san_pham"]);
@@ -99,18 +124,26 @@ const aboutShown = (text, intent) => intent.followUp || fold(text).replace(/ (co
  * Công cụ bắt buộc chạy cho câu này. `fallback`: chạy thêm khi kết quả rỗng (total = 0).
  * @param {{ id: string, followUp: boolean }} intent
  * @param {string} text câu mới nhất của khách
- * @param {{ lastShown?: {sku: string}[], image?: boolean }} [opts]
+ * @param {{ lastShown?: {sku: string}[], image?: boolean, previous?: { text: string, intent: { id: string, followUp: boolean } } }} [opts]
+ *   previous: câu trước của khách và ý định của nó; topic: (nội bộ) câu mang chủ đề khi câu này chỉ thu hẹp giá
  * @returns {{ name: string, args: object, fallback?: { name: string, args: object } }[]}
  */
-export function planTools(intent, text, { lastShown = [], image = false } = {}) {
+export function planTools(intent, text, { lastShown = [], image = false, previous, topic } = {}) {
   if (image) return [];
+  // Câu chỉ thu hẹp giá của câu tìm mẫu trước ("mô hình biến hình" → "tài chính cỡ dưới 2tr"): lập kế hoạch như câu
+  // trước + giá mới, không gợi ý chung theo giá (lạc chủ đề). Chủ đề không tách được thành thuộc tính (vd. "biến hình")
+  // → không chạy trước gì, model tự tìm theo chủ đề cũ.
+  if (previous?.text && refinesSearch(text, previous.intent?.id)) {
+    return planTools(previous.intent, text, { lastShown, topic: previous.text }); // giá lấy từ câu mới, chủ đề từ câu trước
+  }
   const f = parseFilters(text);
+  if (topic && BEGINNER_RE.test(fold(topic))) f.nguoiMoi = true;
   const price = { ...(f.minPrice !== undefined ? { minPrice: f.minPrice } : {}), ...(f.maxPrice !== undefined ? { maxPrice: f.maxPrice } : {}) };
   const stock = f.inStock ? { inStock: true } : {};
   const shown = lastShown[0]?.sku;
   // Câu có thuộc tính rõ ràng (khung hợp kim, tỷ lệ 1/100, lắp sẵn…) thì tìm theo thuộc tính, kể cả khi luật ý định
   // bắt trúng phần giá trước ("… dưới 3 triệu" = ngan_sach); không mẫu nào đủ thì gợi ý cùng tầm giá.
-  const attrs = ATTRIBUTE_INTENTS.has(intent.id) ? extractAttributes(text) : [];
+  const attrs = ATTRIBUTE_INTENTS.has(intent.id) ? extractAttributes(topic ?? text) : [];
   if (attrs.length) {
     return [{ name: "tim_theo_dac_diem", args: { danhSachDacDiem: attrs, ...price, ...stock }, fallback: { name: "goi_y_san_pham", args: { ...price, ...(f.nguoiMoi ? { nguoiMoi: true } : {}) } } }];
   }

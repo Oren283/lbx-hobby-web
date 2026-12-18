@@ -4,7 +4,7 @@ import { commerceFunctions } from "./commerce.tools.js";
 import { knowledgeFunctions } from "./knowledge.tools.js";
 
 export { createRuntime } from "./registry.js";
-export { planTools, parseFilters, extractAttributes, ROUTED } from "./router.js";
+export { planTools, parseFilters, extractAttributes, refinesPrevious, refinesSearch, ROUTED } from "./router.js";
 import { ROUTED } from "./router.js";
 export { categoryFilter } from "./product.tools.js";
 
