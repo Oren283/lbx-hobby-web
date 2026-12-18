@@ -56,7 +56,7 @@ export function parseFilters(text) {
 }
 
 /** Từ gợi ý một cụm là THUỘC TÍNH sản phẩm (không phải tên mẫu). */
-const CUE = / (xuat xu|san xuat|nhat ban|trung quoc|chat lieu|nhua|abs|pvc|kim loai|hop kim|khung|xuong|ty le|ti le|scale|1\/\d+|cao|kich thuoc|chieu|trong luong|led|den|khop|cu dong|phu kien|decal|sticker|mau sac|son|keo|grade|series|dong san pham|phien ban|gioi han|limited|lap san|lap rap san|rap san|hoan thien|thanh pham|khong can lap|da lap|do tuoi|hop|box|phan loai|model kit|action figure) /;
+const CUE = / (xuat xu|san xuat|nhat ban|trung quoc|chat lieu|nhua|abs|pvc|kim loai|hop kim|khung|xuong|ty le|ti le|scale|1\/\d+|cao|kich thuoc|chieu|trong luong|led|den|khop|cu dong|phu kien|decal|sticker|mau sac|son|keo|grade|series|dong san pham|phien ban|gioi han|limited|lap san|lap rap san|rap san|hoan thien|thanh pham|khong can lap|da lap|do tuoi|hop|box|phan loai|model kit|action figure|bien hinh|bien doi|bien dang|doi dang|chuyen dang|hinh dang|che do|transform\w*) /;
 /** Từ hỏi / từ đệm ở đầu và cuối một cụm. */
 const LEAD = /^(cho (minh|em|toi|anh|chi) (hoi|xem|tim)?|minh|em|toi|shop|ben (shop|minh)|ban|co|con|tim|muon|can|mua|loai|nhung|cac|mo hinh|mau|san pham|bo|cai|do choi|nao|gi|ma|thi|la|duoc|gia|hien|dang|ban|hang)( |$)/;
 const TRAIL = /( |^)(khong|ko|k|a|ah|vay|nhi|nhe|chu|the|nao|gi|nhat|ha|hong|hok|di|ban oi|shop oi|ak|z|ne|ko a|duoc khong)$/;

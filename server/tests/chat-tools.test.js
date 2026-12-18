@@ -85,8 +85,9 @@ test("router: câu chỉ thu hẹp giá giữ chủ đề câu trước, không 
   assert.equal(refinesPrevious("Còn hàng không?"), false);
   assert.equal(refinesPrevious("gundam dưới 2tr"), false);
   const after = (prev, q) => planTools(classifyIntent(q), q, { previous: { text: prev, intent: classifyIntent(prev) } });
+  assert.deepEqual(after("mô hình nào biến đổi hình dạng", "tài chính cỡ dưới 2tr")[0].args, { danhSachDacDiem: ["bien doi hinh dang"], maxPrice: 2_000_000 });
   // chủ đề không tách được thành thuộc tính → không chạy goi_y_san_pham (lạc chủ đề), để model tìm theo chủ đề
-  assert.deepEqual(after("mô hình nào biến đổi hình dạng", "tài chính cỡ dưới 2tr"), []);
+  assert.deepEqual(after("có mẫu Zenon không", "tài chính cỡ dưới 2tr"), []);
   const plan = after("có mẫu khung hợp kim tầm 3tr không", "dưới 2tr");
   assert.deepEqual(plan[0].args, { danhSachDacDiem: ["khung hop kim"], maxPrice: 2_000_000 });
   assert.deepEqual(after("người mới nên chơi mẫu nào", "dưới 1 triệu")[0].args, { maxPrice: 1_000_000, nguoiMoi: true });

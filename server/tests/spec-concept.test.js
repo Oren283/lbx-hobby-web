@@ -46,3 +46,16 @@ test("ý định: hỏi lắp sẵn là đặc điểm, dùng tim_san_pham, khô
     assert.equal(i.rag, false, q);
   }
 });
+
+test("khái niệm biến hình: theo nghĩa, 'chưa xác nhận' và 'chế độ trang bị' không tính", () => {
+  const odin = { specs: [{ label: "Khả năng biến hình", value: "Có" }, { label: "Chế độ biến hình", value: "Normal Mode, Flight Mode( máy bay)" }] };
+  const unicorn = { specs: [{ label: "Chế độ biến hình", value: "Unicorn Mode, Destroy Mode" }] };
+  const unsure = { specs: [{ label: "Khả năng biến hình", value: "Chưa xác nhận khả năng biến hình toàn thân" }] };
+  const armor = { specs: [{ label: "Chế độ trang bị", value: "Chế độ liên kết, chế độ phòng thủ" }] };
+  for (const q of ["biến hình", "biến đổi hình dạng", "2 hình dạng biến đổi", "đổi dạng được", "transformable"]) {
+    assert.equal(specMatch(odin, q).score, 1, q);
+    assert.equal(specMatch(unicorn, q).score, 1, q);
+    assert.equal(specMatch(unsure, q).score, 0, q);
+    assert.equal(specMatch(armor, q).score, 0, q);
+  }
+});

@@ -32,6 +32,12 @@ const SPEC_CONCEPTS = [
     ask: / (lap (rap )?san|rap san|da (duoc )?lap( rap)?|lap hoan chinh|hoan thien|thanh pham|khong (can|phai) (tu )?lap( rap)?|khoi (phai )?lap|built ?up|prebuilt) /,
     has: / (hoan thien san|mo hinh hoan thien|thanh pham|khong (can|phai) lap( rap)?|lap (rap )?san|rap san|da lap rap|action figure) /,
   },
+  {
+    // "mẫu nào biến hình", "có 2 hình dạng biến đổi", "đổi dạng được" ↔ "Khả năng biến hình: Có", "Chế độ biến hình: …".
+    // "Khả năng biến hình: Chưa xác nhận…" / "Không" KHÔNG tính; "Chế độ trang bị" (thay giáp) cũng không.
+    ask: / (bien hinh|bien doi|bien dang|doi (hinh )?dang|chuyen (doi )?(hinh )?dang|(2|hai|nhieu) (hinh dang|dang|che do)|transform\w*) /,
+    has: / (kha nang bien hinh co|che do bien hinh|che do chuyen doi|bien hinh duoc|transformable) /,
+  },
 ];
 const spaced = (s) => ` ${plainWords(s).join(" ")} `;
 
